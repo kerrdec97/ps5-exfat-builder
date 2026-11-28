@@ -611,6 +611,7 @@ Result<ToolRunResult> runPubTool(const ToolRunOptions& o, const CancellationToke
     spec.mergeStderr = false;
     spec.keepOutput = false;
     spec.encoding = OutputEncoding::Utf8;
+    spec.startPriorityMode = o.priorityMode; // Linux and macOS: in the child, before the tool runs
     spec.onRawOutput = [&](const QByteArray& chunk, bool isStderr) { (isStderr ? err : out).feed(chunk); };
     spec.onStarted = [&](qint64 pid) {
         if (o.priorityMode >= 0)

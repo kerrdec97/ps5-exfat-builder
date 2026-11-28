@@ -28,6 +28,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <iterator>
 #include <optional>
 
@@ -297,8 +298,28 @@ private slots:
             qInfo("FW_I18N_UPDATE: wrote %lld source texts to %s", qlonglong(now.size()), qPrintable(QDir::toNativeSeparators(path)));
         }
 
-        const std::optional<SourceList> onDisk = fromJson(readFile(path));
+        std::optional<SourceList> onDisk = fromJson(readFile(path));
         QVERIFY2(onDisk.has_value(), qPrintable(path + QStringLiteral(" is missing or not a JSON list")));
+#ifndef Q_OS_WIN
+        // _source.json is written on Windows. Each system registers a few
+        // settings of its own (Wine off Windows, no Hibernate on macOS), so
+        // here the texts are compared, not where they come from, and a text
+        // that only another system's settings use may stay in the list.
+        {
+            SourceList here = now;
+            for (auto it = onDisk->constBegin(); it != onDisk->constEnd(); ++it) {
+                if (here.contains(it.key())) {
+                    here[it.key()] = it.value();
+                } else if (std::all_of(it.value().cbegin(), it.value().cend(), [](const QString& w) {
+                               return w.startsWith(QLatin1String("setting ")) || w.startsWith(QLatin1String("settings "));
+                           })) {
+                    here.insert(it.key(), it.value());
+                }
+            }
+            if (here == *onDisk)
+                return;
+        }
+#endif
         if (*onDisk == now)
             return;
         QStringList report;

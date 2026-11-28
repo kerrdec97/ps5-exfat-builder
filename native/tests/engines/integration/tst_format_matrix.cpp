@@ -1596,7 +1596,13 @@ private slots:
         bool renamedReported = false;
         for (const QString& w : ex->outcome->warnings)
             renamedReported = renamedReported || (w.contains(QStringLiteral("Renamed for this drive")) && w.contains(QStringLiteral("(2)")));
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        // NTFS and APFS as macOS formats it do not tell case apart: one is renamed.
         MCHECK(g, "renamed-reported", renamedReported, ex->outcome->warnings.join(u'\n'));
+#else
+        // Linux drives tell case apart: both names are kept as they are.
+        MCHECK(g, "kept-as-they-are", !renamedReported && data.contains(QStringLiteral("LEVEL1.BIN")), data.join(u", "));
+#endif
         QByteArray other;
         for (const QString& n : data)
             if (n != u"level1.bin" && n != u"strings")

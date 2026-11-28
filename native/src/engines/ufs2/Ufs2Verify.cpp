@@ -278,8 +278,10 @@ constexpr bool kWindowsNames = true;
 constexpr bool kWindowsNames = false;
 #endif
 
-// NTFS compares names by upper-casing them (σ and ς are the same name there).
-QString nameKey(const QString& n) { return kWindowsNames ? n.toUpper() : n; }
+// NTFS compares names by upper-casing them (σ and ς are the same name there);
+// macOS ignores letter case and Unicode normalisation (hostNameKey). Two names
+// under one key get " (2)": never one file written over the other.
+QString nameKey(const QString& n) { return kWindowsNames ? n.toUpper() : hostNameKey(n); }
 
 Status writeOne(const SourceTree& tree, int node, const QString& path, QByteArray& ba, QByteArray& bb,
                 const CancellationToken& token, ProgressReporter* progress)

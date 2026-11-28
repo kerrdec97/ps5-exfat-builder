@@ -1070,6 +1070,9 @@ private slots:
 #else
             QCOMPARE(r.value(QStringLiteral("cpus")).toInt(), cpus);
 #endif
+#ifndef Q_OS_WIN
+            QCOMPARE(r.value(QStringLiteral("priority")).toInt(), 19); // nice 19: the idle of Linux and macOS
+#endif
 #ifdef Q_OS_WIN
             QCOMPARE(r.value(QStringLiteral("priority")).toInt(), 0x40); // idle
             const QString temp = r.value(QStringLiteral("TEMP")).toString();

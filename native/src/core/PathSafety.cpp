@@ -93,6 +93,13 @@ QString hostEntryName(const QString& name)
 
 QString hostNameKey(const QString& name)
 {
+#ifdef Q_OS_MACOS
+    // APFS and HFS+ as macOS formats them ignore letter case and Unicode
+    // normalisation ("é" composed or decomposed is one name): two names that
+    // differ only so are one file there. A case-sensitive volume only gets an
+    // unneeded " (2)", never a file written over another.
+    return name.normalized(QString::NormalizationForm_C).toCaseFolded();
+#endif
     if (!hostUsesWindowsNames())
         return name;
     // One UTF-16 unit to one unit, as the NTFS upcase table maps. QString's

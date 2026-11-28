@@ -192,6 +192,7 @@ Result<FpkgCliRun> runFpkgCli(const FpkgCli& cli, const QStringList& args, const
     spec.environment = fpkgCliEnvironment();
     spec.encoding = OutputEncoding::Utf8;
     spec.timeout = std::chrono::milliseconds(timeoutMs);
+    spec.startPriorityMode = priorityMode; // Linux and macOS: in the child, before the tool runs
     if (priorityMode >= 0)
         spec.onStarted = [priorityMode](qint64 pid) { (void)applyProcessPriority(pid, priorityMode); };
     FpkgCliRun run;

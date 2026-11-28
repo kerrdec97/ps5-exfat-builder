@@ -181,9 +181,31 @@ if [ "$PLATFORM" = linux ]; then
         QMAKE="$(cd "$qtdir/../../.." && pwd)/bin/qmake"
     fi
     [ -x "$QMAKE" ] || die "qmake of the Qt the build used was not found ($QMAKE)"
+    # linuxdeploy-plugin-qt deploys every SQL driver Qt ships, and those need
+    # client libraries (Mimer, ODBC, PostgreSQL) a build machine does not
+    # have. The app uses SQLite alone: the plug-in is shown a plug-in folder
+    # with only that driver, through a qmake that names it. Qt itself is not
+    # touched.
+    QT_PLUGINS_REAL="$("$QMAKE" -query QT_INSTALL_PLUGINS)"
+    STAGED_PLUGINS="$TOOLS_DIR/qt-plugins-$ARCH"
+    rm -rf "$STAGED_PLUGINS"
+    mkdir -p "$STAGED_PLUGINS/sqldrivers"
+    for d in "$QT_PLUGINS_REAL"/*; do
+        [ "$(basename "$d")" = sqldrivers ] || ln -s "$d" "$STAGED_PLUGINS/$(basename "$d")"
+    done
+    cp "$QT_PLUGINS_REAL/sqldrivers/libqsqlite.so" "$STAGED_PLUGINS/sqldrivers/"
+    cat > "$TOOLS_DIR/qmake-fw" <<QMAKE_WRAPPER
+#!/bin/sh
+# qmake of $QMAKE, with QT_INSTALL_PLUGINS = $STAGED_PLUGINS (make-release-unix.sh)
+if [ "\$1" = "-query" ] && [ "\$2" = "QT_INSTALL_PLUGINS" ]; then echo "$STAGED_PLUGINS"; exit 0; fi
+if [ "\$1" = "-query" ] && [ -z "\$2" ]; then "$QMAKE" -query | sed "s|^QT_INSTALL_PLUGINS:.*|QT_INSTALL_PLUGINS:$STAGED_PLUGINS|"; exit 0; fi
+exec "$QMAKE" "\$@"
+QMAKE_WRAPPER
+    chmod +x "$TOOLS_DIR/qmake-fw"
+    QMAKE="$TOOLS_DIR/qmake-fw"
     export QMAKE
     # Both window systems: X11 and Wayland; nothing Qt Quick.
-    export EXTRA_PLATFORM_PLUGINS="libqwayland.so"
+    export EXTRA_PLATFORM_PLUGINS="libqwayland.so;libqoffscreen.so" # X11 (always deployed), Wayland, and offscreen for --self-test and screenshots without a display
     export EXTRA_QT_MODULES="waylandclient;svg"
 
     step "AppDir"

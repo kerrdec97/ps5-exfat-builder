@@ -815,6 +815,24 @@ private slots:
         QCOMPARE(power::perform(power::Action::Shutdown).error().code, ErrorCode::PermissionDenied);
     }
 
+    // Two names that are one file on this computer's drives share a key, so
+    // an extraction renames the second instead of writing over the first.
+    void hostNameKeyFollowsTheDrive()
+    {
+        const QString decomposed = QStringLiteral("café.bin"); // e + combining acute
+        const QString composed = QStringLiteral("café.bin");
+#if defined(Q_OS_WIN)
+        QCOMPARE(hostNameKey(QStringLiteral("Level1.BIN")), hostNameKey(QStringLiteral("level1.bin")));
+        QVERIFY(hostNameKey(decomposed) != hostNameKey(composed)); // NTFS keeps both
+#elif defined(Q_OS_MACOS)
+        QCOMPARE(hostNameKey(QStringLiteral("Level1.BIN")), hostNameKey(QStringLiteral("level1.bin")));
+        QCOMPARE(hostNameKey(decomposed), hostNameKey(composed)); // APFS: one name
+#else
+        QVERIFY(hostNameKey(QStringLiteral("Level1.BIN")) != hostNameKey(QStringLiteral("level1.bin"))); // ext4 keeps both
+        QVERIFY(hostNameKey(decomposed) != hostNameKey(composed));
+#endif
+    }
+
     // Keep-awake: on, then off again, without leaving a lock holder behind.
     // Where the platform refuses (no logind session in a container), "on"
     // reports false and changes nothing.

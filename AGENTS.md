@@ -15,6 +15,14 @@ program), and talks to a PS5 over the network (FTP, payloads, kernel log,
 ShadowMount+, Y2JB). The Python application of versions 1 to 4 is no longer in
 the repository (its tags remain; old documents are in `docs/history/`).
 
+Windows is the main platform (one exe). Linux (AppImage, tar.gz) and macOS
+(.app in a .dmg) builds come from the same code: what differs per system, the
+data folders, packaging and CI are in `native/docs/PLATFORMS.md`. On those
+systems Sony's tools run through Wine, fpkg-cli and the Backport engine are
+their native builds. Keep Windows behaviour unchanged when touching platform
+code, and never call a feature impossible on a system without checking the
+upstream tool's current releases first.
+
 The app is closed source (`native/packaging/LICENCE.txt`). Some parts are
 ports of GPL-3.0 code (PFS engine, AMPR index, fake-SELF reader, zstd pack
 writer); see `native/docs/DEPENDENCIES.md`. Never copy GPL or other copyleft
@@ -37,7 +45,7 @@ Full map: `native/docs/REPOSITORY_MAP.md`. In short:
 | `native/tests/` | One Qt Test program per `tst_*.cpp`, fakes, fixtures (`tests/data/**`) |
 | `native/packaging/` | Release scripts, notices, licence, private-file guard |
 | `native/docs/` | Architecture, UI, i18n, engines; records of the v5 rewrite |
-| `.github/workflows/` | Windows, Linux (sanitizers) and release workflows, started by hand or by a `v5.*` tag |
+| `.github/workflows/` | Windows, Linux and macOS (`native-unix.yml`), Linux sanitizers and release workflows, started by hand, for pull requests or by a `v5.*` tag |
 
 ## How the app starts
 
@@ -112,6 +120,15 @@ redirected stdout. Matrix and switches: `native/docs/TESTING.md`. Building
 without the network (`FETCHCONTENT_SOURCE_DIR_*`, local engine copies):
 `native/docs/DEPENDENCIES.md`.
 
+**Linux and macOS.** Commands and rules: `native/docs/PLATFORMS.md`. On the
+owner's PC Linux is built in WSL (`Ubuntu-22.04`, GCC 12, Qt 6.10.3 in
+`/root/Qt`); run its tests as the normal user `fwtest`, never as root (root
+ignores read-only files). macOS is built only on GitHub's runners
+(`native-unix.yml`, which also runs on pushes to `dev/linux-mac-port`); its
+compile and test failures appear as annotations, readable without signing in
+at `api.github.com/repos/<owner>/<repo>/check-runs/<job id>/annotations`.
+`_source.json` is generated on Windows.
+
 **Environment switches.** CTest sets these for every test; any run of the app
 or of a test program outside CTest must set them too:
 
@@ -121,6 +138,8 @@ or of a test program outside CTest must set them too:
 | `D97BETA_CONFIG_DIR`, `D97BETA_DATA_DIR`, `D97BETA_ENGINE_HOME` | Move the PS5 Backport engine's own files (shared with the user's standalone copy of that program) |
 | `FW_OFFLINE=1` | No update check, no Discord message, no online DLC lookup |
 | `FW_NO_POWER_ACTIONS=1` | Sleep and shut down after the queue are refused (also refused in any `tst_*` program) |
+| `FW_WINE=<wine>` | Linux and macOS: the Wine that runs Sony's tools, when the setting names none |
+| `FW_LAUNCHER_DIR`, `FW_LAUNCHER_EXE` | Set by the launcher (Windows one-file exe, Linux AppImage hook or folder start script): the folder and file the user starts |
 | `QT_QPA_PLATFORM=offscreen` | UI tests without a window (CTest sets it) |
 | `FW_LANG=<code>` / `qps` | Interface language; `qps` shows every translated text in brackets |
 | `FW_I18N_UPDATE=1` | `tst_i18n_source` rewrites `src/app/resources/lang/_source.json` |
