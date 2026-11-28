@@ -1,5 +1,6 @@
 #include "engines/dlc/FpkgCli.h"
 
+#include "core/Paths.h"
 #include "core/ProcessRunner.h"
 #include "core/Settings.h"
 #include "core/Tr.h"
@@ -21,10 +22,29 @@ QStringList candidates(const QString& raw)
 {
     if (raw.trimmed().isEmpty())
         return {};
+#ifdef Q_OS_WIN
     const QFileInfo fi(QDir::fromNativeSeparators(raw.trimmed()));
     if (fi.isFile())
         return {fi.absoluteFilePath()};
     return {QDir(fi.absoluteFilePath()).filePath(kFpkgCliExeName)};
+#else
+    QString path = QDir::cleanPath(raw.trimmed());
+    if (path == u'~' || path.startsWith(QStringLiteral("~/")))
+        path = QDir::home().filePath(path.mid(2));
+    const QFileInfo fi(path);
+    if (fi.isFile())
+        return {fi.absoluteFilePath()};
+    const QDir d(fi.absoluteFilePath());
+    const QString inFolder = QStringLiteral("fpkg-cli/") + kFpkgCliExeName;
+    // The program's own folder, then PSVIETHOA FPKG Builder's folder (the
+    // Linux archive's top folder, the folder of the macOS zip), then its
+    // app/ folder or .app: the fpkg-cli folder is beside them.
+    QStringList c{d.filePath(kFpkgCliExeName), d.filePath(inFolder)};
+    const QString name = fi.fileName();
+    if (name.endsWith(QStringLiteral(".app"), Qt::CaseInsensitive) || name == u"app")
+        c << QDir(fi.absolutePath()).filePath(inFolder);
+    return c;
+#endif
 }
 
 // `text` (an FW_TR_NOOP literal) filled in with `args`, in English to
@@ -46,16 +66,27 @@ FpkgCli validate(const QString& exe)
         problem(c, FW_TR_NOOP("Expected %1, but %2 was chosen."), kFpkgCliExeName, fi.fileName());
     else if (fi.size() < 1024 * 1024)
         problem(c, FW_TR_NOOP("%1 is too small to be the self-contained fpkg-cli program."), QDir::toNativeSeparators(c.exe));
+#ifndef Q_OS_WIN
+    else if (!fi.isExecutable())
+        problem(c, FW_TR_NOOP("%1 is not marked as executable. Run chmod +x on it, or unpack the PSVIETHOA archive again."),
+                c.exe);
+#endif
     return c;
 }
 
 } // namespace
 
+QStringList fpkgCliCandidates(const QString& configured)
+{
+    return candidates(configured);
+}
+
 QString bundledFpkgCliDir()
 {
     if (!QCoreApplication::instance())
         return {};
-    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools/fpkg-cli"));
+    // The program folder (Contents/Resources inside a macOS app bundle).
+    return QDir(Paths::resourceDir()).filePath(QStringLiteral("tools/fpkg-cli"));
 }
 
 FpkgCli locateFpkgCli(const QString& configured, const QString& envValue)
@@ -190,7 +221,12 @@ DependencyInfo probeFpkgCli(const SettingsValues& settings)
     if (!cli.ok()) {
         info.status = cli.exe.isEmpty() ? DependencyStatus::Missing : DependencyStatus::Error;
         info.detail = cli.shownProblems.join(u' ');
+#ifdef Q_OS_WIN
         info.howToFix = FW_TR("Choose fpkg-cli.exe (from PSVIETHOA FPKG Builder's fpkg-cli folder) in Settings > Tools.");
+#else
+        info.howToFix = FW_TR("Choose fpkg-cli from the Linux or macOS download of PSVIETHOA FPKG Builder (its fpkg-cli "
+                              "folder, or the whole unpacked folder) in Settings > Tools.");
+#endif
         return info;
     }
     CancellationSource cancel;
@@ -199,6 +235,17 @@ DependencyInfo probeFpkgCli(const SettingsValues& settings)
         info.status = DependencyStatus::Error;
         info.detail = run.ok() ? run->failureText() : run.error().message;
         info.howToFix = FW_TR("Check that the whole fpkg-cli folder was copied, then check again.");
+#ifndef Q_OS_WIN
+        // A .NET program on a system without the ICU library stops at once.
+        if (run.ok() && run->output.contains(QStringLiteral("ICU package"), Qt::CaseInsensitive))
+            info.howToFix = FW_TR("fpkg-cli needs the ICU library. Install libicu (Debian and Ubuntu: libicu-dev or "
+                                  "libicuNN; Fedora: libicu) with your package manager, then check again.");
+#endif
+#ifdef Q_OS_MACOS
+        else
+            info.howToFix = FW_TR("Check that the whole fpkg-cli folder was copied. If macOS blocked the program, allow "
+                                  "it in System Settings > Privacy & Security, then check again.");
+#endif
         return info;
     }
     const FpkgCliInfo parsed = parseInfoOutput(run->output);

@@ -9,6 +9,11 @@
 // <app>\tools\fpkg-cli (a private build's own copy, make-release.ps1
 // -PrivateDlcEngine). Nothing is searched for elsewhere and nothing is
 // downloaded.
+//
+// Linux and macOS: the program is "fpkg-cli" (PSVIETHOA ships a native
+// build of it). The configured path may also be PSVIETHOA FPKG Builder's own
+// folder (fpkg-cli/fpkg-cli in it), its app/ folder or its .app (the
+// fpkg-cli folder beside them), and the program must be marked executable.
 
 #include "core/Cancellation.h"
 #include "core/Dependencies.h"
@@ -22,7 +27,11 @@
 
 namespace fw::dlc {
 
+#ifdef Q_OS_WIN
 inline const QString kFpkgCliExeName = QStringLiteral("fpkg-cli.exe");
+#else
+inline const QString kFpkgCliExeName = QStringLiteral("fpkg-cli");
+#endif
 inline const QString kFpkgCliEnvVar = QStringLiteral("FW_FPKG_CLI");
 
 struct FpkgCli {
@@ -35,6 +44,11 @@ struct FpkgCli {
 
 // <app folder>/tools/fpkg-cli ("" without a QCoreApplication).
 QString bundledFpkgCliDir();
+
+// The files tried for a configured path, in order: the path itself when it
+// is a file, else kFpkgCliExeName in that folder (and, off Windows, in the
+// PSVIETHOA layouts described above).
+QStringList fpkgCliCandidates(const QString& configured);
 
 FpkgCli locateFpkgCli(const QString& configured, const QString& envValue);
 FpkgCli locateFpkgCli(const QString& configured); // env from FW_FPKG_CLI

@@ -1,5 +1,6 @@
 #include "engines/dlc/DlcSettings.h"
 
+#include "core/Tr.h"
 #include "engines/general/Module.h"
 
 #include <QRegularExpression>
@@ -57,14 +58,30 @@ void registerDlcSettings(SettingsSchema& s)
         d.key = keys::kFpkgCliPath;
         d.section = QStringLiteral("Tools");
         d.group = QStringLiteral("DLC engine");
-        d.label = QStringLiteral("fpkg-cli.exe");
-        d.description = QStringLiteral(
+        // Both systems' texts are FW_TR_NOOP, so the source list is the same
+        // whichever system builds it.
+#ifdef Q_OS_WIN
+        d.label = FW_TR_NOOP("fpkg-cli.exe");
+        d.description = FW_TR_NOOP(
             "PSVIETHOA's command-line front end of Drakmor's LibProsperoPkg engine, used to build PS5 DLC packages. "
             "Choose the .exe or its folder. Empty: the FW_FPKG_CLI environment variable if it is set, otherwise the "
             "copy included with a private build.");
+        d.fileFilter = FW_TR_NOOP("fpkg-cli (fpkg-cli.exe);;Programs (*.exe)");
+#else
+        d.label = FW_TR_NOOP("fpkg-cli");
+        d.description = FW_TR_NOOP(
+            "PSVIETHOA's command-line front end of Drakmor's LibProsperoPkg engine, used to build PS5 DLC packages. "
+            "Choose the fpkg-cli program, its folder, or the unpacked PSVIETHOA FPKG Builder folder (or its .app). "
+            "Empty: the FW_FPKG_CLI environment variable if it is set, otherwise the copy included with a private "
+            "build.");
+#ifdef Q_OS_MACOS
+        d.fileFilter = FW_TR_NOOP("fpkg-cli (fpkg-cli);;PSVIETHOA FPKG Builder (*.app);;All files (*)");
+#else
+        d.fileFilter = FW_TR_NOOP("fpkg-cli (fpkg-cli);;All files (*)");
+#endif
+#endif
         d.type = SettingType::FilePath;
         d.defaultValue = QString();
-        d.fileFilter = QStringLiteral("fpkg-cli (fpkg-cli.exe);;Programs (*.exe)");
         d.dependencyId = QStringLiteral("dlc.fpkgcli");
         d.order = 120;
         s.add(d);

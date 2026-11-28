@@ -128,7 +128,7 @@ Status FpkgVerifyJob::validate(const SettingsValues& settings) const
     const QString pc = passcodeProblem(m_request.passcode.isEmpty() ? s.passcode : m_request.passcode);
     if (!pc.isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Package passcode: %1").arg(pc));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     return success();
@@ -160,7 +160,7 @@ Status FpkgExtractJob::validate(const SettingsValues& settings) const
     const QString pc = passcodeProblem(m_request.passcode.isEmpty() ? s.passcode : m_request.passcode);
     if (!pc.isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Package passcode: %1").arg(pc));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     return success();

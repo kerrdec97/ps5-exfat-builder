@@ -1,6 +1,8 @@
 #include "engines/fpkg/Toolchain.h"
 
 #include "core/OrderedJson.h"
+#include "core/Paths.h"
+#include "core/ProcessRunner.h"
 #include "core/Settings.h"
 #include "core/Tr.h"
 #include "engines/fpkg/FpkgSettings.h"
@@ -69,8 +71,24 @@ QStringList candidates(const QString& raw)
     if (fi.isFile())
         return {fi.absoluteFilePath()};
     const QDir d(fi.absoluteFilePath());
+#ifdef Q_OS_WIN
     return {d.filePath(kPubCmdExeName), d.filePath(QStringLiteral("toolchain/") + kPubCmdExeName),
             d.filePath(QStringLiteral("bin/") + kPubCmdExeName)};
+#else
+    QStringList c{d.filePath(kPubCmdExeName), d.filePath(QStringLiteral("toolchain/") + kPubCmdExeName),
+                  d.filePath(QStringLiteral("bin/") + kPubCmdExeName)};
+    // PSVIETHOA FPKG Builder for Linux and macOS: sony-sdk/ (toolchain/ in it,
+    // or flat) in its folder, beside its app/ folder, or in its .app.
+    QStringList sdks{d.filePath(QStringLiteral("sony-sdk")),
+                     d.filePath(QStringLiteral("Contents/Resources/sony-sdk")),
+                     d.filePath(QStringLiteral("PSVIETHOA FPKG Builder.app/Contents/Resources/sony-sdk"))};
+    const QString name = QDir::cleanPath(fi.absoluteFilePath()).section(u'/', -1);
+    if (name == u"app")
+        sdks << QDir(QFileInfo(QDir::cleanPath(fi.absoluteFilePath())).absolutePath()).filePath(QStringLiteral("sony-sdk"));
+    for (const QString& sdk : sdks)
+        c << QDir(sdk).filePath(QStringLiteral("toolchain/") + kPubCmdExeName) << QDir(sdk).filePath(kPubCmdExeName);
+    return c;
+#endif
 }
 
 PubToolchain validate(const QString& exe)
@@ -122,7 +140,8 @@ QString bundledToolkitDir()
 {
     if (!QCoreApplication::instance())
         return {};
-    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools/fpkg-toolkit"));
+    // The program folder (Contents/Resources inside a macOS app bundle).
+    return QDir(Paths::resourceDir()).filePath(QStringLiteral("tools/fpkg-toolkit"));
 }
 
 PubToolchain locatePubTools(const QString& configured, const QString& envValue)
@@ -163,6 +182,18 @@ PubToolchain locatePubTools(const QString& configured, const QString& envValue)
 PubToolchain locatePubTools(const QString& configured)
 {
     return locatePubTools(configured, qEnvironmentVariable(kPubToolsEnvVar.toLatin1().constData()));
+}
+
+PubToolchain locatePublisher(const QString& configured, const QString& wineExecutable)
+{
+    PubToolchain t = locatePubTools(configured);
+    if (t.exe.isEmpty() || !needsWine(t.exe))
+        return t; // always on Windows
+    t.viaWine = true;
+    t.wine = locateWineFor(t.binDir, wineExecutable);
+    t.problems << t.wine.problems;
+    t.shownProblems << t.wine.shownProblems;
+    return t;
 }
 
 QString locateDds2png(const PubToolchain& tools, const QString& configured)
@@ -371,7 +402,11 @@ DependencyInfo probePubCmd(const SettingsValues& settings)
     info.name = QStringLiteral("Sony Publishing Tools (prospero-pub-cmd)");
     info.purpose = QStringLiteral("Builds, verifies and extracts PS5 FPKG packages. You supply your own copy.");
     info.settingKey = keys::kPubToolsPath;
+#ifdef Q_OS_WIN
     const PubToolchain t = locatePubTools(settings.string(keys::kPubToolsPath));
+#else
+    const PubToolchain t = locatePublisher(settings.string(keys::kPubToolsPath), settings.string(keys::kWineExecutable));
+#endif
     info.path = t.exe;
     info.version = t.profile;
     if (t.ok()) {
@@ -387,7 +422,59 @@ DependencyInfo probePubCmd(const SettingsValues& settings)
     info.howToFix = t.runtimeMissing ? FW_TR("Install the Microsoft Visual C++ 2015-2022 Redistributable (x64), then check again.")
                             : FW_TR("Choose your own prospero-pub-cmd.exe in Settings > Tools. The app does not "
                                     "include or download Sony software.");
+    if (t.viaWine && !t.wine.ok())
+        info.howToFix = t.wine.rosettaMissing
+            ? FW_TR("Install Rosetta 2 (in Terminal: softwareupdate --install-rosetta), then check again.")
+            : FW_TR("Install Wine (Linux: your distribution's wine package; macOS: Wine Stable from WineHQ or "
+                    "Homebrew), or choose the wine program in Settings > Tools.");
     return info;
+}
+
+DependencyInfo probeWine(const SettingsValues& settings)
+{
+    DependencyInfo info;
+    info.name = QStringLiteral("Wine");
+    info.purpose = QStringLiteral("Runs Sony's Windows Publishing Tools on Linux and macOS.");
+#ifdef Q_OS_WIN
+    Q_UNUSED(settings);
+    info.status = DependencyStatus::NotApplicable;
+    return info;
+#else
+    info.settingKey = keys::kWineExecutable;
+    const PubToolchain t = locatePubTools(settings.string(keys::kPubToolsPath));
+    const WineHost h = locateWineFor(t.exe.isEmpty() ? QString() : t.binDir, settings.string(keys::kWineExecutable));
+    info.path = h.wine;
+    if (!h.ok()) {
+        info.status = h.wine.isEmpty() ? DependencyStatus::Missing : DependencyStatus::Error;
+        info.detail = h.shownProblems.join(u' ');
+        info.howToFix = h.rosettaMissing
+            ? FW_TR("Install Rosetta 2 (in Terminal: softwareupdate --install-rosetta), then check again.")
+            : FW_TR("Install Wine (Linux: your distribution's wine package; macOS: Wine Stable from WineHQ or "
+                    "Homebrew), or choose the wine program in Settings > Tools.");
+        return info;
+    }
+    ProcessSpec spec;
+    spec.program = h.wine;
+    spec.arguments = {QStringLiteral("--version")};
+    spec.environment = wineEnvironment(QProcessEnvironment::systemEnvironment(), h.prefix);
+    spec.timeout = std::chrono::milliseconds(20000);
+    CancellationSource cancel;
+    auto r = runProcess(spec, cancel.token());
+    if (!r.ok() || !r->succeeded()) {
+        info.status = DependencyStatus::Error;
+        info.detail = FW_TR("%1 did not start: %2")
+                          .arg(h.wine, r.ok() ? r->output.trimmed().left(300) : r.error().message);
+        info.howToFix = FW_TR("Reinstall Wine, or choose another wine program in Settings > Tools.");
+        return info;
+    }
+    info.version = r->output.trimmed().section(u'\n', 0, 0);
+    info.status = DependencyStatus::Ready;
+    info.detail = winePrefixReady(h.prefix)
+        ? FW_TR("Found %1. The app's Wine prefix is ready (%2).").arg(h.wine, h.prefix)
+        : FW_TR("Found %1. The app's Wine prefix (%2) is created at the first FPKG run, which then takes about a "
+                "minute longer.").arg(h.wine, h.prefix);
+    return info;
+#endif
 }
 
 DependencyInfo probeDds2png(const SettingsValues& settings)

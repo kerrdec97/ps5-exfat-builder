@@ -14,6 +14,10 @@ void registerModule(ModuleContext& ctx)
                          probePubCmd);
     ctx.dependencies.add(QStringLiteral("sony.dds2png"), QStringLiteral("prospero-dds2png"),
                          QStringLiteral("Optional: rebuilds sce_sys images from their .dds copies."), probeDds2png);
+#ifndef Q_OS_WIN
+    ctx.dependencies.add(QStringLiteral("sony.wine"), QStringLiteral("Wine"),
+                         QStringLiteral("Runs Sony's Windows Publishing Tools on Linux and macOS."), probeWine);
+#endif
     registerFpkgJobs(ctx.jobs);
 }
 

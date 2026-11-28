@@ -639,10 +639,15 @@ void BuildImagePage::buildFormatCard()
                                                              {QStringLiteral("key"), fpkg::keys::kPubToolsPath},
                                                              {QStringLiteral("howToFix"), info.howToFix}}});
     });
-    m_toolsRow = plainRow(FW_TR("Sony Publishing Tools"), {}, toolsRight, card, &m_toolsDetail,
-                          FW_TR("FPKG builds run your own copy of prospero-pub-cmd.exe. Nothing from Sony is included or downloaded."));
+#ifdef Q_OS_WIN
+    const QString toolsHint = FW_TR("FPKG builds run your own copy of prospero-pub-cmd.exe. Nothing from Sony is included or downloaded.");
+#else
+    const QString toolsHint = FW_TR("FPKG builds run your own copy of prospero-pub-cmd.exe through Wine. Nothing from Sony "
+                                    "is included or downloaded.");
+#endif
+    m_toolsRow = plainRow(FW_TR("Sony Publishing Tools"), {}, toolsRight, card, &m_toolsDetail, toolsHint);
     m_toolsRow->setAccessibleName(FW_TR("Sony Publishing Tools"));
-    m_toolsDetail->setToolTip(FW_TR("FPKG builds run your own copy of prospero-pub-cmd.exe. Nothing from Sony is included or downloaded."));
+    m_toolsDetail->setToolTip(toolsHint);
 
     // One options panel per format: only that format's settings.
     const QStringList shared = {kVerify, kVerifyMode, kKeepTemp};

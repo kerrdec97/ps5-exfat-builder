@@ -26,6 +26,8 @@ namespace fw::fpkg {
 namespace keys {
 inline const QString kPubToolsPath = QStringLiteral("fpkg.pubToolsPath");
 inline const QString kDds2pngPath = QStringLiteral("fpkg.dds2pngPath");
+// Linux and macOS only (registered there): the wine program that runs Sony's tools.
+inline const QString kWineExecutable = QStringLiteral("fpkg.wineExecutable");
 inline const QString kCompressionLevel = QStringLiteral("fpkg.compressionLevel");
 inline const QString kPasscode = QStringLiteral("fpkg.passcode");
 inline const QString kKeepIntermediate = QStringLiteral("fpkg.keepIntermediate");
@@ -69,6 +71,7 @@ struct FpkgSettings {
     // Tools
     QString pubToolsPath;
     QString dds2pngPath;
+    QString wineExecutable; // "" = search (Linux and macOS; always "" on Windows)
 
     // Packing
     std::optional<int> compressionLevel; // nullopt = not passed (tool default 7)
