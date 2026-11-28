@@ -1422,9 +1422,14 @@ void BackportPage::prepareEngine()
         m_engineLine->setText(FW_TR("PS5 Backport engine %1 is not part of this installation.").arg(QLatin1String(bp::kEngineVersion)));
         m_engineBar->setTone(Tone::Err);
         m_engineBar->setTitle(FW_TR("The backport engine is missing"));
+#ifdef Q_OS_WIN
         m_engineBar->setMessage(FW_TR("This copy of the app has no engines\\backport\\%1. Download the app again from the "
                                                "official GitHub release page.")
                                     .arg(QLatin1String(bp::kEngineExeName)));
+#else
+        m_engineBar->setMessage(FW_TR("This copy of the app has no %1. Download the app again from the official GitHub release page.")
+                                    .arg(QDir::toNativeSeparators(bp::engineRelativePath())));
+#endif
         m_engineBar->show();
         return;
     }
@@ -3381,6 +3386,12 @@ void BackportPage::exportLogs(const QString& note, bool showSheet)
             self->log(QStringLiteral("OK"), QStringLiteral("Support logs saved: %1").arg(QDir::toNativeSeparators(res)));
 #ifdef Q_OS_WIN
             QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(res)});
+#elif defined(Q_OS_MACOS)
+            if (!testMode()) // osutil.reveal: Finder with the file selected
+                QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-R"), res});
+#else
+            if (!testMode()) // osutil.reveal: its folder (file managers cannot all select a file)
+                QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(res).absolutePath()));
 #endif
             if (showSheet)
                 Sheet::message(self->window(), FW_TR("Logs saved"),
