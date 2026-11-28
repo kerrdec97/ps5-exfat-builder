@@ -15,7 +15,9 @@
 
 #include "core/Cancellation.h"
 #include "core/Log.h"
+#include "core/ProcessRunner.h"
 #include "core/Result.h"
+#include "engines/fpkg/WineHost.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -109,6 +111,11 @@ struct ToolRunOptions {
     // Every line as printed, also those without an [Error]/[Warn]/[Info]
     // prefix (which onLine does not get).
     std::function<void(const QString& raw)> onAnyLine;
+    // Linux and macOS: run `program` through this Wine (PubToolchain::host()).
+    // The prefix is created first when needed, absolute POSIX arguments and
+    // TEMP/TMP become Z: paths, Wine's own "wine: ..." failures are errors,
+    // and a cancelled run stops the prefix's wineserver when it is idle.
+    std::optional<WineHost> wine;
 };
 
 struct ToolRunResult {
@@ -132,6 +139,11 @@ struct ToolRunResult {
 
 // Errors only when the program cannot be started.
 Result<ToolRunResult> runPubTool(const ToolRunOptions& options, const CancellationToken& token);
+
+// runProcess(), through `wine` when it is set (prospero-dds2png): the same
+// prefix, path and cancel rules as runPubTool().
+Result<ProcessResult> runToolProcess(ProcessSpec spec, const std::optional<WineHost>& wine,
+                                     const CancellationToken& token, const Log& log);
 
 // "hh:mm:ss.fffffff"
 QString formatElapsed(qint64 ms);

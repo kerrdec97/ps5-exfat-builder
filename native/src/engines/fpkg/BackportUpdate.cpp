@@ -623,7 +623,7 @@ Status validateBackportRequest(const BackportUpdateRequest& r, const FpkgSetting
         return Error(ErrorCode::InvalidArgument, QStringLiteral("The new version must use NN.NNN.NNN (e.g. 01.000.001)."));
     if (const QString pc = passcodeProblem(s.passcode); !pc.isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Package passcode: %1").arg(pc));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     return success();
@@ -772,7 +772,7 @@ Result<JobOutcome> runBackportUpdates(const BackportUpdateRequest& req, const Fp
     FW_TRY(validateBackportRequest(req, s));
     if (const int swept = sweepStaleBackportWork(); swept > 0)
         log.info(QStringLiteral("Removed %1 work folder(s) left by an interrupted backport build.").arg(swept));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     const SdkFixStatus sdk = checkSdkFixToolchain(tc);
     log.info(sdk.text);
     if (!sdk.ready())

@@ -568,35 +568,39 @@ private:
 Result<ToolRunResult> runPubTool(const ToolRunOptions& o, const CancellationToken& token)
 {
     ToolRunResult r;
+    // Through Wine, a "wine: ..." line of Wine itself means the tool did not run.
+    const auto take = [&](ToolLine l) {
+        if (o.wine && l.kind == LineKind::Warning && isWineFailureLine(l.raw))
+            l.kind = LineKind::Error;
+        if (l.kind == LineKind::Error)
+            r.errors << l.text;
+        else if (l.kind == LineKind::Warning)
+            r.warnings << l.text;
+        if (o.onLine && l.kind != LineKind::Dropped)
+            o.onLine(l);
+        if (o.onAnyLine)
+            o.onAnyLine(l.raw);
+    };
     PubCmdOutputParser out(
-        [&](const ToolLine& l) {
-            if (l.kind == LineKind::Error)
-                r.errors << l.text;
-            else if (l.kind == LineKind::Warning)
-                r.warnings << l.text;
-            if (o.onLine && l.kind != LineKind::Dropped)
-                o.onLine(l);
-            if (o.onAnyLine)
-                o.onAnyLine(l.raw);
-        },
+        take,
         [&](int steps) {
             r.barSteps = steps;
             if (o.onBar)
                 o.onBar(steps);
         },
         o.withBar);
-    PubCmdOutputParser err(
-        [&](const ToolLine& l) {
-            if (l.kind == LineKind::Error)
-                r.errors << l.text;
-            else if (l.kind == LineKind::Warning)
-                r.warnings << l.text;
-            if (o.onLine && l.kind != LineKind::Dropped)
-                o.onLine(l);
-            if (o.onAnyLine)
-                o.onAnyLine(l.raw);
-        },
-        {}, false);
+    PubCmdOutputParser err(take, {}, false);
+
+    if (o.wine) {
+        if (!o.wine->ok())
+            return Error(ErrorCode::DependencyMissing, o.wine->problems.join(u' '));
+        if (Status st = ensureWinePrefix(*o.wine, token, o.log); !st.ok()) {
+            if (!st.error().isCancelled())
+                return st.takeError();
+            r.cancelled = true;
+            return r;
+        }
+    }
 
     Watcher watcher(o, token);
     ProcessSpec spec;
@@ -620,11 +624,19 @@ Result<ToolRunResult> runPubTool(const ToolRunOptions& o, const CancellationToke
         }
         watcher.start(pid, applied);
     };
+    if (o.wine)
+        wrapForWine(spec, *o.wine);
     r.commandLine = describeCommandLine(spec);
     r.startedUtc = QDateTime::currentDateTimeUtc();
+    std::optional<WineRunScope> wineRun;
+    if (o.wine)
+        wineRun.emplace(o.wine->prefix);
     auto pr = runProcess(spec, token);
     watcher.stop();
+    wineRun.reset();
     r.finishedUtc = QDateTime::currentDateTimeUtc();
+    if (o.wine && pr.ok() && pr->cancelled)
+        stopWineServerIfIdle(*o.wine, o.log);
     if (!pr.ok())
         return pr.takeError();
     out.finish();
@@ -634,6 +646,29 @@ Result<ToolRunResult> runPubTool(const ToolRunOptions& o, const CancellationToke
     r.crashed = pr->crashed;
     r.elapsedMs = pr->elapsedMs;
     r.sawBar = out.sawBar();
+    return r;
+}
+
+Result<ProcessResult> runToolProcess(ProcessSpec spec, const std::optional<WineHost>& wine, const CancellationToken& token,
+                                     const Log& log)
+{
+    if (!wine)
+        return runProcess(spec, token);
+    if (!wine->ok())
+        return Error(ErrorCode::DependencyMissing, wine->problems.join(u' '));
+    if (Status st = ensureWinePrefix(*wine, token, log); !st.ok()) {
+        if (!st.error().isCancelled())
+            return st.takeError();
+        ProcessResult cancelled;
+        cancelled.cancelled = true;
+        return cancelled;
+    }
+    wrapForWine(spec, *wine);
+    std::optional<WineRunScope> run(std::in_place, wine->prefix);
+    auto r = runProcess(spec, token);
+    run.reset();
+    if (r.ok() && r->cancelled)
+        stopWineServerIfIdle(*wine, log);
     return r;
 }
 

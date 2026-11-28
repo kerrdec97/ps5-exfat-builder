@@ -108,8 +108,20 @@ std::string env(const char* name)
 #endif
 }
 
-fs::path u8(const std::string& s)
+fs::path u8(const std::string& in)
 {
+    std::string s = in;
+#ifndef _WIN32
+    // Run through the fake wine (tests/engines/fpkg/fake_wine.cpp), this
+    // program gets Wine's Z: paths, as Sony's tool does under Wine, which maps
+    // Z:\a\b to /a/b for it.
+    if (s.size() >= 3 && (s[0] == 'Z' || s[0] == 'z') && s[1] == ':' && (s[2] == '\\' || s[2] == '/')) {
+        s = s.substr(2);
+        for (char& c : s)
+            if (c == '\\')
+                c = '/';
+    }
+#endif
 #if defined(__cpp_char8_t)
     return fs::path(std::u8string(s.begin(), s.end()));
 #else

@@ -1,5 +1,6 @@
 #include "engines/fpkg/FpkgSettings.h"
 
+#include "core/Tr.h"
 #include "engines/general/Module.h"
 
 #include <QThread>
@@ -59,6 +60,9 @@ FpkgSettings FpkgSettings::from(const SettingsValues& v)
     FpkgSettings s;
     s.pubToolsPath = v.string(keys::kPubToolsPath).trimmed();
     s.dds2pngPath = v.string(keys::kDds2pngPath).trimmed();
+#ifndef Q_OS_WIN
+    s.wineExecutable = v.string(keys::kWineExecutable).trimmed();
+#endif
 
     const QString level = v.string(keys::kCompressionLevel);
     bool ok = false;
@@ -144,13 +148,26 @@ void registerFpkgSettings(SettingsSchema& s)
         d.section = tools;
         d.group = QStringLiteral("Sony Publishing Tools");
         d.label = QStringLiteral("prospero-pub-cmd.exe");
+#ifdef Q_OS_WIN
         d.description = QStringLiteral(
             "Your own copy of the Publishing Tools command-line tool. Choose the .exe, its folder, or a toolkit folder "
             "that contains toolchain\\ or bin\\. The app never includes or downloads Sony software. The "
             "SCE_PROSPERO_PUBTOOLS environment variable is used when this is empty.");
+        d.fileFilter = QStringLiteral("Publishing Tools (prospero-pub-cmd.exe);;Programs (*.exe)");
+#else
+        d.description = FW_TR_NOOP(
+            "Your own copy of the Publishing Tools command-line tool, a Windows program that runs through Wine. "
+            "Choose the .exe, its folder, a toolkit folder that contains toolchain/ or bin/, or PSVIETHOA FPKG "
+            "Builder's folder or .app (its sony-sdk folder). The app never includes or downloads Sony software. The "
+            "SCE_PROSPERO_PUBTOOLS environment variable is used when this is empty.");
+#ifdef Q_OS_MACOS
+        d.fileFilter = FW_TR_NOOP("Publishing Tools (prospero-pub-cmd.exe);;PSVIETHOA FPKG Builder (*.app);;Programs (*.exe)");
+#else
+        d.fileFilter = QStringLiteral("Publishing Tools (prospero-pub-cmd.exe);;Programs (*.exe)");
+#endif
+#endif
         d.type = SettingType::FilePath;
         d.defaultValue = QString();
-        d.fileFilter = QStringLiteral("Publishing Tools (prospero-pub-cmd.exe);;Programs (*.exe)");
         d.dependencyId = QStringLiteral("sony.pubcmd");
         d.order = order++;
         s.add(d);
@@ -172,6 +189,28 @@ void registerFpkgSettings(SettingsSchema& s)
         d.order = order++;
         s.add(d);
     }
+#ifndef Q_OS_WIN
+    {
+        // Linux and macOS: Sony's tools are Windows programs run through Wine.
+        // FW_TR_NOOP: the source list is also built on Windows, where this
+        // setting does not exist.
+        SettingDef d;
+        d.key = keys::kWineExecutable;
+        d.section = tools;
+        d.group = QStringLiteral("Sony Publishing Tools");
+        d.label = FW_TR_NOOP("Wine");
+        d.description = FW_TR_NOOP(
+            "The wine program that runs Sony's Windows tools on Linux and macOS. Empty: searched for automatically "
+            "(the Wine inside PSVIETHOA FPKG Builder's .app, then the usual install folders, then PATH). The app "
+            "keeps its own Wine prefix in its data folder.");
+        d.type = SettingType::FilePath;
+        d.defaultValue = QString();
+        d.fileFilter = FW_TR_NOOP("All files (*)");
+        d.dependencyId = QStringLiteral("sony.wine");
+        d.order = order++;
+        s.add(d);
+    }
+#endif
 
     // ---- FPKG · Packing --------------------------------------------------------
     order = 0;

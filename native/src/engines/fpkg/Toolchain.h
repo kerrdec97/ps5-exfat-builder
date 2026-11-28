@@ -8,9 +8,12 @@
 // private build's own copy), and nothing is downloaded.
 
 #include "core/Dependencies.h"
+#include "engines/fpkg/WineHost.h"
 
 #include <QString>
 #include <QStringList>
+
+#include <optional>
 
 namespace fw::fpkg {
 
@@ -29,16 +32,29 @@ struct PubToolchain {
     QStringList shownProblems;
     QStringList shownWarnings;
     bool runtimeMissing = false; // the VC++ x64 runtime is missing (one of `problems`)
+    // Linux and macOS: the tool is run through Wine (locatePublisher()); a
+    // Wine that cannot be used is one of `problems`.
+    bool viaWine = false;
+    WineHost wine;
 
     bool ok() const { return !exe.isEmpty() && problems.isEmpty(); }
     QString summary() const;
+    // How a path is written for the tool: as it is, or in Wine's Z: form.
+    QString toolPath(const QString& nativePath) const { return viaWine ? toWinePath(nativePath) : nativePath; }
+    std::optional<WineHost> host() const { return viaWine ? std::optional<WineHost>(wine) : std::nullopt; }
 };
 
 // `configured` may be the exe, its folder, or a toolkit root holding
-// toolchain\ or bin\. Falls back to `envValue` when `configured` is empty,
-// then to a toolkit bundled with a private build (bundledToolkitDir()).
+// toolchain\ or bin\ (off Windows also PSVIETHOA FPKG Builder's folder, its
+// app/ folder or its .app: sony-sdk/ in or beside them). Falls back to
+// `envValue` when `configured` is empty, then to a toolkit bundled with a
+// private build (bundledToolkitDir()).
 PubToolchain locatePubTools(const QString& configured, const QString& envValue);
 PubToolchain locatePubTools(const QString& configured); // env from SCE_PROSPERO_PUBTOOLS
+// locatePubTools(), then, where the tool is a Windows program on another
+// system, the Wine that runs it (`wineExecutable`: the fpkg.wineExecutable
+// setting). The same as locatePubTools() on Windows.
+PubToolchain locatePublisher(const QString& configured, const QString& wineExecutable);
 
 // <app folder>/tools/fpkg-toolkit ("" without a QCoreApplication).
 QString bundledToolkitDir();
@@ -92,5 +108,7 @@ QString publisherTempPath(const QString& dir, bool* aliased = nullptr);
 
 DependencyInfo probePubCmd(const SettingsValues& settings);
 DependencyInfo probeDds2png(const SettingsValues& settings);
+// Linux and macOS (registered there only): Wine, Rosetta 2 and the app's prefix.
+DependencyInfo probeWine(const SettingsValues& settings);
 
 } // namespace fw::fpkg

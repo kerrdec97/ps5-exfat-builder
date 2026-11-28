@@ -1092,7 +1092,7 @@ Status validateBuildRequest(const BuildRequest& r, const FpkgSettings& s)
     } else if (!r.baseFolder.isEmpty() || r.exactSource) {
         return Error(ErrorCode::InvalidArgument, QStringLiteral("An original game folder only applies to update builds."));
     }
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     // A name conflict that would stop the job is reported before it is queued.
@@ -1149,7 +1149,7 @@ Status validateAddonRequest(const AddonRequest& r, const FpkgSettings& s)
     const QString pc = passcodeProblem(s.passcode);
     if (!pc.isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Package passcode: %1").arg(pc));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     return success();
@@ -1488,6 +1488,7 @@ Result<JobOutcome> packAndFinish(PackJob& j)
 
     ToolRunOptions ro;
     ro.program = native(j.tc->exe);
+    ro.wine = j.tc->host();
     ro.arguments = imgCreateArgs(gp5Tool, partialTool, s.compressionLevel, baseTool);
     ro.workingDirectory = j.workingDir.isEmpty() ? chooseWorkingDir(*j.tc, gp5Tool) : j.workingDir;
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -1626,6 +1627,7 @@ Result<JobOutcome> packAndFinish(PackJob& j)
         pr->beginPhase(PhVerify, 0);
         ToolRunOptions vo;
         vo.program = native(j.tc->exe);
+        vo.wine = j.tc->host();
         vo.arguments = imgVerifyArgs(j.passcode.isEmpty() ? s.passcode : j.passcode, s.postVerify == PostVerify::ToolFull,
                                      j.aliases->toToolPath(fullPackage));
         vo.workingDirectory = ro.workingDirectory;
@@ -1854,6 +1856,7 @@ Result<QString> extractBaseForMerge(const QString& basePackage, const QString& o
                                 "(give the original game folder to skip this)."));
     ToolRunOptions o;
     o.program = native(tc.exe);
+    o.wine = tc.host();
     o.arguments = imgExtractArgs(s.passcode, aliases.toToolPath(basePackage), native(destTool.value()));
     o.workingDirectory = chooseWorkingDir(tc, dest);
     o.environment = publisherEnv(QDir(ctx.tempDir).filePath(QStringLiteral("extract-tmp")), aliases, ctx.log);
@@ -1891,7 +1894,7 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
     pr->setPhases(buildPhases(), buildWeights(s, false));
     FW_TRY(validateBuildRequest(req, s));
 
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     JobOutcome outcome;
@@ -1901,6 +1904,10 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
     }
     log.info(QStringLiteral("Publishing Tools: %1").arg(tc.summary()));
     const QString dds2png = locateDds2png(tc, s.dds2pngPath);
+    // Linux and macOS: the Windows converter runs through Wine, the toolkit's own when it has one.
+    std::optional<WineHost> ddsWine;
+    if (needsWine(dds2png))
+        ddsWine = tc.viaWine ? tc.wine : locateWineFor(QFileInfo(dds2png).absolutePath(), s.wineExecutable);
 
     const QFileInfo srcInfo(req.source);
     const QString output = QFileInfo(req.output.isEmpty() ? defaultOutputFolder(req.source, s.defaultOutputDir) : req.output)
@@ -2216,7 +2223,7 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
                     spec.workingDirectory = isAsciiPath(QFileInfo(dds2png).absolutePath()) ? QFileInfo(dds2png).absolutePath()
                                                                                          : QDir::tempPath();
                     spec.keepOutput = true;
-                    auto r = runProcess(spec, ctx.token);
+                    auto r = runToolProcess(spec, ddsWine, ctx.token, log);
                     if (!r.ok()) {
                         errors[i] = r.takeError();
                         continue;
@@ -2282,7 +2289,7 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
     }
     FW_TRY(writeFileAtomic(QDir(plan.assetsDir).filePath(QStringLiteral("sce_sys/param.json")), plan.paramBytes));
     FW_TRY(writeFileAtomic(plan.scenarioPath, plan.playgo.scenarioBytes));
-    const Gp5Project project = projectFromPlan(plan, s, [&](const QString& real) { return aliases.toToolPath(real); });
+    const Gp5Project project = projectFromPlan(plan, s, [&](const QString& real) { return tc.toolPath(aliases.toToolPath(real)); });
     FW_TRY(writeFileAtomic(plan.gp5Path, writeGp5(project)));
 
     QStringList createLog;
@@ -2370,7 +2377,7 @@ Result<JobOutcome> runAddon(const AddonRequest& req, const FpkgSettings& s, JobC
     const Log& log = ctx.log;
     pr->setPhases(addonPhases(), buildWeights(s, true));
     FW_TRY(validateAddonRequest(req, s));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     JobOutcome outcome;
@@ -2437,7 +2444,7 @@ Result<JobOutcome> runAddon(const AddonRequest& req, const FpkgSettings& s, JobC
     g.contentId = cid;
     g.entitlementKey = req.entitlementKey.toLower();
     for (const ScannedFile& f : scan.files)
-        g.files.push_back({f.rel, aliases.toToolPath(f.absPath), std::nullopt, false});
+        g.files.push_back({f.rel, tc.toolPath(aliases.toToolPath(f.absPath)), std::nullopt, false});
     if (s.keepEmptyFolders)
         for (const QString& d : scan.emptyDirs)
             if (pathRuleProblem(d).isEmpty())
@@ -2501,7 +2508,7 @@ Result<JobOutcome> runVerify(const VerifyRequest& req, const FpkgSettings& s, Jo
     const QString passcode = req.passcode.isEmpty() ? s.passcode : req.passcode;
     if (!passcodeProblem(passcode).isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Package passcode: %1").arg(passcodeProblem(passcode)));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     JobOutcome o;
@@ -2521,6 +2528,7 @@ Result<JobOutcome> runVerify(const VerifyRequest& req, const FpkgSettings& s, Jo
         return dir.takeError();
     ToolRunOptions ro;
     ro.program = native(tc.exe);
+    ro.wine = tc.host();
     ro.arguments = imgVerifyArgs(passcode, req.integrity, aliases.toToolPath(target));
     ro.workingDirectory = chooseWorkingDir(tc, target);
     ro.environment = publisherEnv(QDir(ctx.tempDir).filePath(QStringLiteral("verify-tmp")), aliases, ctx.log);
@@ -2561,7 +2569,7 @@ Result<JobOutcome> runExtract(const ExtractRequest& req, const FpkgSettings& s, 
     const QString passcode = req.passcode.isEmpty() ? s.passcode : req.passcode;
     if (!passcodeProblem(passcode).isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Package passcode: %1").arg(passcodeProblem(passcode)));
-    const PubToolchain tc = locatePubTools(s.pubToolsPath);
+    const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
         return Error(ErrorCode::DependencyMissing, tc.problems.join(u' '));
     // img_extract writes into "<destination>.part", which takes the
@@ -2598,6 +2606,7 @@ Result<JobOutcome> runExtract(const ExtractRequest& req, const FpkgSettings& s, 
     pr->beginPhase(0, 0);
     ToolRunOptions ro;
     ro.program = native(tc.exe);
+    ro.wine = tc.host();
     ro.arguments = imgExtractArgs(passcode, aliases.toToolPath(target), native(destTool.value()));
     ro.workingDirectory = chooseWorkingDir(tc, target);
     ro.environment = publisherEnv(QDir(ctx.tempDir).filePath(QStringLiteral("extract-tmp")), aliases, ctx.log);
@@ -2736,6 +2745,7 @@ Result<PublisherVerifyReport> verifyPublisherPackage(const QString& package, con
     const auto pass = [&](bool format, bool integrity) -> Result<ToolRunResult> {
         ToolRunOptions o;
         o.program = native(tc.exe);
+        o.wine = tc.host();
         o.arguments = imgVerifyArgs(s.passcode, format, integrity, tool);
         o.workingDirectory = chooseWorkingDir(tc, tool);
         o.environment = env;
@@ -2793,6 +2803,7 @@ Result<QString> extractPackage(const QString& package, const QString& destinatio
         return destTool.takeError();
     ToolRunOptions o;
     o.program = native(tc.exe);
+    o.wine = tc.host();
     o.arguments = imgExtractArgs(s.passcode, aliases.toToolPath(fi.absoluteFilePath()), native(destTool.value()));
     o.workingDirectory = chooseWorkingDir(tc, destination);
     o.environment = publisherEnv(QDir(ctx.tempDir).filePath(QStringLiteral("extract-tmp")), aliases, ctx.log);
