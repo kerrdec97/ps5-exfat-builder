@@ -27,6 +27,7 @@
 #include "support/TestSupport.h"
 
 #include <QAbstractButton>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -35,6 +36,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
@@ -77,6 +79,27 @@ const char* const kFakeEngine =
     ":selftest\r\n"
     "echo {\"event\":\"result\",\"status\":\"DONE\",\"revision\":\"fake-0001\"}\r\n"
     "exit /b 0\r\n";
+
+// The same stand-in for Linux and macOS (a /bin/sh script).
+const char* const kFakeEngineSh =
+    "#!/bin/sh\n"
+    "d=$(dirname \"$0\")\n"
+    "if grep -q selftest \"$2\" 2>/dev/null; then\n"
+    "  echo '{\"event\":\"result\",\"status\":\"DONE\",\"revision\":\"fake-0001\"}'\n"
+    "  exit 0\n"
+    "fi\n"
+    "cp \"$2\" \"$d/last-job.json\"\n"
+    "echo start >> \"$d/starts.log\"\n"
+    "echo '{\"event\":\"progress\",\"stage\":\"BASELINE\",\"label\":\"Working\",\"detail\":\"\",\"pct\":10,\"phase\":\"engine\"}'\n"
+    "if [ -f \"$d/hold.flag\" ]; then\n"
+    "  while [ ! -f \"$d/go.flag\" ]; do sleep 0.05; done\n"
+    "  rm -f \"$d/hold.flag\" \"$d/go.flag\"\n"
+    "  echo '{\"event\":\"result\",\"status\":\"DONE\",\"headline\":\"Done by the test\"}'\n"
+    "  exit 0\n"
+    "fi\n"
+    "read LINE\n"
+    "echo '{\"event\":\"result\",\"status\":\"CANCELLED\",\"headline\":\"Cancelled by the test\"}'\n"
+    "exit 0\n";
 
 QByteArray readAll(const QString& path)
 {
@@ -229,8 +252,14 @@ private slots:
         QVERIFY(bp::folders().configDir.startsWith(QDir::fromNativeSeparators(m_root.path()), Qt::CaseInsensitive));
         m_settingsFile = bp::folders().settingsPath;
 
+#ifdef Q_OS_WIN
         const QString engine = m_root.filePath(QStringLiteral("engine/fake-engine.cmd"));
         QVERIFY(fwtest::writeTextFile(engine, kFakeEngine));
+#else
+        const QString engine = m_root.filePath(QStringLiteral("engine/fake-engine.sh"));
+        QVERIFY(fwtest::writeTextFile(engine, kFakeEngineSh));
+        QVERIFY(QFile::setPermissions(engine, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+#endif
         qputenv("FW_BACKPORT_ENGINE", QDir::toNativeSeparators(engine).toUtf8());
         m_startsLog = m_root.filePath(QStringLiteral("engine/starts.log"));
 
@@ -482,6 +511,60 @@ private slots:
         // A cancelled batch is reported as cancelled, not as "finished" with a logs question.
         QTest::qWait(300);
         QVERIFY2(!m_sheetsSeen.join(u'\n').contains(QStringLiteral("switch finished")), qPrintable(m_sheetsSeen.join(u'\n')));
+    }
+
+    // Add DLC (0.3.5-test5): the ticked game's backported folder, its DLC
+    // found offline (dlc.onlineLookup off: the web is never asked; this test
+    // runs without FW_OFFLINE) from its dlc_emu.ini,
+    // ticked, and the "dlc" job the worker gets. MOCK (fake engine).
+    void addDlcFindsAndSendsTheDlcJob()
+    {
+        if (!pages::BackportPage::engineHasDlc())
+            QSKIP("the bundled engine has no Add DLC (0.3.5-test5 and later)");
+        QTRY_VERIFY_WITH_TIMEOUT(headerButton(QStringLiteral("Add DLC…")) && headerButton(QStringLiteral("Add DLC…"))->isEnabled(), 30000);
+        const QString game1 = QDir(m_games).filePath(QStringLiteral("PPSA10001 Game 1"));
+        const QString cid = QStringLiteral("EP0000-PPSA10001_00-TESTDLC000000001");
+        QVERIFY(fwtest::writeTextFile(QDir(game1).filePath(QStringLiteral("dlc_emu.ini")),
+                                      QStringLiteral("# Test DLC\n[PSAC]\ncontent_id=%1\nmountable=false\n").arg(cid).toUtf8()));
+        const auto removeIni = qScopeGuard([&] { QFile::remove(QDir(game1).filePath(QStringLiteral("dlc_emu.ini"))); });
+        QVERIFY(m_ctx->settings().setValue(QStringLiteral("dlc.onlineLookup"), false).ok());
+        const auto lookupBack = qScopeGuard([&] { (void)m_ctx->settings().setValue(QStringLiteral("dlc.onlineLookup"), true); });
+        tickOnly({QStringLiteral("PPSA10001")});
+        const int before = starts();
+        bool listed = false, hasAppContentBox = false, offlineSaid = false;
+        QString sheetText;
+        expectSheet(QStringLiteral("Make the package"), [&](ui::Sheet* sheet) {
+            if (!sheet->findChild<QLineEdit*>())
+                return; // not the Add DLC sheet
+            listed = QTest::qWaitFor([&] {
+                for (auto* cb : sheet->findChildren<QCheckBox*>())
+                    if (cb->text() == QLatin1String("Test DLC") && cb->isChecked())
+                        return true;
+                return false;
+            }, 10000);
+            for (auto* cb : sheet->findChildren<QCheckBox*>())
+                hasAppContentBox = hasAppContentBox || cb->text() == QLatin1String("Leave out libSceAppContent.sprx");
+            sheetText = texts(sheet).join(u'\n');
+            offlineSaid = sheetText.contains(QStringLiteral("Online lookups are off")) && !sheetText.contains(QStringLiteral("ProsperoPatches answered"));
+            sheetButton(sheet, QStringLiteral("Make the package"))->click();
+        });
+        clickLater(headerButton(QStringLiteral("Add DLC…")));
+        QTRY_VERIFY_WITH_TIMEOUT(m_expectMet, 20000);
+        QVERIFY(listed);
+        QVERIFY(hasAppContentBox);
+        QVERIFY2(offlineSaid, qPrintable(sheetText));
+        QTRY_COMPARE_WITH_TIMEOUT(starts(), before + 1, 10000);
+        const QJsonObject job = readJson(m_root.filePath(QStringLiteral("engine/last-job.json")));
+        QCOMPARE(job.value(QStringLiteral("cmd")).toString(), QStringLiteral("dlc"));
+        QCOMPARE(job.value(QStringLiteral("package")).toString(), QDir::toNativeSeparators(game1));
+        QCOMPARE(job.value(QStringLiteral("title_id")).toString(), QStringLiteral("PPSA10001"));
+        QCOMPARE(job.value(QStringLiteral("appcontent")).toBool(), true);
+        QCOMPARE(job.value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(m_out));
+        const QJsonArray entries = job.value(QStringLiteral("entries")).toArray();
+        QCOMPARE(entries.size(), 1);
+        QCOMPARE(entries.first().toObject().value(QStringLiteral("content_id")).toString(), cid);
+        QCOMPARE(entries.first().toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Test DLC"));
+        QVERIFY(cancelRun());
     }
 
     // A second start while the first is still checking its destinations must
@@ -865,9 +948,14 @@ private slots:
         QCOMPARE(own.value(QStringLiteral("game_dir")).toString(), QDir::toNativeSeparators(row.game.path));
         QCOMPARE(own.value(QStringLiteral("unchanged")).toArray(), QJsonArray{QStringLiteral("sce_module/libA.prx")});
         QVERIFY(own.value(QStringLiteral("source_files")).toObject().contains(QStringLiteral("eboot.bin")));
-        const QJsonObject chosen = pages::BackportPage::sdkJob(6, QStringLiteral("E:/out/a.zip"), QString(), nullptr);
+#ifdef Q_OS_WIN
+        const QString outDir = QStringLiteral("E:/out");
+#else
+        const QString outDir = QStringLiteral("/media/e/out");
+#endif
+        const QJsonObject chosen = pages::BackportPage::sdkJob(6, outDir + QStringLiteral("/a.zip"), QString(), nullptr);
         QVERIFY(!chosen.contains(QStringLiteral("game_dir")) && !chosen.contains(QStringLiteral("unchanged")) && !chosen.contains(QStringLiteral("source_files")));
-        QCOMPARE(chosen.value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(QStringLiteral("E:/out")));
+        QCOMPARE(chosen.value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(outDir));
         QCOMPARE(chosen.value(QStringLiteral("source_sdk")).toString(), QString());
     }
 
