@@ -1,15 +1,18 @@
 #include "app/pages/BackportPage.h"
 
 #include "app/AppContext.h"
+#include "app/backport/BackportDlc.h"
 #include "app/ui/Icons.h"
 #include "app/ui/Sheet.h"
 #include "core/FileUtil.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Tr.h"
+#include "engines/dlc/DlcSettings.h"
 #include "engines/fpkg/BackportUpdate.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
@@ -29,6 +32,7 @@
 #include <QPainterPath>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
@@ -40,6 +44,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <optional>
 
 namespace fw::pages {
 
@@ -117,6 +122,44 @@ const QString kOfflineTip =
                "offline path. It works only where the engine finds the game's own network check; the result of each game "
                "says whether it was applied, or why not. Proved on one game so far. Online features (multiplayer, account "
                "sign-in) stay off on every firmware, also with a working connection. It is off again at every start.");
+
+// The words of PS5 Backport GUI 0.3.5-test5 (gui.py DLC_BTN_TIP, DLC_WHEN,
+// DLC_MANUAL, the fakelib dialog's AppContent box; pssr2_text OPTION_*, TIP).
+const QString kDlcTip =
+    FW_TR_NOOP("Add your DLC to the ticked games' backports (or to a backport ZIP / folder you choose). The program finds the game's "
+               "DLC for you, from the game's files, the PlayStation Store and ProsperoPatches, and adds the dlc_emu libraries with "
+               "that list. The executables are not touched, so a game that also needs a patch to its eboot.bin (Street Fighter 6, "
+               "Invincible VS) still needs that fix by hand.");
+const QString kDlcWhen =
+    FW_TR_NOOP("A backup keeps the game but not your DLC licences, so the game shows its DLC as not owned. This adds the dlc_emu "
+               "libraries and a list of the game's DLC to the backport. The list is found for you, from the game's own files, the "
+               "PlayStation Store and ProsperoPatches: everything that is DLC is ticked, editions, season passes and currency are "
+               "not. Untick anything you don't want. The game's executables stay as they are.");
+const QString kDlcManual =
+    FW_TR_NOOP("Some games check their DLC in their own code and also need a patch to their eboot.bin (Street Fighter 6 and "
+               "Invincible VS did). This tool cannot make that patch: for those games the DLC stays locked until a fix for that "
+               "game is made by hand.");
+const QString kDlcAfter =
+    FW_TR_NOOP("Test the result on the console. If the DLC still shows as not owned, the game checks its DLC in its own code and "
+               "needs a patch to its eboot.bin, which this tool cannot make: that fix has to be made by hand for the game. If the "
+               "game hangs, try again with libSceAppContent.sprx left out.");
+const QString kNoAppContentTip =
+    FW_TR_NOOP("Only for a game that hangs or stops at launch with the DLC libraries. Games that list their DLC through AppContent "
+               "then see none. Default off.");
+const QString kOmitAppContentTip =
+    FW_TR_NOOP("Only for a game that stops at launch with the dump's own DLC library (DAVE THE DIVER, GitHub #17). Default off.");
+const QString kProConsoleText =
+    FW_TR_NOOP("Turns on the game's own Pro mode on every Pro firmware from 9.00. Leave off for a base PS5.");
+const QString kProConsoleTip =
+    FW_TR_NOOP("For a game that declares PS5 Pro support, the backport is made as a PS5 Pro build: a Pro-only ZIP ('... PS5 Pro "
+               "backport files.zip') with the game's own Pro mode turned on. Install it only on a PS5 Pro with firmware 9.00 or "
+               "later. A game that declares no Pro support keeps the normal ZIP, because a PS5 Pro runs it in base mode. Not yet "
+               "confirmed on a Pro: each game needs a console test. The same eboot changes worked in Black Flag and UFC 6 backports. "
+               "Testers saw no image change from PSSR.");
+// The engine's change log for 0.3.5-test5 (GTA VI title package).
+const QString kProConsoleGta =
+    FW_TR_NOOP("GTA VI (PPSA38500, 01.002.001) is built from its proven package: with this ticked, the PS5 Pro package (V24 PRO: Pro "
+               "mode and PSSR, firmware 9.05 and later); without it, the base package (V24).");
 
 // Backups & support's engine line once the engine is ready. A testing build
 // (the owner's published 0.3.5-test4) says so.
@@ -535,10 +578,18 @@ BackportPage::BackportPage(AppContext& ctx, JobQueueModel&, LogModel&, LibrarySt
     m_switchBtn = button(FW_TR("Switch AMPR / PlayGo…"), ButtonVariant::Secondary, QStringLiteral("replace"), this);
     m_switchBtn->setToolTip(tip(kFakelibTip));
     m_start = button(FW_TR("Start Backport"), ButtonVariant::Primary, QStringLiteral("play"), this);
+    // Add DLC (PS5 Backport GUI 0.3.5-test5): beside the library switch, as in
+    // that program's tool row; not shown for an engine without the job.
+    m_dlcBtn = button(FW_TR("Add DLC…"), ButtonVariant::Secondary, QStringLiteral("package_plus"), this);
+    m_dlcBtn->setToolTip(tip(kDlcTip));
+    m_dlcBtn->setVisible(engineHasDlc());
+    if (engineHasDlc())
+        header()->addAction(m_dlcBtn);
     header()->addAction(m_switchBtn);
     header()->addAction(m_start);
     connect(m_start, &QPushButton::clicked, this, &BackportPage::startOrCancel);
     connect(m_switchBtn, &QPushButton::clicked, this, [this] { switchFakelib(checkedKeys()); });
+    connect(m_dlcBtn, &QPushButton::clicked, this, [this] { addDlc(checkedKeys()); });
 
     m_engineBar = new InfoBar(Tone::Warn, this);
     m_engineBar->hide();
@@ -921,8 +972,16 @@ void BackportPage::buildSideColumn(QVBoxLayout* into)
     };
     addSwitch(FW_TR("Apply to game folders"), FW_TR("Copy the files into the game folders, after a backup."), kApplyTip, m_apply);
     addSwitch(FW_TR("PS5 Pro fix"), FW_TR("For a black screen or GPU hang on a PS5 Pro."), kProFixTip, m_proFix);
-    addSwitch(FW_TR("PS5 Pro build (Pro FW 9.00+)"),
-              FW_TR("Pro-only ZIP: the game's own Pro checks, and its PSSR, answer Pro on every Pro firmware."), kPssr2Tip, m_proBuild);
+    if (engineHasDlc()) {
+        // 0.3.5's name for the same job option (pssr2): "PS5 Pro console". In
+        // 0.3.5-test5 it also picks GTA VI's proven PS5 Pro package.
+        addSwitch(FW_TR("PS5 Pro console (Pro FW 9.00+)"), i18n::translate(kProConsoleText), kProConsoleTip, m_proBuild);
+        m_proBuild->setToolTip(QStringLiteral("<p style='white-space:normal'>%1</p><p style='white-space:normal'>%2</p>")
+                                   .arg(i18n::translate(kProConsoleTip).toHtmlEscaped(), i18n::translate(kProConsoleGta).toHtmlEscaped()));
+    } else {
+        addSwitch(FW_TR("PS5 Pro build (Pro FW 9.00+)"),
+                  FW_TR("Pro-only ZIP: the game's own Pro checks, and its PSSR, answer Pro on every Pro firmware."), kPssr2Tip, m_proBuild);
+    }
     // Off at every start and never saved, as in PS5 Backport GUI 0.3.5; an
     // engine without the option (0.3.4) does not show it.
     m_offlineRow = addSwitch(FW_TR("Offline mode (skip PSN sign-in)"),
@@ -1278,6 +1337,14 @@ bool BackportPage::engineHasOfflineMode()
     return QLatin1String(bp::kEngineVersion) != QLatin1String("0.3.4");
 }
 
+bool BackportPage::engineHasDlc()
+{
+    // Add DLC (the "dlc" job), the fakelib job's omit_appcontent and the GTA VI
+    // title package came with 0.3.5-test5; the two older pins have none.
+    const QLatin1String v(bp::kEngineVersion);
+    return v != QLatin1String("0.3.4") && v != QLatin1String("0.3.5-test4");
+}
+
 // The one gate into Running: from Idle, or from the destination check of this
 // very run, and never while a worker is alive. One worker at a time.
 bool BackportPage::enterRunning(Kind kind)
@@ -1311,6 +1378,7 @@ void BackportPage::updateButtons()
     // finish): nothing to press.
     m_start->setEnabled(!(isPreflight() || (running && (isCancelling() || m_kind == Kind::Restore))));
     m_switchBtn->setEnabled(!busy && !isScanning());
+    m_dlcBtn->setEnabled(m_switchBtn->isEnabled()); // and so can Add DLC
     m_rescanBtn->setEnabled(!busy && !isScanning());
     m_addBtn->setEnabled(!busy);
     m_rootsBtn->setEnabled(!busy);
@@ -1422,9 +1490,14 @@ void BackportPage::prepareEngine()
         m_engineLine->setText(FW_TR("PS5 Backport engine %1 is not part of this installation.").arg(QLatin1String(bp::kEngineVersion)));
         m_engineBar->setTone(Tone::Err);
         m_engineBar->setTitle(FW_TR("The backport engine is missing"));
+#ifdef Q_OS_WIN
         m_engineBar->setMessage(FW_TR("This copy of the app has no engines\\backport\\%1. Download the app again from the "
                                                "official GitHub release page.")
                                     .arg(QLatin1String(bp::kEngineExeName)));
+#else
+        m_engineBar->setMessage(FW_TR("This copy of the app has no %1. Download the app again from the official GitHub release page.")
+                                    .arg(QDir::toNativeSeparators(bp::engineRelativePath())));
+#endif
         m_engineBar->show();
         return;
     }
@@ -2297,6 +2370,7 @@ void BackportPage::runNext()
         static const QHash<int, QString> kinds = {{int(Kind::Sdk), FW_TR_NOOP("SDK %1 build")},
                                                   {int(Kind::ProBuild), FW_TR_NOOP("PS5 Pro build")},
                                                   {int(Kind::Fakelib), FW_TR_NOOP("Switch AMPR / PlayGo")},
+                                                  {int(Kind::Dlc), FW_TR_NOOP("Add DLC")},
                                                   {int(Kind::Restore), FW_TR_NOOP("Restore")}};
         QString kind = i18n::translate(kinds.value(int(m_kind)));
         if (m_kind == Kind::Sdk)
@@ -2386,7 +2460,10 @@ void BackportPage::onFinished(const QJsonObject& result)
         r->pct = 0;
         const QString status = result.value(QStringLiteral("status")).toString();
         if (status == QLatin1String("DONE")) {
-            const char* mergeKey = m_kind == Kind::Sdk ? "sdk_rebuild" : m_kind == Kind::ProBuild ? "pssr2_test" : "fakelib_swap";
+            const char* mergeKey = m_kind == Kind::Sdk        ? "sdk_rebuild"
+                                   : m_kind == Kind::ProBuild ? "pssr2_test"
+                                   : m_kind == Kind::Dlc      ? "dlc"
+                                                              : "fakelib_swap";
             if (m_kind != Kind::Restore)
                 r->result.insert(QLatin1String(mergeKey), result);
         }
@@ -2445,6 +2522,19 @@ QList<QPair<QString, QString>> BackportPage::newerEngineDetails(const QJsonObjec
         const QString note = r.value(QLatin1String(key)).toString();
         if (!note.isEmpty())
             out.append({label, note});
+    }
+    // A proven title package (0.3.5-test5 title_recipes: GTA VI) used in place
+    // of the engine's build, or the engine's note why it was not.
+    const QJsonObject recipe = r.value(QStringLiteral("title_recipe")).toObject();
+    if (recipe.value(QStringLiteral("used")).toBool()) {
+        QStringList parts;
+        const QString label = recipe.value(QStringLiteral("label")).toString(), fw = recipe.value(QStringLiteral("firmware")).toString();
+        parts << (fw.isEmpty() ? label : QStringLiteral("%1 (%2)").arg(label, fw));
+        if (const QString ev = recipe.value(QStringLiteral("evidence")).toString(); !ev.isEmpty())
+            parts << ev;
+        out.append({FW_TR_NOOP("Proven title package"), parts.join(QStringLiteral(". "))});
+    } else if (const QString note = recipe.value(QStringLiteral("note")).toString(); !note.isEmpty()) {
+        out.append({FW_TR_NOOP("Proven title package"), note});
     }
     // A restore (0.3.5-test4 worker.restore): the engine's own sentence about
     // what it left, otherwise the files it names.
@@ -2648,6 +2738,9 @@ void BackportPage::startBatch(Kind kind, std::vector<Item> items)
     case Kind::Fakelib:
         setState(FW_TR("Switching AMPR / PlayGo\u2026"), Tone::Info);
         break;
+    case Kind::Dlc:
+        setState(FW_TR("Adding DLC\u2026"), Tone::Info);
+        break;
     case Kind::Restore:
         setState(FW_TR("Restoring original files\u2026"), Tone::Info);
         break;
@@ -2669,11 +2762,13 @@ void BackportPage::batchFinished()
     if (cancelled) {
         static const QHash<int, QString> what = {{int(Kind::Sdk), QStringLiteral("SDK rebuild")},
                                                  {int(Kind::ProBuild), QStringLiteral("PS5 Pro build")},
-                                                 {int(Kind::Fakelib), QStringLiteral("AMPR / PlayGo switch")}};
+                                                 {int(Kind::Fakelib), QStringLiteral("AMPR / PlayGo switch")},
+                                                 {int(Kind::Dlc), QStringLiteral("Adding DLC")}};
         // What the page shows: one whole sentence per kind (the log above keeps the English).
         static const QHash<int, QString> cancelledText = {{int(Kind::Sdk), FW_TR_NOOP("SDK rebuild cancelled")},
                                                           {int(Kind::ProBuild), FW_TR_NOOP("PS5 Pro build cancelled")},
-                                                          {int(Kind::Fakelib), FW_TR_NOOP("AMPR / PlayGo switch cancelled")}};
+                                                          {int(Kind::Fakelib), FW_TR_NOOP("AMPR / PlayGo switch cancelled")},
+                                                          {int(Kind::Dlc), FW_TR_NOOP("Adding DLC cancelled")}};
         int made = 0;
         for (const auto& [item, res] : m_batchResults)
             if (res.value(QStringLiteral("status")).toString() == QLatin1String("DONE")) {
@@ -2719,7 +2814,8 @@ void BackportPage::batchFinished()
     }
     static const QHash<int, QString> doneLabel = {{int(Kind::Sdk), FW_TR_NOOP("SDK rebuild finished")},
                                                   {int(Kind::ProBuild), FW_TR_NOOP("PS5 Pro build finished")},
-                                                  {int(Kind::Fakelib), FW_TR_NOOP("AMPR / PlayGo switch finished")}};
+                                                  {int(Kind::Fakelib), FW_TR_NOOP("AMPR / PlayGo switch finished")},
+                                                  {int(Kind::Dlc), FW_TR_NOOP("Adding DLC finished")}};
     m_current->setFullText(i18n::translate(doneLabel.value(int(kind))));
     QStringList lines;
     int ok = 0, failed = 0;
@@ -2758,6 +2854,8 @@ void BackportPage::batchFinished()
         } else if (kind == Kind::ProBuild) {
             text += QStringLiteral("\n\n")
                 + FW_TR("Install these only on a PS5 Pro with firmware 9.00 or later. Base PS5 consoles keep the normal backport.");
+        } else if (kind == Kind::Dlc) {
+            text += QStringLiteral("\n\n") + i18n::translate(kDlcAfter);
         } else {
             text += QStringLiteral("\n\n")
                 + FW_TR("Test the result on the console. If the game still fails, try another library, or switch back by using "
@@ -2770,6 +2868,7 @@ void BackportPage::batchFinished()
     if (failed > 0) {
         const QString note = kind == Kind::Sdk ? QStringLiteral("SDK rebuild failures")
                              : kind == Kind::ProBuild ? QStringLiteral("PS5 Pro build failures")
+                             : kind == Kind::Dlc      ? QStringLiteral("Add DLC failures")
                                                       : QStringLiteral("AMPR / PlayGo switch failures");
         if (Sheet::confirm(window(), title, text + QStringLiteral("\n\n") + FW_TR("Save a ZIP with the full logs to send?"), FW_TR("No"),
                            FW_TR("Save logs ZIP"), false, Sheet::Icon::Warning))
@@ -2924,7 +3023,7 @@ void BackportPage::switchFakelib(const QStringList& keys)
 {
     if (!idleForNewWork() || !engineUsable() || !standaloneEngineIdle())
         return;
-    QStringList sources, rowKeys;
+    QStringList sources, rowKeys, gameDirs;
     for (const QString& k : keys) {
         const BackportRow* r = m_model->rowByKey(k);
         if (!r)
@@ -2933,9 +3032,11 @@ void BackportPage::switchFakelib(const QStringList& keys)
         if (!zip.isEmpty() && QFileInfo(zip).isFile()) {
             sources << zip;
             rowKeys << k;
+            gameDirs << QDir::toNativeSeparators(r->game.path); // the row's own ZIP: a restore can still undo it
         } else if (QFileInfo(QDir(r->game.path).filePath(QStringLiteral("fakelib/libSceAgc.sprx"))).isFile()) {
             sources << r->game.path;
             rowKeys << k;
+            gameDirs << QString();
         }
     }
     if (sources.isEmpty()) {
@@ -2947,39 +3048,64 @@ void BackportPage::switchFakelib(const QStringList& keys)
         sources = chooseBackportFiles(FW_TR("Switch the libraries in backport ZIP file(s), or in a backported game folder?"),
                                       FW_TR("Choose the backport ZIP(s) whose AMPR / PlayGo to switch"), &cancelled);
         rowKeys = QStringList(sources.size(), QString());
+        gameDirs = QStringList(sources.size(), QString());
         if (sources.isEmpty())
             return;
     }
     QStringList names;
-    for (const QString& s : sources)
+    bool anyZip = false;
+    for (const QString& s : sources) {
         names << QFileInfo(s).fileName();
+        anyZip = anyZip || QFileInfo(s).isFile();
+    }
     QJsonValue ampr, playgo;
-    if (!chooseFakelib(names, &ampr, &playgo))
+    bool omit = false;
+    if (!chooseFakelib(names, anyZip, &ampr, &playgo, &omit))
         return;
     QStringList what;
     if (!ampr.isNull())
         what << QStringLiteral("AMPR → %1").arg(ampr.toString());
     if (!playgo.isNull())
         what << QStringLiteral("PlayGo → %1").arg(playgo.toString());
+    if (omit)
+        what << QStringLiteral("leave out libSceAppContent.sprx");
     log(QStringLiteral("INFO"), QStringLiteral("Switch AMPR / PlayGo: %1; %2").arg(counted(sources.size(), QStringLiteral("backport"), QStringLiteral("backports")), what.join(QStringLiteral(", "))));
     std::vector<Item> items;
     for (int i = 0; i < sources.size(); ++i) {
         const QString src = QDir::toNativeSeparators(sources[i]);
-        items.push_back({{{QStringLiteral("cmd"), QStringLiteral("fakelib")},
-                          {QStringLiteral("package"), src},
-                          {QStringLiteral("output_root"), outputRoot().isEmpty() ? QDir::toNativeSeparators(QFileInfo(src).absolutePath()) : outputRoot()},
-                          {QStringLiteral("ampr"), ampr},
-                          {QStringLiteral("playgo"), playgo},
-                          {QStringLiteral("title_id"), QString()},
-                          {QStringLiteral("title"), QString()},
-                          {QStringLiteral("version"), QString()}},
-                         rowKeys.value(i), QFileInfo(src).fileName()});
+        items.push_back({fakelibJob(src, outputRoot(), ampr, playgo, omit, gameDirs.value(i)), rowKeys.value(i), QFileInfo(src).fileName()});
     }
     startBatch(Kind::Fakelib, std::move(items));
 }
 
-bool BackportPage::chooseFakelib(const QStringList& names, QJsonValue* ampr, QJsonValue* playgo)
+QJsonObject BackportPage::fakelibJob(const QString& src, const QString& outputRoot, const QJsonValue& ampr, const QJsonValue& playgo,
+                                     bool omitAppContent, const QString& gameDir)
 {
+    const QString source = QDir::toNativeSeparators(src);
+    QJsonObject job{{QStringLiteral("cmd"), QStringLiteral("fakelib")},
+                    {QStringLiteral("package"), source},
+                    {QStringLiteral("output_root"), outputRoot.isEmpty() ? QDir::toNativeSeparators(QFileInfo(source).absolutePath()) : outputRoot},
+                    {QStringLiteral("ampr"), ampr},
+                    {QStringLiteral("playgo"), playgo},
+                    {QStringLiteral("title_id"), QString()},
+                    {QStringLiteral("title"), QString()},
+                    {QStringLiteral("version"), QString()}};
+    if (engineHasDlc()) {
+        // PS5 Backport GUI 0.3.5-test5: a ZIP may leave the dump's own
+        // libSceAppContent.sprx out (only when ticked), and the row's own ZIP
+        // names its game folder, so a restore after the ZIP was copied over the
+        // applied folder still knows the files.
+        if (omitAppContent && QFileInfo(source).isFile())
+            job.insert(QStringLiteral("omit_appcontent"), true);
+        if (!gameDir.isEmpty() && QFileInfo(source).isFile())
+            job.insert(QStringLiteral("game_dir"), QDir::toNativeSeparators(gameDir));
+    }
+    return job;
+}
+
+bool BackportPage::chooseFakelib(const QStringList& names, bool anyZip, QJsonValue* ampr, QJsonValue* playgo, bool* omitAppContent)
+{
+    *omitAppContent = false;
     auto* s = new Sheet(window(), FW_TR("Switch AMPR / PlayGo"), Sheet::Icon::None, 760);
     s->addText(FW_TR("Some dumps bring their own AMPR and PlayGo libraries, and a bad one stops the game right after launch (error "
                               "0xa0020104) or leaves it without content or audio. Pick a library that is known to work on other games; the "
@@ -3051,6 +3177,18 @@ bool BackportPage::chooseFakelib(const QStringList& names, QJsonValue* ampr, QJs
             }
         });
     }
+    // GitHub #17 (0.3.5-test5): a ZIP can leave out the dump's own
+    // libSceAppContent.sprx (default off; folders are not changed).
+    QCheckBox* omit = nullptr;
+    if (anyZip && engineHasDlc()) {
+        omit = s->addCheckbox(FW_TR("Leave libSceAppContent.sprx out of the new ZIP"));
+        omit->setToolTip(tip(kOmitAppContentTip));
+        auto* note = label(FW_TR("A ZIP cannot delete a file: delete fakelib/libSceAppContent.sprx from the game's folder on the console too."),
+                           TextStyle::Caption, color::fg_3, s);
+        note->setWordWrap(true);
+        note->setContentsMargins(28, 0, 0, 0);
+        s->body()->addWidget(note);
+    }
     auto* hint = new MessageRow(s);
     s->body()->addWidget(hint);
     s->addButton(FW_TR("Cancel"), Sheet::Role::Safe);
@@ -3067,8 +3205,8 @@ bool BackportPage::chooseFakelib(const QStringList& names, QJsonValue* ampr, QJs
     // has closed is on its way out and cannot be shown or asked again.
     const Row* rowsPtr = rows;
     QObject::disconnect(make, &QPushButton::clicked, s, nullptr);
-    connect(make, &QPushButton::clicked, s, [s, hint, rowsPtr, value] {
-        if (value(rowsPtr[0]).isNull() && value(rowsPtr[1]).isNull()) {
+    connect(make, &QPushButton::clicked, s, [s, hint, rowsPtr, value, omit] {
+        if (value(rowsPtr[0]).isNull() && value(rowsPtr[1]).isNull() && !(omit && omit->isChecked())) {
             hint->set(FW_TR("Choose an AMPR library, a PlayGo library, or both."), Tone::Warn);
             return;
         }
@@ -3081,7 +3219,317 @@ bool BackportPage::chooseFakelib(const QStringList& names, QJsonValue* ampr, QJs
     // The sheet is hidden but alive until control returns to the event loop.
     *ampr = value(rows[0]);
     *playgo = value(rows[1]);
+    *omitAppContent = omit && omit->isChecked();
     return true;
+}
+
+// ---- Add DLC (PS5 Backport GUI 0.3.5-test5: gui.add_dlc, ask_dlc_choice, _dlc_thread) -----------
+
+QJsonObject BackportPage::dlcJob(const QString& src, const QString& outputRoot, const DlcChoice& c, const QString& rowTitle,
+                                 const QString& rowVersion)
+{
+    const QString source = QDir::toNativeSeparators(src);
+    return {{QStringLiteral("cmd"), QStringLiteral("dlc")},
+            {QStringLiteral("package"), source},
+            {QStringLiteral("output_root"), outputRoot.isEmpty() ? QDir::toNativeSeparators(QFileInfo(source).absolutePath()) : outputRoot},
+            {QStringLiteral("entries"), c.entries},
+            {QStringLiteral("appcontent"), c.appcontent},
+            {QStringLiteral("title_id"), c.titleId},
+            {QStringLiteral("title"), c.title.isEmpty() ? rowTitle : c.title},
+            {QStringLiteral("version"), rowVersion}};
+}
+
+void BackportPage::addDlc(const QStringList& keys)
+{
+    if (!engineHasDlc() || !idleForNewWork() || !engineUsable() || !standaloneEngineIdle())
+        return;
+    struct Source {
+        QString path, rowKey, gamePath, titleId, title, version;
+    };
+    std::vector<Source> sources;
+    for (const QString& k : keys) {
+        const BackportRow* r = m_model->rowByKey(k);
+        if (!r)
+            continue;
+        const QString zip = r->result.value(QStringLiteral("zip")).toObject().value(QStringLiteral("path")).toString();
+        if (!zip.isEmpty() && QFileInfo(zip).isFile())
+            sources.push_back({zip, k, r->game.path, r->game.titleId, r->game.title, r->game.version});
+        else if (QFileInfo(QDir(r->game.path).filePath(QStringLiteral("fakelib/libSceAgc.sprx"))).isFile())
+            sources.push_back({r->game.path, k, r->game.path, r->game.titleId, r->game.title, r->game.version}); // already backported
+    }
+    if (sources.empty()) {
+        if (!keys.isEmpty()) {
+            QPointer<BackportPage> self(this);
+            Sheet::message(window(), QStringLiteral("Backport"),
+                           (keys.size() == 1 ? FW_TR("This game has no backport ZIP from this session and its folder is not backported.")
+                                             : FW_TR("None of the %1 ticked games has a backport ZIP from this session or a backported folder.")
+                                                   .arg(keys.size()))
+                               + u' ' + FW_TR("Choose a backport ZIP or backported folder next."));
+            if (!self || !isIdle())
+                return;
+        }
+        bool cancelled = false;
+        const QStringList files = chooseBackportFiles(FW_TR("Add DLC to backport ZIP file(s), or to a backported game folder?"),
+                                                      FW_TR("Choose the backport ZIP(s) to add DLC to"), &cancelled);
+        for (const QString& f : files)
+            sources.push_back({f, QString(), QFileInfo(f).isDir() ? f : QString(), QString(), QString(), QString()});
+    }
+    if (sources.empty())
+        return;
+    std::vector<Item> items;
+    QStringList what;
+    for (size_t i = 0; i < sources.size(); ++i) {
+        const Source& s = sources[i];
+        DlcChoice c;
+        const int answer = askDlcChoice(s.path, s.gamePath, s.titleId, int(i), int(sources.size()), &c);
+        if (answer < 0)
+            return; // Cancel: nothing runs
+        if (answer == 0)
+            continue; // Skip this game
+        items.push_back({dlcJob(s.path, outputRoot(), c, s.title, s.version), s.rowKey, QFileInfo(s.path).fileName()});
+        what << QStringLiteral("%1 %2 DLC").arg(c.titleId).arg(c.entries.size());
+    }
+    if (items.empty())
+        return;
+    log(QStringLiteral("INFO"), QStringLiteral("Add DLC: %1; %2").arg(counted(qsizetype(items.size()), QStringLiteral("backport"), QStringLiteral("backports")),
+                                                                       what.join(QStringLiteral(", "))));
+    startBatch(Kind::Dlc, std::move(items));
+}
+
+int BackportPage::askDlcChoice(const QString& src, const QString& rowGamePath, const QString& rowTitleId, int index, int total, DlcChoice* out)
+{
+    const QString name = QFileInfo(src).fileName();
+    auto* s = new Sheet(window(), total > 1 ? FW_TR("Add DLC  ·  %1 of %2").arg(index + 1).arg(total) : FW_TR("Add DLC"),
+                        Sheet::Icon::None, 860);
+    s->addText(i18n::translate(kDlcWhen));
+    auto* manual = new MessageRow(s);
+    manual->set(i18n::translate(kDlcManual), Tone::Warn);
+    s->body()->addWidget(manual);
+    auto* pk = label(FW_TR("Package: %1").arg(name.left(200)), TextStyle::Caption, color::fg_3, s);
+    pk->setWordWrap(true);
+    s->body()->addWidget(pk);
+
+    // Read offline too: the package, and the dump folder the row was made from.
+    auto paths = std::make_shared<QStringList>(QStringList{src});
+    if (!rowGamePath.isEmpty() && QFileInfo(rowGamePath).isDir() && bp::normKey(rowGamePath) != bp::normKey(src))
+        paths->append(rowGamePath);
+    const bp::dlc::Identity ident = bp::dlc::identity(src);
+    const QString start = !ident.contentId.isEmpty() ? ident.contentId : !ident.titleId.isEmpty() ? ident.titleId : rowTitleId;
+
+    auto* qrow = new QWidget(s);
+    auto* qh = new QHBoxLayout(qrow);
+    qh->setContentsMargins(0, 0, 0, 0);
+    qh->setSpacing(space::sm);
+    auto* query = new QLineEdit(start, qrow);
+    query->setPlaceholderText(FW_TR("Game ID (PPSA12345) or content ID"));
+    query->setAccessibleName(FW_TR("Game ID or content ID"));
+    qh->addWidget(query, 1);
+    QPushButton* find = button(FW_TR("Find DLC"), ButtonVariant::Primary, QStringLiteral("search"), qrow);
+    qh->addWidget(find);
+    QPushButton* readFolder = button(FW_TR("Read a game folder…"), ButtonVariant::Secondary, QStringLiteral("folder"), qrow);
+    qh->addWidget(readFolder);
+    s->body()->addWidget(qrow);
+
+    auto* status = label(QString(), TextStyle::Caption, color::fg_3, s);
+    status->setWordWrap(true);
+    s->body()->addWidget(status);
+
+    auto* area = new QScrollArea(s);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setMinimumHeight(240);
+    auto* listHost = new QWidget(area);
+    auto* list = new QVBoxLayout(listHost);
+    list->setContentsMargins(0, 0, 0, 0);
+    list->setSpacing(space::xs);
+    list->addStretch(1);
+    area->setWidget(listHost);
+    s->body()->addWidget(area, 1);
+
+    auto* tools = new QWidget(s);
+    auto* th = new QHBoxLayout(tools);
+    th->setContentsMargins(0, 0, 0, 0);
+    th->setSpacing(space::sm);
+    QPushButton* tickAll = button(FW_TR("Tick all DLC"), ButtonVariant::Subtle, QString(), tools);
+    QPushButton* untickAll = button(FW_TR("Untick all"), ButtonVariant::Subtle, QString(), tools);
+    auto* noAppContent = new QCheckBox(FW_TR("Leave out libSceAppContent.sprx"), tools);
+    noAppContent->setToolTip(tip(kNoAppContentTip));
+    th->addWidget(tickAll);
+    th->addWidget(untickAll);
+    th->addStretch(1);
+    th->addWidget(noAppContent);
+    s->body()->addWidget(tools);
+    auto* hint = new MessageRow(s);
+    s->body()->addWidget(hint);
+
+    s->addButton(FW_TR("Cancel"), Sheet::Role::Safe);
+    QPushButton* skip = total > 1 ? s->addButton(FW_TR("Skip this game"), Sheet::Role::Safe) : nullptr;
+    QPushButton* make = s->addButton(FW_TR("Make the package"), Sheet::Role::Primary);
+
+    struct State {
+        std::optional<bp::dlc::Found> found;
+        std::vector<std::pair<QCheckBox*, bp::dlc::Entry>> boxes;
+        int gen = 0;
+        std::shared_ptr<std::atomic_bool> cancel = std::make_shared<std::atomic_bool>(false);
+    };
+    auto st = std::make_shared<State>();
+    QPointer<Sheet> sheet(s);
+
+    auto show = [s, st, list, listHost, status, noAppContent, find](const bp::dlc::Found& found) {
+        while (list->count() > 1) { // everything but the stretch at the end
+            QLayoutItem* it = list->takeAt(0);
+            if (QWidget* w = it->widget())
+                w->deleteLater();
+            delete it;
+        }
+        st->found = found;
+        st->boxes.clear();
+        std::vector<const bp::dlc::Entry*> dl, other;
+        for (const bp::dlc::Entry& e : found.entries)
+            (e.reason.isEmpty() ? dl : other).push_back(&e);
+        const QString where = found.sourcesOk.isEmpty() ? FW_TR("the game's own files only") : found.sourcesOk.join(FW_TR(" and "));
+        const QString game = QStringLiteral("%1 %2").arg(found.titleId, found.title).trimmed();
+        QString text = found.entries.empty() ? FW_TR("%1: no DLC found.").arg(game)
+                                             : FW_TR("%1: %2 DLC found (%3).").arg(game).arg(dl.size()).arg(where);
+        for (qsizetype i = 0; i < found.warnings.size() && i < 4; ++i)
+            text += u'\n' + found.warnings.at(i).left(200);
+        status->setText(text);
+        int at = 0;
+        auto line = [&](const bp::dlc::Entry& e, bool withReason) {
+            QStringList bits{e.name.isEmpty() ? e.label() : e.name};
+            for (const QString& x : {e.kind, e.size})
+                if (!x.isEmpty())
+                    bits << x;
+            if (!e.mountPoint.isEmpty())
+                bits << FW_TR("data in %1").arg(e.mountPoint);
+            auto* cb = new QCheckBox(bits.join(QStringLiteral("  ·  ")).left(110), listHost);
+            cb->setChecked(e.ticked);
+            QString tipText = FW_TR("%1\nFound in: %2").arg(e.contentId, e.sources.join(QStringLiteral(", ")));
+            if (!e.reason.isEmpty())
+                tipText += u'\n' + FW_TR("Left unticked: %1").arg(e.reason);
+            cb->setToolTip(tipText);
+            list->insertWidget(at++, cb);
+            st->boxes.emplace_back(cb, e);
+            if (withReason) {
+                auto* why = label(e.reason, TextStyle::Caption, color::fg_3, listHost);
+                why->setContentsMargins(28, 0, 0, 0);
+                list->insertWidget(at++, why);
+            }
+        };
+        if (!dl.empty()) {
+            list->insertWidget(at++, label(FW_TR("DLC (%1)").arg(dl.size()).toUpper(), TextStyle::Overline, color::fg_3, listHost));
+            for (const bp::dlc::Entry* e : dl)
+                line(*e, false);
+        }
+        if (!other.empty()) {
+            list->insertWidget(at++, label(FW_TR("On the store but not DLC (left unticked)").toUpper(), TextStyle::Overline, color::fg_3, listHost));
+            for (const bp::dlc::Entry* e : other)
+                line(*e, true);
+        }
+        // Mounting DLC data goes through AppContent.
+        const bool mounts = std::any_of(found.entries.begin(), found.entries.end(), [](const bp::dlc::Entry& e) { return !e.mountPoint.isEmpty(); });
+        if (mounts)
+            noAppContent->setChecked(false);
+        noAppContent->setEnabled(!mounts);
+        find->setEnabled(true);
+        s->refit();
+    };
+    // The web is asked only when nothing forbids it: FW_OFFLINE (tests, CI),
+    // screenshot mode, and the app's "Find regional releases online" setting
+    // (dlc.onlineLookup: the same sites, the same identifiers).
+    const QVariant lookupSetting = m_ctx.settings().value(dlc::keys::kOnlineLookup);
+    const bool online0 = bp::dlc::onlineAllowed() && !m_demo && !testMode() && (!lookupSetting.isValid() || lookupSetting.toBool());
+    auto runFind = [s, st, query, paths, status, find, show, sheet, online0] {
+        const QString q = query->text().trimmed();
+        if (q.isEmpty() && paths->isEmpty()) {
+            status->setText(FW_TR("Type the game's ID (for example PPSA12345) or choose its game folder."));
+            return;
+        }
+        const int gen = ++st->gen;
+        find->setEnabled(false);
+        status->setText(FW_TR("Looking for the game's DLC (its files, the PlayStation Store, ProsperoPatches)…"));
+        const QStringList ps = *paths;
+        const auto cancel = st->cancel;
+        const bool online = online0;
+        (void)QtConcurrent::run([sheet, st, gen, q, ps, cancel, online, show, status, find] {
+            auto res = bp::dlc::findDlc(q, ps, online, bp::dlc::httpFetch(), cancel.get());
+            QMetaObject::invokeMethod(qApp, [sheet, st, gen, res, show, status, find, online] {
+                if (!sheet || gen != st->gen || st->cancel->load())
+                    return;
+                if (!res.ok()) {
+                    if (!res.error().isCancelled()) {
+                        status->setText(res.error().message);
+                        find->setEnabled(true);
+                    }
+                    return;
+                }
+                bp::dlc::Found f = res.value();
+                if (!online)
+                    f.warnings.prepend(FW_TR("Online lookups are off (Settings › DLC › Find regional releases online, or a test run): "
+                                             "only the game's own files were read."));
+                show(f);
+            });
+        });
+        (void)s;
+    };
+    connect(find, &QPushButton::clicked, s, runFind);
+    connect(query, &QLineEdit::returnPressed, s, runFind);
+    connect(readFolder, &QPushButton::clicked, s, [s, paths, query, runFind] {
+        const QString d = QFileDialog::getExistingDirectory(s, FW_TR("Choose the game folder (it has eboot.bin and sce_sys)"));
+        if (d.isEmpty())
+            return;
+        if (!paths->contains(d))
+            paths->append(d);
+        const bp::dlc::Identity got = bp::dlc::identity(d);
+        if (!got.contentId.isEmpty() || !got.titleId.isEmpty())
+            query->setText(!got.contentId.isEmpty() ? got.contentId : got.titleId);
+        runFind();
+    });
+    auto setAll = [st](bool on) {
+        for (auto& [cb, e] : st->boxes)
+            cb->setChecked(e.reason.isEmpty() ? on : (cb->isChecked() && on));
+    };
+    connect(tickAll, &QPushButton::clicked, s, [setAll] { setAll(true); });
+    connect(untickAll, &QPushButton::clicked, s, [setAll] { setAll(false); });
+
+    // The button checks the choice before it closes the sheet.
+    QObject::disconnect(make, &QPushButton::clicked, s, nullptr);
+    connect(make, &QPushButton::clicked, s, [s, st, hint, ident, noAppContent, out] {
+        if (!st->found) {
+            hint->set(FW_TR("Press Find DLC first."), Tone::Warn);
+            return;
+        }
+        QJsonArray chosen;
+        for (const auto& [cb, e] : st->boxes)
+            if (cb->isChecked())
+                chosen.append(e.toJob());
+        if (chosen.isEmpty()) {
+            hint->set(FW_TR("Tick at least one DLC."), Tone::Warn);
+            return;
+        }
+        if (!ident.titleId.isEmpty() && ident.titleId != st->found->titleId) {
+            hint->set(FW_TR("This package is %1, but the DLC list is for %2. Find the DLC of %1.").arg(ident.titleId, st->found->titleId),
+                      Tone::Warn);
+            return;
+        }
+        out->titleId = st->found->titleId;
+        out->title = st->found->title;
+        out->entries = chosen;
+        out->appcontent = !noAppContent->isChecked();
+        s->close(1000);
+    });
+    // The ID is known: one press is already done.
+    if (!start.isEmpty() || paths->size() > 1)
+        QTimer::singleShot(50, s, runFind);
+    else
+        status->setText(FW_TR("Type the game's ID (for example PPSA12345), or choose its game folder, then press Find DLC."));
+    const int r = s->exec();
+    st->cancel->store(true); // a search still running ends at its next step; its answer is dropped
+    if (r == 1000)
+        return 1;
+    if (skip && r == 1)
+        return 0;
+    return -1;
 }
 
 // ---- restore -----------------------------------------------------------------------------------
@@ -3220,6 +3668,11 @@ void BackportPage::showRowMenu(const QPoint& globalPos)
         menu.addAction(icon(QStringLiteral("replace"), color::fg_3), FW_TR("Switch its AMPR / PlayGo library (known-good libraries)\u2026"),
                        this, [this, sel] { switchFakelib(sel); });
         menu.addAction(FW_TR("Switch AMPR / PlayGo in a backport ZIP or folder\u2026"), this, [this] { switchFakelib({}); });
+        if (engineHasDlc()) {
+            menu.addAction(icon(QStringLiteral("package_plus"), color::fg_3), FW_TR("Add DLC to its backport\u2026"), this,
+                           [this, sel] { addDlc(sel); });
+            menu.addAction(FW_TR("Add DLC to a backport ZIP or folder\u2026"), this, [this] { addDlc({}); });
+        }
     }
     menu.addSeparator();
     menu.addAction(icon(QStringLiteral("copy"), color::fg_3), FW_TR("Copy source path"), this, [this, key] {
@@ -3381,6 +3834,12 @@ void BackportPage::exportLogs(const QString& note, bool showSheet)
             self->log(QStringLiteral("OK"), QStringLiteral("Support logs saved: %1").arg(QDir::toNativeSeparators(res)));
 #ifdef Q_OS_WIN
             QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(res)});
+#elif defined(Q_OS_MACOS)
+            if (!testMode()) // osutil.reveal: Finder with the file selected
+                QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-R"), res});
+#else
+            if (!testMode()) // osutil.reveal: its folder (file managers cannot all select a file)
+                QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(res).absolutePath()));
 #endif
             if (showSheet)
                 Sheet::message(self->window(), FW_TR("Logs saved"),

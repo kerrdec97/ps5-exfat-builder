@@ -1,7 +1,8 @@
 #pragma once
 
-// Backport — the owner's PS5 Backport GUI (0.3.4; the 0.3.5-test4 testing
-// build by default, see cmake/BackportEngine.cmake), built into the app.
+// Backport — the owner's PS5 Backport GUI (the 0.3.5-test5 testing build by
+// default on Windows, Linux and macOS; on Windows 0.3.5-test4 or 0.3.4 too,
+// see cmake/BackportEngine.cmake), built into the app.
 //
 // The page is a native, v5-styled replacement for that program's window and
 // behaves one-to-one: the same scan rules, options, dialogs, texts, run order
@@ -11,9 +12,10 @@
 //
 // Layout: Game library (scan folders, search, tick games) · Progress and
 // Activity on the left; Save to (backport ZIPs, originals backup ZIPs),
-// Options (Target SDK, Apply, PS5 Pro fix, PS5 Pro build), the black-screen
-// tip and Backups & support on the right; Start Backport / Cancel and
-// "Switch AMPR / PlayGo…" in the page header.
+// Options (Target SDK, Apply, PS5 Pro fix, PS5 Pro console / build), the
+// black-screen tip and Backups & support on the right; Start Backport /
+// Cancel, "Switch AMPR / PlayGo…" and (0.3.5-test5) "Add DLC…" in the page
+// header.
 
 #include "app/backport/BackportCore.h"
 #include "app/backport/BackportHost.h"
@@ -23,6 +25,7 @@
 
 #include <QAbstractTableModel>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QSortFilterProxyModel>
@@ -163,12 +166,32 @@ public:
     static QList<QPair<QString, QString>> newerEngineDetails(const QJsonObject& result);
     // True when the bundled engine knows the Offline mode job option (0.3.5).
     static bool engineHasOfflineMode();
+    // True when it has the "dlc" job, the fakelib job's omit_appcontent and
+    // the GTA VI title package (0.3.5-test5).
+    static bool engineHasDlc();
+
+    // What the user chose for one package in the Add DLC dialog.
+    struct DlcChoice {
+        QString titleId, title;
+        QJsonArray entries;     // dlc::Entry::toJob() of the ticked DLC
+        bool appcontent = true; // false: "Leave out libSceAppContent.sprx"
+    };
+    // The "dlc" job for a backport ZIP or backported folder (worker.dlc_job of
+    // 0.3.5-test5): package, output_root, entries, appcontent, title_id,
+    // title (the game's when the lookup found none) and version.
+    static QJsonObject dlcJob(const QString& src, const QString& outputRoot, const DlcChoice& c, const QString& rowTitle,
+                              const QString& rowVersion);
+    // The "fakelib" job. `gameDir` (the row's game folder, for the row's own
+    // ZIP) and omit_appcontent are sent only to an engine that reads them, and
+    // omit_appcontent only when ticked, so every other job stays as it was.
+    static QJsonObject fakelibJob(const QString& src, const QString& outputRoot, const QJsonValue& ampr, const QJsonValue& playgo,
+                                  bool omitAppContent, const QString& gameDir);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class Kind { Backport, Sdk, ProBuild, Fakelib, Restore };
+    enum class Kind { Backport, Sdk, ProBuild, Fakelib, Restore, Dlc };
     struct Item {
         QJsonObject job;
         QString rowKey; // empty for a chosen file
@@ -235,7 +258,10 @@ private:
     void rebuildWithSdk(const QStringList& keys);
     void makeProBuild(const QStringList& keys);
     void switchFakelib(const QStringList& keys);
-    bool chooseFakelib(const QStringList& names, QJsonValue* ampr, QJsonValue* playgo);
+    bool chooseFakelib(const QStringList& names, bool anyZip, QJsonValue* ampr, QJsonValue* playgo, bool* omitAppContent);
+    void addDlc(const QStringList& keys);
+    // One package's dialog: 1 = make it (`out` filled), 0 = skip it, -1 = cancel everything.
+    int askDlcChoice(const QString& src, const QString& rowGamePath, const QString& rowTitleId, int index, int total, DlcChoice* out);
     QStringList chooseBackportFiles(const QString& question, const QString& fileTitle, bool* cancelled);
     void pickRestore();
     void runRestore(const QString& backupRun);
@@ -320,6 +346,7 @@ private:
     // ---- widgets
     QPushButton* m_start;
     QPushButton* m_switchBtn;
+    QPushButton* m_dlcBtn;
     ui::Card* m_libraryCard;
     ui::Card* m_progressCard;
     ui::Card* m_activityCard;

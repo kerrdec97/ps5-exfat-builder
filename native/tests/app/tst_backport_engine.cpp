@@ -373,19 +373,28 @@ private slots:
     {
         QFile::remove(folders().settingsPath);
         Settings s;
+#ifdef Q_OS_WIN
         s.scanRoots = {QStringLiteral("D:/Games")};
         s.outputDir = QStringLiteral("D:/Out/Sub/");
         s.backupDir = QStringLiteral("D:\\Bak");
+        const QString games = QStringLiteral("D:\\Games"), out = QStringLiteral("D:\\Out\\Sub"), bak = QStringLiteral("D:\\Bak");
+#else
+        // The engine writes str(Path) there: "/" separators, no trailing one.
+        s.scanRoots = {QStringLiteral("/media/games")};
+        s.outputDir = QStringLiteral("/home/u/Out//Sub/");
+        s.backupDir = QStringLiteral("/home/u/Bak");
+        const QString games = QStringLiteral("/media/games"), out = QStringLiteral("/home/u/Out/Sub"), bak = QStringLiteral("/home/u/Bak");
+#endif
         QVERIFY(saveSettings(s, OutputDirKey | BackupDirKey | ScanRootsKey));
         QFile f(folders().settingsPath);
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
-        QCOMPARE(o.value(QStringLiteral("output_dir")).toString(), QStringLiteral("D:\\Out\\Sub"));
-        QCOMPARE(o.value(QStringLiteral("backup_dir")).toString(), QStringLiteral("D:\\Bak"));
-        QCOMPARE(o.value(QStringLiteral("scan_roots")).toArray().first().toString(), QStringLiteral("D:\\Games"));
+        QCOMPARE(o.value(QStringLiteral("output_dir")).toString(), out);
+        QCOMPARE(o.value(QStringLiteral("backup_dir")).toString(), bak);
+        QCOMPARE(o.value(QStringLiteral("scan_roots")).toArray().first().toString(), games);
         QVERIFY(o.contains(QStringLiteral("klog_port"))); // a new file gets the standalone program's other keys
         QCOMPARE(nativeFolder(QString()), QString());
-        QCOMPARE(loadSettings().outputDir, QStringLiteral("D:\\Out\\Sub")); // both separator forms are read
+        QCOMPARE(loadSettings().outputDir, out); // both separator forms are read (Windows)
     }
 
     // A file that exists but cannot be parsed (cut short by a crash, bytes that
@@ -598,18 +607,22 @@ private slots:
     // did not start, nothing is offered as "interrupted".
     void aForeignEngineProcessIsSeen()
     {
-#ifndef Q_OS_WIN
-        QSKIP("process list is read on Windows only");
-#else
         // The check is by program name over the whole PC: with the real
         // program open it would hold before the stand-in starts.
         if (foreignEngineRunning())
-            QSKIP("A program named PS5BackportGUI.exe is already running on this PC; close it to run this test.");
+            QSKIP("A PS5 Backport GUI program is already running on this PC; close it to run this test.");
         QTemporaryDir root;
+#ifdef Q_OS_WIN
         const QString exe = root.filePath(QStringLiteral("PS5BackportGUI.exe"));
+#else
+        // The program's name inside the Linux folder, the AppImage and the .app.
+        const QString exe = root.filePath(QStringLiteral("Deckerr97BackportGuiBeta"));
+#endif
         QVERIFY(QFile::copy(fwtest::helperPath(), exe));
-        // The helper starts a second copy through cmd.exe, which exits at once:
-        // that copy has no living parent, as a program started by the user.
+        QVERIFY(QFile::setPermissions(exe, QFile::permissions(exe) | QFileDevice::ExeOwner | QFileDevice::ReadOwner));
+        // The helper starts a second copy through the shell (cmd.exe, /bin/sh
+        // with "&"), which exits at once: that copy has no living parent, as a
+        // program started by the user.
         // Both sleep until the test ends them (the second names itself in a file).
         const QString pidFile = root.filePath(QStringLiteral("second.pid"));
         QProcess own;
@@ -642,7 +655,33 @@ private slots:
         QCOMPARE(unfinishedApplies(kApplyQuietSeconds).size(), size_t(1));
         QVERIFY(interruptedApplies().empty()); // not offered while that program runs
         QFile::remove(folders().ledgerPath);
+    }
+
+    // The two parts of the check, with names and process trees made up.
+    void engineProcessNamesAndAncestry()
+    {
+#ifdef Q_OS_WIN
+        QVERIFY(isEngineProcessName(QStringLiteral("PS5BackportGUI.exe")));
+        QVERIFY(isEngineProcessName(QStringLiteral("ps5backportgui-0.3.5-test5.EXE")));
+        QVERIFY(!isEngineProcessName(QStringLiteral("PS5BackportGUI")));
+        QVERIFY(!isEngineProcessName(QStringLiteral("Deckerr97BackportGuiBeta.exe")));
+#else
+        QVERIFY(isEngineProcessName(QStringLiteral("Deckerr97BackportGuiBeta")));
+        QVERIFY(isEngineProcessName(QStringLiteral("Deckerr97Backpo")));  // Linux comm (15 characters)
+        QVERIFY(isEngineProcessName(QStringLiteral("Deckerr97Backpor"))); // macOS p_comm (16)
+        QVERIFY(isEngineProcessName(QStringLiteral("Deckerr97BackportGuiBeta (deleted)")));
+        QVERIFY(isEngineProcessName(QStringLiteral("PS5BackportGUI-0.3.5-test5-linux-x86_64.AppImage")));
+        QVERIFY(!isEngineProcessName(QStringLiteral("Deckerr97")));
+        QVERIFY(!isEngineProcessName(QStringLiteral("Deckerr97BackportGuiBetaX")));
+        QVERIFY(!isEngineProcessName(QStringLiteral("exFAT Image Builder")));
 #endif
+        // self 100: its worker 200 (and that worker's child 300) are ours; 400,
+        // whose parent 50 is not us, is not.
+        const QHash<quint32, quint32> tree{{100, 1}, {200, 100}, {300, 200}, {400, 50}, {50, 1}, {1, 0}};
+        QVERIFY(!anyForeignEngine(tree, {200, 300}, 100));
+        QVERIFY(anyForeignEngine(tree, {200, 400}, 100));
+        QVERIFY(anyForeignEngine(tree, {999}, 100)); // its parent is not known: not ours
+        QVERIFY(!anyForeignEngine(tree, {}, 100));
     }
 
     // A job file left by a killed app is removed once its writer is gone.
@@ -650,8 +689,18 @@ private slots:
     {
         QVERIFY(ensureFolders());
         const QString jobs = folders().jobsDir;
-        const QString stale = QDir(jobs).filePath(QStringLiteral("job_4_1700000000000.json")); // PID 4 is never a user process
-        const QString fresh = QDir(jobs).filePath(QStringLiteral("job_4_1700000000001.json"));
+        // A process that is always alive but never this app: Windows' System
+        // (PID 4), init elsewhere (PID 1).
+#ifdef Q_OS_WIN
+        const QString alive = QStringLiteral("4");
+#else
+        const QString alive = QStringLiteral("1");
+#endif
+        QVERIFY(processAlive(alive.toLongLong()));
+        QVERIFY(!processAlive(999999996));
+        QVERIFY(!processAlive(0));
+        const QString stale = QDir(jobs).filePath(QStringLiteral("job_%1_1700000000000.json").arg(alive));
+        const QString fresh = QDir(jobs).filePath(QStringLiteral("job_%1_1700000000001.json").arg(alive));
         const QString mine = QDir(jobs).filePath(QStringLiteral("job_%1_1700000000002.json").arg(QCoreApplication::applicationPid()));
         const QString dead = QDir(jobs).filePath(QStringLiteral("job_999999996_1700000000003.json"));
         for (const QString& p : {stale, fresh, mine, dead})
@@ -708,6 +757,204 @@ private slots:
         qInfo().noquote() << "orphaned writer:" << said.trimmed();
         QVERIFY2(said.startsWith("write failed at "), said.constData());
         QVERIFY(said.mid(16).split(' ').first().toInt() < 100); // at once, not after the pipe's buffer filled
+    }
+
+    // The engine's own folders (osutil.user_dirs of 0.3.5-test5) when no
+    // D97BETA_* variable moves them. Only paths are computed: nothing is
+    // created, and the variables are back before the next test.
+    void engineFoldersPerPlatform()
+    {
+        const QStringList vars{QStringLiteral("D97BETA_CONFIG_DIR"), QStringLiteral("D97BETA_DATA_DIR"), QStringLiteral("D97BETA_ENGINE_HOME"),
+                               QStringLiteral("XDG_CONFIG_HOME"), QStringLiteral("XDG_DATA_HOME"), QStringLiteral("APPDATA"),
+                               QStringLiteral("LOCALAPPDATA")};
+        QHash<QString, QByteArray> saved;
+        for (const QString& v : vars)
+            if (qEnvironmentVariableIsSet(v.toLatin1().constData()))
+                saved.insert(v, qgetenv(v.toLatin1().constData()));
+        const auto restore = qScopeGuard([&] {
+            for (const QString& v : vars) {
+                const QByteArray name = v.toLatin1();
+                if (saved.contains(v))
+                    qputenv(name.constData(), saved.value(v));
+                else
+                    qunsetenv(name.constData());
+            }
+            QVERIFY(folders().configDir.startsWith(QDir::fromNativeSeparators(m_cfg.path()), Qt::CaseInsensitive));
+        });
+        for (const char* v : {"D97BETA_CONFIG_DIR", "D97BETA_DATA_DIR", "D97BETA_ENGINE_HOME"})
+            qunsetenv(v);
+        const QString id = QStringLiteral("Deckerr97BackportGuiBeta");
+#if defined(Q_OS_WIN)
+        qputenv("APPDATA", "C:\\Users\\u\\AppData\\Roaming");
+        qputenv("LOCALAPPDATA", "C:\\Users\\u\\AppData\\Local");
+        QCOMPARE(folders().configDir, QStringLiteral("C:/Users/u/AppData/Roaming/") + id);
+        QCOMPARE(folders().dataDir, QStringLiteral("C:/Users/u/AppData/Local/") + id);
+#elif defined(Q_OS_MACOS)
+        const QString support = QDir::homePath() + QStringLiteral("/Library/Application Support/");
+        QCOMPARE(folders().configDir, support + id);
+        QCOMPARE(folders().dataDir, support + id);
+        QCOMPARE(engineHome(), support + QStringLiteral("D97B"));
+#else
+        qputenv("XDG_CONFIG_HOME", "/xdg/config");
+        qputenv("XDG_DATA_HOME", "/xdg/data/");
+        QCOMPARE(folders().configDir, QStringLiteral("/xdg/config/") + id);
+        QCOMPARE(folders().dataDir, QStringLiteral("/xdg/data/") + id);
+        QCOMPARE(folders().ledgerPath, QStringLiteral("/xdg/config/%1/applied_backports.json").arg(id));
+        QCOMPARE(folders().jobsDir, QStringLiteral("/xdg/data/%1/jobs").arg(id));
+        QCOMPARE(engineHome(), QStringLiteral("/xdg/data/D97B"));
+        // A relative XDG value does not count (the engine's _env_path).
+        qputenv("XDG_CONFIG_HOME", "relative/config");
+        qunsetenv("XDG_DATA_HOME");
+        QCOMPARE(folders().configDir, QDir::homePath() + QStringLiteral("/.config/") + id);
+        QCOMPARE(folders().dataDir, QDir::homePath() + QStringLiteral("/.local/share/") + id);
+        QCOMPARE(engineHome(), QDir::homePath() + QStringLiteral("/.local/share/D97B"));
+#endif
+        qputenv("D97BETA_ENGINE_HOME", "/elsewhere/home");
+        QCOMPARE(engineHome(), QStringLiteral("/elsewhere/home"));
+    }
+
+    // Where the bundled engine program is below the app's resource folder
+    // (cmake/BackportEngine.cmake writes it there).
+    void engineBundlePathPerPlatform()
+    {
+#if defined(Q_OS_WIN)
+        QCOMPARE(engineRelativePath(), QStringLiteral("engines/backport/PS5BackportGUI.exe"));
+#elif defined(Q_OS_MACOS)
+        QCOMPARE(engineRelativePath(), QStringLiteral("engines/backport/Deckerr97BackportGuiBeta.app/Contents/MacOS/Deckerr97BackportGuiBeta"));
+#else
+        QCOMPARE(engineRelativePath(), QStringLiteral("engines/backport/Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta"));
+#endif
+        // FW_BACKPORT_ENGINE (a test's or a developer's copy) comes first.
+        const QByteArray before = qgetenv("FW_BACKPORT_ENGINE");
+        qputenv("FW_BACKPORT_ENGINE", QDir::toNativeSeparators(fwtest::helperPath()).toUtf8());
+        QCOMPARE(QFileInfo(engineExecutable()).canonicalFilePath(), QFileInfo(fwtest::helperPath()).canonicalFilePath());
+        if (before.isEmpty())
+            qunsetenv("FW_BACKPORT_ENGINE");
+        else
+            qputenv("FW_BACKPORT_ENGINE", before);
+    }
+
+    // cmake/BackportEngineUnpack.cmake (the Linux build step) on a made-up
+    // release archive of the same layout: the old folder goes, the program
+    // folder replaces it, symbolic links and the executable bit are kept,
+    // .fw-engine-sha256 comes last. A wrong top folder fails and bundles nothing.
+    void engineArchiveUnpacks()
+    {
+#if !defined(FW_TEST_CMAKE) || !defined(FW_BACKPORT_UNPACK_SCRIPT)
+        QSKIP("built without the CMake paths");
+#elif defined(Q_OS_WIN)
+        QSKIP("the engine arrives as one exe on Windows (no archive to unpack)");
+#else
+        QTemporaryDir root;
+        const QString top = QStringLiteral("PS5BackportGUI-9.9.9-linux-x86_64");
+        const QString src = root.filePath(QStringLiteral("src/") + top);
+        const QString prog = src + QStringLiteral("/Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta");
+        QVERIFY(writeFile(prog, "#!/bin/sh\necho engine\n"));
+        QVERIFY(QFile::setPermissions(prog, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        QVERIFY(writeFile(src + QStringLiteral("/Deckerr97BackportGuiBeta/_internal/pillow.libs/libz.so.1"), "lib"));
+        QVERIFY(QFile::link(QStringLiteral("pillow.libs/libz.so.1"), src + QStringLiteral("/Deckerr97BackportGuiBeta/_internal/libz.so.1")));
+        QVERIFY(writeFile(src + QStringLiteral("/BUILD_INFO.json"), "{}"));
+        QVERIFY(writeFile(src + QStringLiteral("/THIRD_PARTY_NOTICES.txt"), "notices"));
+        const QString archive = root.filePath(QStringLiteral("engine.tar.gz"));
+        QProcess tar;
+        tar.setWorkingDirectory(root.filePath(QStringLiteral("src")));
+        tar.start(QStringLiteral(FW_TEST_CMAKE), {QStringLiteral("-E"), QStringLiteral("tar"), QStringLiteral("czf"), archive, top});
+        QVERIFY(tar.waitForFinished(60000));
+        QCOMPARE(tar.exitCode(), 0);
+
+        const QString dest = root.filePath(QStringLiteral("bin/engines/backport"));
+        QVERIFY(writeFile(dest + QStringLiteral("/stale-from-an-older-engine.txt"), "old"));
+        const QString stamp = dest + QStringLiteral("/.fw-engine-sha256");
+        auto unpack = [&](const QString& topName) {
+            QProcess p;
+            p.setProcessChannelMode(QProcess::MergedChannels);
+            p.start(QStringLiteral(FW_TEST_CMAKE),
+                    {QStringLiteral("-DARCHIVE=") + archive, QStringLiteral("-DDEST=") + dest,
+                     QStringLiteral("-DSTAGE=") + root.filePath(QStringLiteral("stage")), QStringLiteral("-DOS=linux"),
+                     QStringLiteral("-DTOP=") + topName, QStringLiteral("-DSHA256=ABCDEF0123"), QStringLiteral("-P"),
+                     QStringLiteral(FW_BACKPORT_UNPACK_SCRIPT)});
+            p.waitForFinished(120000);
+            qInfo().noquote() << p.readAll().trimmed();
+            return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
+        };
+        QCOMPARE(unpack(top), 0);
+        const QFileInfo program(dest + QStringLiteral("/Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta"));
+        QVERIFY(program.isFile());
+        QVERIFY(program.isExecutable());
+        const QFileInfo link(dest + QStringLiteral("/Deckerr97BackportGuiBeta/_internal/libz.so.1"));
+        QVERIFY(link.isSymLink());
+        QCOMPARE(link.symLinkTarget(), QFileInfo(dest + QStringLiteral("/Deckerr97BackportGuiBeta/_internal/pillow.libs/libz.so.1")).absoluteFilePath());
+        QVERIFY(QFileInfo::exists(dest + QStringLiteral("/THIRD_PARTY_NOTICES.txt")));
+        QVERIFY(!QFileInfo::exists(dest + QStringLiteral("/stale-from-an-older-engine.txt")));
+        {
+            QFile sha(stamp); // the checked hash, for the release script: one line, lowercase
+            QVERIFY(sha.open(QIODevice::ReadOnly));
+            QCOMPARE(sha.readAll(), QByteArray("abcdef0123\n"));
+        }
+        QVERIFY(!QFileInfo::exists(root.filePath(QStringLiteral("stage"))));
+
+        QVERIFY(QFile::remove(stamp));
+        QVERIFY(unpack(QStringLiteral("not-the-top-folder")) != 0);
+        QVERIFY(!QFileInfo::exists(stamp));
+        QVERIFY(!QFileInfo::exists(program.filePath())); // the old copy went first; nothing half-bundled stays
+#endif
+    }
+
+    // Cancel during the engine stage ends the worker and what it started
+    // (a fake worker with a child of its own): taskkill /T on Windows; on
+    // Linux and macOS SIGTERM to its process group, and SIGKILL for a group
+    // that ignores SIGTERM.
+    void cancelEndsTheWorkersProcessTree_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("tree") << QStringLiteral("tree");
+#ifndef Q_OS_WIN
+        QTest::newRow("ignores SIGTERM") << QStringLiteral("stubborn");
+#endif
+    }
+    void cancelEndsTheWorkersProcessTree()
+    {
+        QFETCH(QString, mode);
+        const QByteArray engineBefore = qgetenv("FW_BACKPORT_ENGINE");
+        qputenv("FW_BACKPORT_ENGINE", QDir::toNativeSeparators(fwtest::helperPath()).toUtf8());
+        const auto back = qScopeGuard([&] {
+            if (engineBefore.isEmpty())
+                qunsetenv("FW_BACKPORT_ENGINE");
+            else
+                qputenv("FW_BACKPORT_ENGINE", engineBefore);
+        });
+        const QString workerPid = QDir(folders().dataDir).filePath(QStringLiteral("fake_worker.pid"));
+        const QString childPid = QDir(folders().dataDir).filePath(QStringLiteral("fake_grandchild.pid"));
+        QFile::remove(workerPid);
+        QFile::remove(childPid);
+        auto pidIn = [](const QString& path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed().toLongLong() : 0;
+        };
+        qint64 worker = 0, child = 0;
+        const auto endAnyway = qScopeGuard([&] {
+            fwtest::endProcess(child);
+            fwtest::endProcess(worker);
+        });
+        QElapsedTimer t;
+        const Run r = runJob({{QStringLiteral("cmd"), QStringLiteral("backport")}, {QStringLiteral("fake"), mode}}, 60000,
+                             [&](Worker& w, const QJsonObject& ev) {
+                                 if (ev.value(QStringLiteral("phase")).toString() != QLatin1String("engine") || t.isValid())
+                                     return;
+                                 QVERIFY(QTest::qWaitFor([&] { return QFileInfo::exists(childPid); }, 20000));
+                                 worker = pidIn(workerPid);
+                                 child = pidIn(childPid);
+                                 t.start();
+                                 w.cancel();
+                             });
+        QVERIFY(t.isValid());
+        QVERIFY(worker > 0 && child > 0);
+        QCOMPARE(r.result.value(QStringLiteral("status")).toString(), QStringLiteral("CANCELLED"));
+        // 1.5 s before the kill; the SIGKILL of a stubborn group 2 s after that.
+        QVERIFY2(t.elapsed() < 20000, "cancel took too long");
+        QTRY_VERIFY_WITH_TIMEOUT(!processAlive(child), 20000);
+        QVERIFY(!processAlive(worker));
+        qInfo() << mode << "ended in" << t.elapsed() << "ms";
     }
 
     void missingEngine()

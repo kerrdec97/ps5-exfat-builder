@@ -882,6 +882,11 @@ QString makeSupportZip(const QString& note, const QString& engineRevision, const
     QString desktop = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
     if (desktop.isEmpty())
         desktop = QDir::homePath();
+#ifndef Q_OS_WIN
+    // support.default_dir: the (XDG) Desktop when that folder exists, else home.
+    if (!QFileInfo(desktop).isDir())
+        desktop = QDir::homePath();
+#endif
     const QString path = QDir(desktop).filePath(
         QStringLiteral("PS5BackportGUI_logs_%1.zip").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"))));
     zip::Writer w;

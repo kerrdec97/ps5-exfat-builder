@@ -1,5 +1,6 @@
 #include "app/backport/BackportHost.h"
 
+#include "core/Paths.h"
 #include "core/Tr.h"
 
 #include <QCoreApplication>
@@ -13,10 +14,22 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#include <limits>
+#include <vector>
+
 #ifdef Q_OS_WIN
 #include <windows.h>
 
 #include <tlhelp32.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
+#ifdef Q_OS_MACOS
+#include <libproc.h>
+#include <sys/proc_info.h>
 #endif
 
 namespace fw::bp {
@@ -31,14 +44,35 @@ QString envDir(const char* name)
     return v.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(v));
 }
 
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+// The engine's osutil.user_dirs: an XDG variable counts only when it is an
+// absolute path, otherwise the default below the home folder.
+QString xdgDir(const char* name, const char* fallbackBelowHome)
+{
+    const QString v = qEnvironmentVariable(name);
+    if (!v.isEmpty() && QDir::isAbsolutePath(v))
+        return QDir::cleanPath(v);
+    return QDir(QDir::homePath()).filePath(QLatin1String(fallbackBelowHome));
+}
+#endif
+
+// The engine's own per-user folders (osutil.user_dirs of PS5 Backport GUI
+// 0.3.5-test5), matched exactly so the standalone program and this tab share
+// the settings and the applied-backports ledger: Windows %APPDATA% /
+// %LOCALAPPDATA%; macOS ~/Library/Application Support for both; Linux
+// $XDG_CONFIG_HOME (~/.config) and $XDG_DATA_HOME (~/.local/share).
 QString roamingBase()
 {
 #ifdef Q_OS_WIN
     const QString appData = qEnvironmentVariable("APPDATA");
     if (!appData.isEmpty())
         return QDir::fromNativeSeparators(appData);
-#endif
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+#elif defined(Q_OS_MACOS)
+    return QDir(QDir::homePath()).filePath(QStringLiteral("Library/Application Support"));
+#else
+    return xdgDir("XDG_CONFIG_HOME", ".config");
+#endif
 }
 
 QString localBase()
@@ -47,8 +81,12 @@ QString localBase()
     const QString local = qEnvironmentVariable("LOCALAPPDATA");
     if (!local.isEmpty())
         return QDir::fromNativeSeparators(local);
-#endif
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+#elif defined(Q_OS_MACOS)
+    return QDir(QDir::homePath()).filePath(QStringLiteral("Library/Application Support"));
+#else
+    return xdgDir("XDG_DATA_HOME", ".local/share");
+#endif
 }
 
 void setNoWindow(QProcess* p)
@@ -59,6 +97,18 @@ void setNoWindow(QProcess* p)
     Q_UNUSED(p);
 #endif
 }
+
+#ifndef Q_OS_WIN
+// osutil.worker_popen_kwargs: the worker leads a new session, so its process
+// group holds it and every process its pipeline starts (killTree ends them all).
+// Runs in the child between fork and exec: setsid() is async-signal-safe.
+void setOwnSession(QProcess* p)
+{
+    p->setChildProcessModifier([] { (void)::setsid(); });
+}
+#endif
+
+} // namespace
 
 bool processAlive(qint64 pid)
 {
@@ -73,10 +123,17 @@ bool processAlive(qint64 pid)
     CloseHandle(h);
     return alive;
 #else
-    Q_UNUSED(pid);
-    return true; // unknown: keep the file
+    // osutil.pid_alive: signal 0 only asks; EPERM means it exists under
+    // another account.
+    if (pid <= 0 || pid > qint64(std::numeric_limits<pid_t>::max()))
+        return false;
+    if (::kill(pid_t(pid), 0) == 0)
+        return true;
+    return errno == EPERM;
 #endif
 }
+
+namespace {
 
 // A job file is deleted when its worker ends; one that is left behind (the app
 // was killed) would stay forever. Files older than a day whose writer is gone
@@ -108,26 +165,27 @@ std::function<bool()>& foreignCheckForTests()
 
 void setForeignEngineCheckForTests(std::function<bool()> check) { foreignCheckForTests() = std::move(check); }
 
-bool foreignEngineRunning()
+bool isEngineProcessName(const QString& name)
 {
-    if (const auto& f = foreignCheckForTests())
-        return f();
 #ifdef Q_OS_WIN
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE)
-        return false;
-    QHash<quint32, quint32> parentOf;
-    QList<quint32> engines;
-    PROCESSENTRY32W pe;
-    pe.dwSize = sizeof(pe);
-    for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe)) {
-        parentOf.insert(pe.th32ProcessID, pe.th32ParentProcessID);
-        const QString name = QString::fromWCharArray(pe.szExeFile);
-        if (name.startsWith(QLatin1String("PS5BackportGUI"), Qt::CaseInsensitive) && name.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive))
-            engines << pe.th32ProcessID;
-    }
-    CloseHandle(snap);
-    const quint32 self = quint32(QCoreApplication::applicationPid());
+    return name.startsWith(QLatin1String("PS5BackportGUI"), Qt::CaseInsensitive) && name.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive);
+#else
+    // The program inside the Linux folder, the AppImage and the macOS bundle
+    // is Deckerr97BackportGuiBeta; the AppImage's own runtime process carries
+    // the release name. A name cut to the kernel's 15 (Linux comm) or 16
+    // (macOS p_comm) characters counts too, and so does " (deleted)" after a
+    // program that was replaced while it ran.
+    static const QString program = QStringLiteral("Deckerr97BackportGuiBeta");
+    if (name.startsWith(QLatin1String("PS5BackportGUI")))
+        return true;
+    if (name.size() >= 15 && program.startsWith(name))
+        return true;
+    return name == program || name.startsWith(program + u' ');
+#endif
+}
+
+bool anyForeignEngine(const QHash<quint32, quint32>& parentOf, const QList<quint32>& engines, quint32 self)
+{
     for (quint32 pid : engines) {
         // A worker of this app is a descendant of it (the one-file engine's
         // bootloader, then the real worker).
@@ -146,8 +204,84 @@ bool foreignEngineRunning()
         if (!ours)
             return true;
     }
-#endif
     return false;
+}
+
+bool foreignEngineRunning()
+{
+    if (const auto& f = foreignCheckForTests())
+        return f();
+    QHash<quint32, quint32> parentOf;
+    QList<quint32> engines;
+#if defined(Q_OS_WIN)
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return false;
+    PROCESSENTRY32W pe;
+    pe.dwSize = sizeof(pe);
+    for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe)) {
+        parentOf.insert(pe.th32ProcessID, pe.th32ParentProcessID);
+        const QString name = QString::fromWCharArray(pe.szExeFile);
+        if (isEngineProcessName(name))
+            engines << pe.th32ProcessID;
+    }
+    CloseHandle(snap);
+#elif defined(Q_OS_MACOS)
+    int n = proc_listallpids(nullptr, 0);
+    if (n <= 0)
+        return false;
+    std::vector<pid_t> pids(size_t(n) + 64);
+    n = proc_listallpids(pids.data(), int(pids.size() * sizeof(pid_t)));
+    for (int i = 0; i < n; ++i) {
+        const pid_t pid = pids[size_t(i)];
+        if (pid <= 0)
+            continue;
+        struct proc_bsdinfo info {};
+        if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, int(sizeof(info))) != int(sizeof(info)))
+            continue;
+        parentOf.insert(quint32(pid), quint32(info.pbi_ppid));
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {};
+        QString name;
+        if (proc_pidpath(pid, path, sizeof(path)) > 0)
+            name = QFileInfo(QString::fromUtf8(path)).fileName();
+        else
+            name = QString::fromUtf8(info.pbi_comm, int(qstrnlen(info.pbi_comm, sizeof(info.pbi_comm))));
+        if (isEngineProcessName(name))
+            engines << quint32(pid);
+    }
+#else
+    // /proc: the parent from stat (the field after the state, after the
+    // name's closing parenthesis), the name from the exe link, or from comm
+    // for a process of another account (its link cannot be read).
+    const QStringList entries = QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString& e : entries) {
+        bool ok = false;
+        const quint32 pid = e.toUInt(&ok);
+        if (!ok || pid == 0)
+            continue;
+        const QString base = QStringLiteral("/proc/") + e;
+        QFile st(base + QStringLiteral("/stat"));
+        if (!st.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray stat = st.read(4096);
+        const qsizetype close = stat.lastIndexOf(')');
+        if (close < 0)
+            continue;
+        const QList<QByteArray> fields = stat.mid(close + 1).trimmed().split(' ');
+        if (fields.size() < 2)
+            continue;
+        parentOf.insert(pid, fields.at(1).toUInt());
+        QString name = QFileInfo(QFile::symLinkTarget(base + QStringLiteral("/exe"))).fileName();
+        if (name.isEmpty()) {
+            QFile comm(base + QStringLiteral("/comm"));
+            if (comm.open(QIODevice::ReadOnly))
+                name = QString::fromUtf8(comm.readAll()).trimmed();
+        }
+        if (isEngineProcessName(name))
+            engines << pid;
+    }
+#endif
+    return anyForeignEngine(parentOf, engines, quint32(QCoreApplication::applicationPid()));
 }
 
 Folders folders()
@@ -198,14 +332,18 @@ QString engineHome()
     return QDir(localBase()).filePath(QStringLiteral("D97B"));
 }
 
+QString engineRelativePath() { return QStringLiteral("engines/backport/") + QLatin1String(kEngineBundlePath); }
+
 QString engineExecutable()
 {
     const QString env = qEnvironmentVariable("FW_BACKPORT_ENGINE").trimmed();
     if (!env.isEmpty() && QFileInfo(env).isFile())
         return QFileInfo(env).absoluteFilePath();
-    QDir dir(QCoreApplication::applicationDirPath());
+    // Paths::resourceDir(): the program folder, or Contents/Resources inside
+    // a macOS app bundle.
+    QDir dir(Paths::resourceDir());
     for (int up = 0; up < 4; ++up) {
-        const QString candidate = dir.filePath(QStringLiteral("engines/backport/%1").arg(QLatin1String(kEngineExeName)));
+        const QString candidate = dir.filePath(engineRelativePath());
         if (QFileInfo(candidate).isFile())
             return QFileInfo(candidate).absoluteFilePath();
         if (!dir.cdUp())
@@ -236,8 +374,17 @@ Worker::~Worker()
         // an apply) at its next safe point.
         m_proc->closeWriteChannel();
         if (killable()) {
+#ifndef Q_OS_WIN
+            const qint64 group = m_proc->processId();
+#endif
             killTree();
             m_proc->waitForFinished(2000);
+#ifndef Q_OS_WIN
+            // The app may be quitting, and its event loop with it: what the
+            // SIGTERM left of the group is not left to the timer.
+            if (group > 0 && ::killpg(pid_t(group), 0) == 0)
+                (void)::killpg(pid_t(group), SIGKILL);
+#endif
         } else if (!m_proc->waitForFinished(10000)) {
             // An export, apply or restore that is still writing: destroying the
             // process object would terminate it in the middle of a file, so
@@ -272,8 +419,13 @@ bool Worker::start(const QJsonObject& job, QString* error)
     const QString exe = engineExecutable();
     if (exe.isEmpty()) {
         if (error)
+#ifdef Q_OS_WIN
             *error = FW_TR("The backport engine is missing from this installation (engines\\backport\\%1). Download the app again.")
                          .arg(QLatin1String(kEngineExeName));
+#else
+            *error = FW_TR("The backport engine is missing from this installation (%1). Download the app again.")
+                         .arg(QDir::toNativeSeparators(engineRelativePath()));
+#endif
         return false;
     }
     QString err;
@@ -307,6 +459,9 @@ bool Worker::start(const QJsonObject& job, QString* error)
     m_proc->setProcessEnvironment(workerEnvironment());
     m_proc->setProcessChannelMode(QProcess::SeparateChannels);
     setNoWindow(m_proc);
+#ifndef Q_OS_WIN
+    setOwnSession(m_proc);
+#endif
     connect(m_proc, &QProcess::readyReadStandardOutput, this, &Worker::onStdout);
     connect(m_proc, &QProcess::readyReadStandardError, this, &Worker::onStderr);
     connect(m_proc, &QProcess::finished, this, &Worker::onFinished);
@@ -375,7 +530,21 @@ void Worker::killTree()
     });
     tk->start();
 #else
-    m_proc->kill();
+    // osutil.kill_tree, with a grace period: the worker leads its own
+    // session (setOwnSession), so its process group is the worker and every
+    // process its pipeline started. SIGTERM first; whatever of the group is
+    // still there 2 s later gets SIGKILL. The timer belongs to the
+    // application, not to this worker, so it also fires after the worker
+    // object is gone.
+    const pid_t group = pid_t(m_proc->processId());
+    if (::killpg(group, SIGTERM) != 0) {
+        m_proc->kill(); // no such group (not started through start()): at least the process we own
+        return;
+    }
+    QTimer::singleShot(kKillGraceMs, QCoreApplication::instance(), [group] {
+        if (::killpg(group, 0) == 0)
+            (void)::killpg(group, SIGKILL);
+    });
 #endif
 }
 
