@@ -15,6 +15,16 @@
 //                                             read its first line, then exit without closing the pipe:
 //                                             the writer outlives the process that read its output (an app
 //                                             that exits while its engine worker still runs)
+//   fw_test_helper --worker <job file>        a stand-in PS5 Backport engine worker (BackportHost's
+//                                             command line). It copies the job file to fake_last_job.json
+//                                             in its working folder, then by the job's "fake" key:
+//                                             "tree"     write fake_worker.pid, start a child
+//                                                        "sleep 120000 fake_grandchild.pid" (a direct
+//                                                        child), print one engine-phase progress line
+//                                                        and sleep 120 s (a build to cancel);
+//                                             "stubborn" the same with SIGTERM ignored (inherited by
+//                                                        the child): only SIGKILL ends them;
+//                                             otherwise print a DONE result line and exit 0.
 //
 // With a pidfile the sleeping process writes its own process id there first,
 // so a test can check that a grandchild is really gone after a cancel. The
@@ -32,7 +42,9 @@
 #ifdef _WIN32
 #include <process.h>
 #else
+#include <spawn.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 namespace {
@@ -166,6 +178,50 @@ int main(int argc, char** argv)
         std::printf("read %s", line);
         std::fflush(stdout);
         std::_Exit(0); // the read end goes with this process; the writer is not waited for
+    }
+    if (cmd == "--worker") {
+        if (argc < 3)
+            return 64;
+        std::string job;
+        if (std::FILE* f = std::fopen(argv[2], "rb")) {
+            char buf[4096];
+            size_t n;
+            while ((n = std::fread(buf, 1, sizeof buf, f)) > 0)
+                job.append(buf, n);
+            std::fclose(f);
+        }
+        if (std::FILE* f = std::fopen("fake_last_job.json", "wb")) {
+            std::fwrite(job.data(), 1, job.size(), f);
+            std::fclose(f);
+        }
+        const bool tree = job.find("\"fake\":\"tree\"") != std::string::npos;
+        const bool stubborn = job.find("\"fake\":\"stubborn\"") != std::string::npos;
+        if (!tree && !stubborn) {
+            std::printf("{\"event\":\"result\",\"status\":\"DONE\",\"headline\":\"fake worker\"}\n");
+            std::fflush(stdout);
+            return 0;
+        }
+#ifndef _WIN32
+        if (stubborn)
+            std::signal(SIGTERM, SIG_IGN); // an ignored signal stays ignored across exec
+#endif
+        writePidFile("fake_worker.pid");
+        const std::string self = argv[0];
+#ifdef _WIN32
+        const std::string quoted = "\"" + self + "\"";
+        if (_spawnl(_P_NOWAIT, self.c_str(), quoted.c_str(), "sleep", "120000", "fake_grandchild.pid", nullptr) == -1)
+            return 66;
+#else
+        pid_t child = 0;
+        char* const args[] = {const_cast<char*>(self.c_str()), const_cast<char*>("sleep"), const_cast<char*>("120000"),
+                              const_cast<char*>("fake_grandchild.pid"), nullptr};
+        if (posix_spawn(&child, self.c_str(), nullptr, nullptr, args, environ) != 0)
+            return 66;
+#endif
+        std::printf("{\"event\":\"progress\",\"stage\":\"BASELINE\",\"label\":\"Baseline\",\"pct\":10,\"phase\":\"engine\"}\n");
+        std::fflush(stdout);
+        std::this_thread::sleep_for(std::chrono::milliseconds(120000));
+        return 0;
     }
     if (cmd == "stderr") {
         std::fprintf(stderr, "something failed\n");

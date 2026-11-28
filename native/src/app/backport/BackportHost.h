@@ -1,20 +1,25 @@
 #pragma once
 
 // Host side of the bundled PS5 Backport engine (the owner's PS5 Backport GUI,
-// run as `PS5BackportGUI.exe --worker job.json`). Which release is bundled
-// is chosen in cmake/BackportEngine.cmake: the 0.3.5-test4 testing build by
-// default, 0.3.4 with -DFW_BACKPORT_ENGINE_VERSION=0.3.4.
+// run as `<engine> --worker job.json`). Which release is bundled is chosen in
+// cmake/BackportEngine.cmake: the 0.3.5-test5 testing build by default (it has
+// Windows, Linux and macOS builds of the same engine); on Windows also
+// 0.3.5-test4 or 0.3.4 with -DFW_BACKPORT_ENGINE_VERSION=<version>.
 //
 // The Backport page replaces that program's window; every build, rebuild,
 // switch and restore runs in the owner's worker exactly as in the original
 // program, so results are identical. This file is the protocol driver:
 //
 //  * job file in <DATA_DIR>\jobs, written UTF-8 without BOM, deleted after;
-//  * cwd = DATA_DIR, every PYTHON* variable removed, CREATE_NO_WINDOW;
+//  * cwd = DATA_DIR, every PYTHON* variable removed, CREATE_NO_WINDOW on
+//    Windows; on Linux and macOS the worker leads a session (and process group)
+//    of its own, as the standalone program starts its workers;
 //  * stdout: one JSON object per line; `progress` and `result` are used,
 //    anything else (non-JSON, unknown events) is ignored;
 //  * stdin stays open for the worker's whole life (EOF means cancel);
-//    cancel = "cancel\n", then after 1.5 s the process TREE is killed, but
+//    cancel = "cancel\n", then after 1.5 s the process TREE is killed (Windows:
+//    taskkill /T /F; Linux and macOS: SIGTERM to the worker's process group,
+//    SIGKILL 2 s later to what is left of it), but
 //    only while the last progress phase is "engine" (export and apply finish
 //    or roll back their current step themselves; a restore is never killed);
 //  * stderr is drained continuously (last 200 lines kept);
@@ -25,11 +30,20 @@
 //
 // Per-user folders are the original program's (so a backport applied by the
 // standalone PS5 Backport GUI is recognised here and vice versa):
-//   CONFIG_DIR %APPDATA%\Deckerr97BackportGuiBeta   (settings.json, applied_backports.json)
-//   DATA_DIR   %LOCALAPPDATA%\Deckerr97BackportGuiBeta (logs, logs\runs, jobs)
+//   CONFIG_DIR (settings.json, applied_backports.json)
+//     Windows %APPDATA%\Deckerr97BackportGuiBeta
+//     Linux   $XDG_CONFIG_HOME/Deckerr97BackportGuiBeta (~/.config/...)
+//     macOS   ~/Library/Application Support/Deckerr97BackportGuiBeta
+//   DATA_DIR (logs, logs/runs, jobs)
+//     Windows %LOCALAPPDATA%\Deckerr97BackportGuiBeta
+//     Linux   $XDG_DATA_HOME/Deckerr97BackportGuiBeta (~/.local/share/...)
+//     macOS   ~/Library/Application Support/Deckerr97BackportGuiBeta (one folder)
+// (an XDG variable counts only when it is an absolute path, as in the engine).
 // D97BETA_CONFIG_DIR / D97BETA_DATA_DIR override them, as in the original.
 
 #include <QElapsedTimer>
+#include <QHash>
+#include <QList>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -44,7 +58,7 @@ namespace fw::bp {
 // One source for the engine version: cmake/BackportEngine.cmake
 // (FW_BACKPORT_ENGINE_VERSION; the fallbacks are its default).
 #ifndef FW_BACKPORT_ENGINE_VERSION_STR
-#define FW_BACKPORT_ENGINE_VERSION_STR "0.3.5-test4"
+#define FW_BACKPORT_ENGINE_VERSION_STR "0.3.5-test5"
 #endif
 #ifndef FW_BACKPORT_ENGINE_REVISION_STR
 #define FW_BACKPORT_ENGINE_REVISION_STR "3e08eda5-19422409a6"
@@ -57,7 +71,21 @@ inline constexpr const char* kEngineVersion = FW_BACKPORT_ENGINE_VERSION_STR;
 inline constexpr const char* kEngineRevision = FW_BACKPORT_ENGINE_REVISION_STR;
 // True when the bundled engine is a testing build, not a regular release.
 inline constexpr bool kEngineIsTestingBuild = FW_BACKPORT_ENGINE_TESTING != 0;
+// The engine program as bundled (cmake/BackportEngine.cmake): the release's
+// exe renamed on Windows; the program inside the unpacked PyInstaller folder
+// on Linux and inside the unpacked .app on macOS.
+#if defined(Q_OS_WIN)
 inline constexpr const char* kEngineExeName = "PS5BackportGUI.exe";
+inline constexpr const char* kEngineBundlePath = "PS5BackportGUI.exe";
+#elif defined(Q_OS_MACOS)
+inline constexpr const char* kEngineExeName = "Deckerr97BackportGuiBeta";
+inline constexpr const char* kEngineBundlePath = "Deckerr97BackportGuiBeta.app/Contents/MacOS/Deckerr97BackportGuiBeta";
+#else
+inline constexpr const char* kEngineExeName = "Deckerr97BackportGuiBeta";
+inline constexpr const char* kEngineBundlePath = "Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta";
+#endif
+// "engines/backport/<kEngineBundlePath>", below Paths::resourceDir().
+QString engineRelativePath();
 inline constexpr const char* kIssuesUrl = "https://github.com/kerrdec97/PS5-Backport-GUI/issues/new";
 
 struct Folders {
@@ -73,20 +101,38 @@ Folders folders();
 bool ensureFolders(QString* error = nullptr);
 
 // Where the engine keeps its unpacked copy (for the working-space check):
-// %LOCALAPPDATA%\D97B, or %SystemDrive%\D97B while Windows long paths are off.
+// %LOCALAPPDATA%\D97B, or %SystemDrive%\D97B while Windows long paths are off;
+// $XDG_DATA_HOME/D97B (~/.local/share/D97B) on Linux; ~/Library/Application
+// Support/D97B on macOS. D97BETA_ENGINE_HOME overrides it.
 QString engineHome();
 
 // The bundled engine executable. Order: FW_BACKPORT_ENGINE (env), then
-// <app>\engines\backport\PS5BackportGUI.exe, then the same under the app's
-// parent folders (developer builds). Empty when not found.
+// <Paths::resourceDir()>/<engineRelativePath()> (the program folder, or
+// Contents/Resources inside a macOS bundle), then the same under its parent
+// folders (developer builds). Empty when not found.
 QString engineExecutable();
 
 // Removes every PYTHON* variable (the engine must not see a local Python).
 QProcessEnvironment workerEnvironment();
 
 // True while a PS5 Backport GUI process runs that is not a worker of this app
-// (the standalone program, which shares the settings and the ledger).
+// (the standalone program, which shares the settings and the ledger). The
+// process list: Toolhelp on Windows, /proc on Linux, libproc on macOS.
 bool foreignEngineRunning();
+// Its two parts, for tests. A program name that is the engine's: Windows
+// PS5BackportGUI*.exe; Linux and macOS Deckerr97BackportGuiBeta (also cut to
+// the kernel's 15 or 16 characters) or PS5BackportGUI* (the AppImage).
+bool isEngineProcessName(const QString& name);
+// True when one of `engines` is not a descendant of `self` (at most 8
+// generations up through `parentOf`).
+bool anyForeignEngine(const QHash<quint32, quint32>& parentOf, const QList<quint32>& engines, quint32 self);
+
+// Whether a process with this id exists (one of another account counts).
+bool processAlive(qint64 pid);
+
+// On Linux and macOS: how long after SIGTERM to the worker's process group
+// what is left of it gets SIGKILL.
+inline constexpr int kKillGraceMs = 2000;
 // Tests only: replaces the process-list check (an empty function restores it).
 void setForeignEngineCheckForTests(std::function<bool()> check);
 
