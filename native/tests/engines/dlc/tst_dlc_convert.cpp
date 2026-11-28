@@ -33,6 +33,12 @@ namespace {
 
 const QString kCid = QStringLiteral("UP9000-PPSA01234_00-TESTDLC000000001");
 
+// An expected text with the program's name on this system (fpkg-cli off Windows).
+QString cliText(QString s)
+{
+    return s.replace(QStringLiteral("fpkg-cli.exe"), kFpkgCliExeName);
+}
+
 QByteArray readAll(const QString& p)
 {
     QFile f(p);
@@ -393,19 +399,19 @@ private slots:
         // Not found where Settings > Tools points: the place in the interface language too.
         const FpkgCli notThere = locateFpkgCli(nowhere, QString());
         QVERIFY(!notThere.ok());
-        QCOMPARE(notThere.problems, QStringList{QStringLiteral("fpkg-cli.exe was not found at %1 (Settings > Tools). Choose your own copy in "
-                                                                "Settings > Tools.")
+        QCOMPARE(notThere.problems, QStringList{cliText(QStringLiteral("fpkg-cli.exe was not found at %1 (Settings > Tools). Choose your own copy in "
+                                                                "Settings > Tools."))
                                                      .arg(nowhereShown)});
-        QCOMPARE(notThere.shownProblems, QStringList{QStringLiteral("fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).").arg(nowhereShown)});
+        QCOMPARE(notThere.shownProblems, QStringList{cliText(QStringLiteral("fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).")).arg(nowhereShown)});
         // The environment variable is a name, spelt as it is in every language.
         const FpkgCli fromEnv = locateFpkgCli(QString(), nowhere);
-        QCOMPARE(fromEnv.shownProblems, QStringList{QStringLiteral("fpkg-cli.exe fehlt in %1 (%2).").arg(nowhereShown, kFpkgCliEnvVar)});
+        QCOMPARE(fromEnv.shownProblems, QStringList{cliText(QStringLiteral("fpkg-cli.exe fehlt in %1 (%2).")).arg(nowhereShown, kFpkgCliEnvVar)});
         // Another program chosen, or a stub of the right name.
         const QString other = QDir(tools).filePath(QStringLiteral("other.exe"));
         QVERIFY(fwtest::writeTextFile(other, "exe"));
         const FpkgCli wrong = locateFpkgCli(other, QString());
-        QCOMPARE(wrong.problems, QStringList{QStringLiteral("Expected fpkg-cli.exe, but other.exe was chosen.")});
-        QCOMPARE(wrong.shownProblems, QStringList{QStringLiteral("Erwartet: fpkg-cli.exe, gewählt: other.exe.")});
+        QCOMPARE(wrong.problems, QStringList{cliText(QStringLiteral("Expected fpkg-cli.exe, but other.exe was chosen."))});
+        QCOMPARE(wrong.shownProblems, QStringList{cliText(QStringLiteral("Erwartet: fpkg-cli.exe, gewählt: other.exe."))});
         const QString stub = QDir(tools).filePath(kFpkgCliExeName);
         QVERIFY(fwtest::writeTextFile(stub, "exe"));
         const FpkgCli small = locateFpkgCli(tools, QString());
@@ -415,8 +421,8 @@ private slots:
         // Nothing chosen and none next to the app.
         if (!QFileInfo::exists(QDir(bundledFpkgCliDir()).filePath(kFpkgCliExeName))) {
             const FpkgCli unset = locateFpkgCli(QString(), QString());
-            QCOMPARE(unset.problems, QStringList{QStringLiteral("The DLC engine (fpkg-cli) is not set. Choose your own fpkg-cli.exe in Settings > Tools.")});
-            QCOMPARE(unset.shownProblems, QStringList{QStringLiteral("Die DLC-Engine ist nicht gewählt (fpkg-cli.exe).")});
+            QCOMPARE(unset.problems, QStringList{cliText(QStringLiteral("The DLC engine (fpkg-cli) is not set. Choose your own fpkg-cli.exe in Settings > Tools."))});
+            QCOMPARE(unset.shownProblems, QStringList{cliText(QStringLiteral("Die DLC-Engine ist nicht gewählt (fpkg-cli.exe)."))});
         }
 
         // The row: the German text, without starting anything.
@@ -430,7 +436,107 @@ private slots:
         const SettingsValues values(schema, QVariantMap{{keys::kFpkgCliPath, nowhere}}, {});
         const DependencyInfo info = probeFpkgCli(values);
         QCOMPARE(info.status, DependencyStatus::Missing);
-        QCOMPARE(info.detail, QStringLiteral("fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).").arg(nowhereShown));
+        QCOMPARE(info.detail, cliText(QStringLiteral("fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).")).arg(nowhereShown));
+    }
+
+    // Where fpkg-cli is found for a chosen path. Windows: the exe or its folder
+    // only, as before. Linux and macOS: also PSVIETHOA FPKG Builder's own
+    // folder, its app/ folder and its .app (fpkg-cli/fpkg-cli beside them),
+    // and the program must be executable.
+    void cliLayouts()
+    {
+        const QString root = dir(QStringLiteral("psviethoa"));
+        const QString cliDir = dir(QStringLiteral("psviethoa/fpkg-cli"));
+        const QString appDir = dir(QStringLiteral("psviethoa/app"));
+        const QString bundle = dir(QStringLiteral("psviethoa/PSVIETHOA FPKG Builder.app/Contents/Resources"));
+        const QString dotApp = QDir(root).filePath(QStringLiteral("PSVIETHOA FPKG Builder.app"));
+        const QString exe = QDir(cliDir).filePath(kFpkgCliExeName);
+        QVERIFY(fwtest::writeTextFile(exe, QByteArray(2 * 1024 * 1024, 'x')));
+        QVERIFY(QFile::setPermissions(exe, QFile::permissions(exe) | QFileDevice::ExeOwner | QFileDevice::ExeUser));
+        const QString exeAbs = QFileInfo(exe).absoluteFilePath();
+        Q_UNUSED(bundle);
+
+        // The program's folder and the program itself: every system.
+        QCOMPARE(locateFpkgCli(cliDir, QString()).exe, exeAbs);
+        QVERIFY(locateFpkgCli(cliDir, QString()).ok());
+        QCOMPARE(locateFpkgCli(exe, QString()).exe, exeAbs);
+#ifdef Q_OS_WIN
+        QCOMPARE(kFpkgCliExeName, QStringLiteral("fpkg-cli.exe"));
+        QCOMPARE(fpkgCliCandidates(root), QStringList{QDir(root).filePath(kFpkgCliExeName)});
+        QVERIFY(locateFpkgCli(root, QString()).exe.isEmpty());
+        QVERIFY(locateFpkgCli(appDir, QString()).exe.isEmpty());
+#else
+        QCOMPARE(kFpkgCliExeName, QStringLiteral("fpkg-cli"));
+        for (const QString& chosen : {root, root + u'/', appDir, dotApp}) {
+            const FpkgCli c = locateFpkgCli(chosen, QString());
+            QVERIFY2(c.ok(), qPrintable(chosen + QStringLiteral(": ") + c.problems.join(u' ')));
+            QCOMPARE(c.exe, exeAbs);
+        }
+        // Only a folder called app or ending in .app looks beside itself.
+        const QString other = dir(QStringLiteral("psviethoa/other"));
+        QVERIFY(locateFpkgCli(other, QString()).exe.isEmpty());
+        // Not executable (unpacked by a tool that dropped the mode bits).
+        QVERIFY(QFile::setPermissions(exe, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        const FpkgCli notExec = locateFpkgCli(root, QString());
+        QCOMPARE(notExec.exe, exeAbs);
+        QCOMPARE(notExec.problems,
+                 QStringList{QStringLiteral("%1 is not marked as executable. Run chmod +x on it, or unpack the PSVIETHOA "
+                                            "archive again.").arg(exeAbs)});
+        QVERIFY(QFile::setPermissions(exe, QFile::permissions(exe) | QFileDevice::ExeOwner));
+#endif
+    }
+
+    // Off Windows a stand-in fpkg-cli (a shell script longer than the size
+    // check) is run by the DLC engine row: "info" with FPKG_LANG=en and
+    // without DOTNET_ROOT; a .NET program without ICU gets its own advice.
+    void cliRunsWithoutExeOffWindows()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("A shell-script stand-in for fpkg-cli runs on Linux and macOS only.");
+#else
+        const QString d = dir(QStringLiteral("posix-cli/fpkg-cli"));
+        const QString exe = QDir(d).filePath(kFpkgCliExeName);
+        const auto writeScript = [&](const QByteArray& body) {
+            QByteArray s = "#!/bin/sh\n" + body + "\nexit 7\n#";
+            s += QByteArray(1100 * 1024, 'p'); // never read: the shell has left at exit
+            s += '\n';
+            return fwtest::writeTextFile(exe, s)
+                && QFile::setPermissions(exe, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        };
+        QVERIFY(writeScript("[ -n \"$DOTNET_ROOT\" ] && { echo 'DOTNET_ROOT leaked'; exit 9; }\n"
+                            "[ \"$FPKG_LANG\" = en ] || { echo 'FPKG_LANG not en'; exit 8; }\n"
+                            "if [ \"$1\" = info ]; then echo 'LibProsperoPkg: 1.2.0'; echo '[OK] PS5 debug keys'; exit 0; fi"));
+        qputenv("DOTNET_ROOT", "/nonexistent/dotnet");
+        const auto unset = qScopeGuard([] { qunsetenv("DOTNET_ROOT"); });
+
+        auto schema = std::make_shared<SettingsSchema>();
+        DependencyRegistry deps;
+        JobFactory jobs;
+        ModuleContext mc{*schema, deps, jobs};
+        general::registerModule(mc);
+        fpkg::registerModule(mc);
+        dlc::registerModule(mc);
+        // The PSVIETHOA folder (the parent of fpkg-cli/) is chosen.
+        const SettingsValues values(schema, QVariantMap{{keys::kFpkgCliPath, QFileInfo(d).absolutePath()}}, {});
+        const DependencyInfo ready = probeFpkgCli(values);
+        QVERIFY2(ready.status == DependencyStatus::Ready, qPrintable(ready.detail));
+        QCOMPARE(ready.version, QStringLiteral("LibProsperoPkg 1.2.0"));
+        QCOMPARE(ready.path, QFileInfo(exe).absoluteFilePath());
+
+        // .NET without the ICU library.
+        QVERIFY(writeScript("echo 'Process terminated. Couldn'\\''t find a valid ICU package installed on the system.' >&2; "
+                            "exit 134"));
+        const DependencyInfo icu = probeFpkgCli(values);
+        QCOMPARE(icu.status, DependencyStatus::Error);
+        QVERIFY2(icu.howToFix.contains(QStringLiteral("libicu")), qPrintable(icu.howToFix));
+
+        // The settings row names the program without .exe and offers its filter.
+        const SettingDef* def = schema->find(keys::kFpkgCliPath);
+        QVERIFY(def);
+        QCOMPARE(def->label, QStringLiteral("fpkg-cli"));
+        QVERIFY(def->fileFilter.startsWith(QStringLiteral("fpkg-cli (fpkg-cli)")));
+        QVERIFY(!def->fileFilter.contains(QStringLiteral("*.exe")));
+#endif
     }
 
     // ---- end to end with fpkg-cli (skipped without it) -----------------------------------

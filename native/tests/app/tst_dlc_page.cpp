@@ -16,6 +16,7 @@
 #include "engines/dlc/DlcIdentity.h"
 #include "engines/dlc/DlcPackage.h"
 #include "engines/dlc/DlcSettings.h"
+#include "engines/dlc/FpkgCli.h"
 #include "support/TestSupport.h"
 
 #include <QAction>
@@ -43,6 +44,12 @@ QByteArray readAll(const QString& p)
 {
     QFile f(p);
     return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+// An expected text with the program's name on this system (fpkg-cli off Windows).
+QString cliText(QString s)
+{
+    return s.replace(QStringLiteral("fpkg-cli.exe"), dlc::kFpkgCliExeName);
 }
 
 } // namespace
@@ -336,10 +343,10 @@ private slots:
         }, 10000));
         const QString where = QDir::toNativeSeparators(noCli);
         QCOMPARE(line->text(),
-                 QStringLiteral("Extra content.pkg konnte nicht gelesen werden: fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).").arg(where));
+                 cliText(QStringLiteral("Extra content.pkg konnte nicht gelesen werden: fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).")).arg(where));
         QCOMPARE(m_page->rowCount(), 0);
-        const QString logLine = QStringLiteral("LOAD FAILED: %1 — fpkg-cli.exe was not found at %2 (Settings > Tools). Choose your own "
-                                               "copy in Settings > Tools.")
+        const QString logLine = cliText(QStringLiteral("LOAD FAILED: %1 — fpkg-cli.exe was not found at %2 (Settings > Tools). Choose your own "
+                                               "copy in Settings > Tools."))
                                     .arg(QDir::toNativeSeparators(pkg), where);
         bool logged = false;
         for (auto* log : m_page->findChildren<QPlainTextEdit*>())

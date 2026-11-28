@@ -806,7 +806,7 @@ private slots:
 #endif
         // Never acts from a test program, whatever the platform.
         QVERIFY(power::performBlocked());
-        QCOMPARE(power::perform(power::Action::Shutdown).error().code(), ErrorCode::PermissionDenied);
+        QCOMPARE(power::perform(power::Action::Shutdown).error().code,ErrorCode::PermissionDenied);
     }
 
     // Keep-awake: on, then off again, without leaving a lock holder behind.
