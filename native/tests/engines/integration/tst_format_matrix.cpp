@@ -93,7 +93,9 @@ const Known kKnown[] = {
     // image.convert (repack) extracts to this drive first: names it cannot
     // store are renamed ("LEVEL1.BIN (2)") and the new image is "Verified"
     // with names the source image does not have; only a warning says so.
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) // on a case-sensitive drive (Linux) the twins survive and are refused
     {"caseOnlyNamesInImage::to-exfat-refused", "F-MX-03 convert renames case twins instead of refusing"},
+#endif
     // F-MX-04 (FPKG from an .ffpfsc packaged the image's .pfskeep markers as
     // files instead of declaring the empty folders) is fixed in
     // GameSources.cpp planStage: the row asserts it again.

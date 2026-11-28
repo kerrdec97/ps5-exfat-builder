@@ -448,10 +448,14 @@ private slots:
         QVERIFY(!rep.ok());
         QVERIFY(rep.error().isCancelled());
         // Through the queue: a cancelled job ends Cancelled.
+        // Held while it is cancelled: on a fast computer the small comparison
+        // could otherwise end before the cancel reached it.
+        m_env->queue->holdQueue(true);
         auto id = m_env->queue->enqueue(kCompareJob, {{QStringLiteral("a"), image(QStringLiteral("game.exfat"))},
                                                       {QStringLiteral("b"), image(QStringLiteral("game.ffpfsc"))}});
         QVERIFY(id.ok());
         m_env->queue->cancel(id.value());
+        m_env->queue->holdQueue(false);
         QVERIFY(QTest::qWaitFor([&] { auto r = m_env->queue->record(id.value()); return r && isTerminal(r->state); }, 60000));
         QCOMPARE(m_env->queue->record(id.value())->state, JobState::Cancelled);
     }

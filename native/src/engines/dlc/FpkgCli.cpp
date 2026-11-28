@@ -245,7 +245,7 @@ DependencyInfo probeFpkgCli(const SettingsValues& settings)
 #ifdef Q_OS_MACOS
         else
             info.howToFix = FW_TR("Check that the whole fpkg-cli folder was copied. If macOS blocked the program, allow "
-                                  "it in System Settings > Privacy & Security, then check again.");
+                                  "it in System Settings > Privacy and Security, then check again.");
 #endif
         return info;
     }

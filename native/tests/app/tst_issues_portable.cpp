@@ -484,7 +484,12 @@ private slots:
                 const QString text = sheetText(sheet);
                 QVERIFY2(text.contains(QStringLiteral("portable.txt")), qPrintable(text));
                 QVERIFY(text.contains(QDir::toNativeSeparators(s.exe).toHtmlEscaped()));
+#ifdef Q_OS_WIN
                 QVERIFY(text.contains(QDir::toNativeSeparators(s.exeDir + QStringLiteral("/exFAT Image Builder.data")).toHtmlEscaped()));
+#else
+                // The AppImage or the folder edition's start script: nothing unpacks next to it.
+                QVERIFY2(!text.contains(QStringLiteral("unpacks")), qPrintable(text));
+#endif
                 QVERIFY(text.contains(QDir::toNativeSeparators(s.exeDir + QStringLiteral("/data")).toHtmlEscaped()));
                 QVERIFY(text.contains(QStringLiteral("left in place")) && text.contains(QStringLiteral("restarted")));
                 auto* copy = sheet->findChild<QCheckBox*>();
