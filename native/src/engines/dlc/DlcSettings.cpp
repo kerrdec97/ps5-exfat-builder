@@ -58,16 +58,16 @@ void registerDlcSettings(SettingsSchema& s)
         d.key = keys::kFpkgCliPath;
         d.section = QStringLiteral("Tools");
         d.group = QStringLiteral("DLC engine");
+        // Both systems' texts are FW_TR_NOOP, so the source list is the same
+        // whichever system builds it.
 #ifdef Q_OS_WIN
-        d.label = QStringLiteral("fpkg-cli.exe");
-        d.description = QStringLiteral(
+        d.label = FW_TR_NOOP("fpkg-cli.exe");
+        d.description = FW_TR_NOOP(
             "PSVIETHOA's command-line front end of Drakmor's LibProsperoPkg engine, used to build PS5 DLC packages. "
             "Choose the .exe or its folder. Empty: the FW_FPKG_CLI environment variable if it is set, otherwise the "
             "copy included with a private build.");
-        d.fileFilter = QStringLiteral("fpkg-cli (fpkg-cli.exe);;Programs (*.exe)");
+        d.fileFilter = FW_TR_NOOP("fpkg-cli (fpkg-cli.exe);;Programs (*.exe)");
 #else
-        // FW_TR_NOOP: the texts of the other systems' schema are still in the
-        // source list built on Windows.
         d.label = FW_TR_NOOP("fpkg-cli");
         d.description = FW_TR_NOOP(
             "PSVIETHOA's command-line front end of Drakmor's LibProsperoPkg engine, used to build PS5 DLC packages. "

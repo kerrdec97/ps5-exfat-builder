@@ -34,6 +34,7 @@ formats (GP5, scenario and `param.json`) are checked against goldens written by 
 | `SourceStager.h/.cpp` | the plug-in interface for image sources and `findAppRoot()` |
 | `FpkgBuilder.h/.cpp` | requests (job JSON), `planBuild()` (pure: reads the dump, runs nothing, writes nothing), `runBuild/Addon/Verify/Extract`, output-conflict policy, same-package lock |
 | `Jobs.h/.cpp` | `fw::Job` adapters |
+| `WineHost.h/.cpp` | Linux and macOS: Wine search, the app's prefix, Z: paths, the wrapped command line, `wineserver -k` on cancel, Rosetta 2 check |
 
 `CMakeLists.txt` now depends on `fw_engine_general` only (it used to name `fw_engine_gameinfo`; the engine reads
 `param.json` itself and depends on no other feature module).
@@ -65,6 +66,7 @@ through the same handles; elsewhere `SIGSTOP`/`SIGCONT` to the process group) wi
 |---|---|---|---|---|
 | `fpkg.pubToolsPath` | Tools | path, "" | the exe, its folder or a toolkit root; env `SCE_PROSPERO_PUBTOOLS` when empty | `fpkg_pubtools_path` |
 | `fpkg.dds2pngPath` | Tools (advanced) | path, "" | "" = `prospero-dds2png.exe` in the toolkit root or next to the exe | — |
+| `fpkg.wineExecutable` | Tools (Linux and macOS only) | path, "" | the wine that runs Sony's tools; "" = search (see "How the Publishing Tools are driven") | — |
 | `fpkg.compressionLevel` | FPKG | enum `default`, `9`…`-4` | `--compression_level N`; `default` passes nothing (tool default 7) | `fpkg_compression` ("Tool default" → `default`, "Fast (2)" → `2`, "Standard (4)" → `4`, "Smallest (7)" → `7`, "Maximum (9)" → `9`) |
 | `fpkg.passcode` | FPKG (advanced, per job) | 32 printable ASCII, zeros | GP5 `passcode`, `img_verify` / `img_extract --passcode` | — |
 | `fpkg.keepIntermediate` | FPKG | bool, false | keep `<stem>.gp5`, `<stem>.playgo-scenario.json`, `.gp5-assets/<stem>/` after success (always kept after a failure). A project built from an image, an extracted base or non-ASCII folders names temporary paths (staged tree, ASCII links) that are gone after the build; `01-create-gp5.log` says so | `fpkg_keep_project` |
@@ -124,6 +126,22 @@ control on the running job).
   `0xC0000135` / `0xC000007B` become `DependencyMissing` with the VC++ hint.
 * Cancel kills the tool's whole process tree (core `ProcessRunner`), removes `.partial.pkg`, its `.remastered.pkg`
   and `.naps_metric.json`, writes `exit_code=cancelled` to `02-img-create.log` and keeps the project and logs.
+* **Linux and macOS (Wine)** (`WineHost.h/.cpp`): a tool whose file starts with `MZ` (a Windows program) is run as
+  `wine <tool> <args>`; anything else (a native build, the tests' stand-in) is started directly. `locatePublisher()`
+  attaches the Wine to the toolchain; `ToolRunOptions::wine` / `runToolProcess()` (prospero-dds2png) use it. Search
+  order: `fpkg.wineExecutable` (the program, its folder, a Wine folder or `.app`; a configured place without Wine is
+  an error), `FW_WINE`, `wine/bin/wine` in the toolkit folder and four folders above it (PSVIETHOA's `.app` keeps one
+  in `Contents/Resources/wine`) and in the app's resource folder, the usual install folders
+  (`defaultSystemWineCandidates()`), then `wine` / `wine64` on PATH. The app's own prefix `<local data>/wine-prefix`
+  is created once (`wine wineboot.exe --init`, then `wineserver -w`; ready when `system.reg` exists), one creation at
+  a time. Every run: `WINEPREFIX`, `WINEDEBUG=-all`, `WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d`; every
+  absolute argument, `TEMP`/`TMP` and every GP5 `src_path` in Z: form (`toWinePath()`, symlinks kept; the ASCII links
+  are made first as on Windows). A `wine: …` line of Wine itself (not the prefix notices) is an `[Error]`; `…:err:…`
+  lines stay warnings. A cancelled run calls `wineserver -k` when no other run of the app uses the prefix. On Apple
+  Silicon a missing `/Library/Apple/usr/libexec/oah/libRosettaRuntime` is a problem ("install Rosetta 2"). The
+  toolkit search also accepts PSVIETHOA FPKG Builder's folder, its `app/` folder or its `.app` (`sony-sdk/` with
+  `toolchain/` or flat). Probe `sony.wine` (Linux and macOS only): the Wine found, `wine --version`, prefix state.
+  Wine probably replaces `TEMP`/`TMP` with the prefix's own temporary folder (TOOLS REQUIRED to confirm).
 * Logs (UTF-8, LF) in `<stem>-build-logs/`: `01-create-gp5.log` (project, counts, every exclusion with its reason,
   image/SELF/UCP repairs, empty folders, `param.json` changes, size class, warnings) and `02-img-create.log`
   (`command=`, `started_utc=`, `finished_utc=`, `elapsed=hh:mm:ss.fffffff`, `exit_code=`, then `[Error]`/`[Warn]` lines).
@@ -237,5 +255,10 @@ control on the running job).
   that hits the work limit, cancel), the work-folder sweep (dead owner, reused process id, a drive that is not
   connected), the SDK Fix check; the end-to-end run needs the real toolkit (`FW_BACKPORT_E2E_TOOLKIT`,
   `FW_BACKPORT_E2E_GAME`) and is skipped otherwise.
-* `extra.cmake` builds `fw_fake_pubcmd` and passes its path as `FW_FAKE_PUBCMD`; regenerate goldens with
+* `tst_fpkg_wine` — Wine (MOCK, against `fw_fake_wine`): Z: conversion, Windows-program detection, the wrapped
+  command line and environment, candidate lists, Wine failure lines, the prefix made once (several callers), a
+  failed and a cancelled prefix creation, `wineserver -k` only when idle; off Windows also the search order, the
+  setting and probes, PSVIETHOA layouts, and build / cancel / failure-line runs through the fake wine (a source with
+  a space and non-ASCII characters reached through a symlink; GP5 `src_path` values in Z: form).
+* `extra.cmake` builds `fw_fake_pubcmd` and `fw_fake_wine` and passes their paths as `FW_FAKE_PUBCMD` / `FW_FAKE_WINE`; regenerate goldens with
   `python3 native/tests/data/fpkg/make_goldens.py`.

@@ -456,10 +456,16 @@ private slots:
     // publisher row reports a Wine that cannot be used.
     void settingsAndProbes()
     {
+        const SettingDef* pubTools = m_env.schema->find(keys::kPubToolsPath);
+        QVERIFY(pubTools);
 #ifdef Q_OS_WIN
+        QVERIFY(pubTools->description.contains(QStringLiteral("toolchain\\ or bin\\")));
+        QVERIFY(!pubTools->description.contains(QStringLiteral("Wine")));
         QVERIFY(!m_env.schema->contains(keys::kWineExecutable));
         QVERIFY(!hasDependency(QStringLiteral("sony.wine")));
 #else
+        QVERIFY(pubTools->description.contains(QStringLiteral("runs through Wine")));
+        QVERIFY(pubTools->description.contains(QStringLiteral("toolchain/ or bin/")));
         QVERIFY(m_env.schema->contains(keys::kWineExecutable));
         QCOMPARE(m_env.schema->find(keys::kWineExecutable)->label, QStringLiteral("Wine"));
         QVERIFY(hasDependency(QStringLiteral("sony.wine")));

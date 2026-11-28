@@ -148,8 +148,10 @@ void registerFpkgSettings(SettingsSchema& s)
         d.section = tools;
         d.group = QStringLiteral("Sony Publishing Tools");
         d.label = QStringLiteral("prospero-pub-cmd.exe");
+        // Both systems' texts are FW_TR_NOOP, so the source list is the same
+        // whichever system builds it.
 #ifdef Q_OS_WIN
-        d.description = QStringLiteral(
+        d.description = FW_TR_NOOP(
             "Your own copy of the Publishing Tools command-line tool. Choose the .exe, its folder, or a toolkit folder "
             "that contains toolchain\\ or bin\\. The app never includes or downloads Sony software. The "
             "SCE_PROSPERO_PUBTOOLS environment variable is used when this is empty.");
