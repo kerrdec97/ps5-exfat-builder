@@ -1,7 +1,8 @@
 #pragma once
 
-// Backport — the owner's PS5 Backport GUI (0.3.4; the 0.3.5-test4 testing
-// build by default, see cmake/BackportEngine.cmake), built into the app.
+// Backport — the owner's PS5 Backport GUI (the 0.3.5-test5 testing build by
+// default on Windows, Linux and macOS; on Windows 0.3.5-test4 or 0.3.4 too,
+// see cmake/BackportEngine.cmake), built into the app.
 //
 // The page is a native, v5-styled replacement for that program's window and
 // behaves one-to-one: the same scan rules, options, dialogs, texts, run order
@@ -11,9 +12,10 @@
 //
 // Layout: Game library (scan folders, search, tick games) · Progress and
 // Activity on the left; Save to (backport ZIPs, originals backup ZIPs),
-// Options (Target SDK, Apply, PS5 Pro fix, PS5 Pro build), the black-screen
-// tip and Backups & support on the right; Start Backport / Cancel and
-// "Switch AMPR / PlayGo…" in the page header.
+// Options (Target SDK, Apply, PS5 Pro fix, PS5 Pro console / build), the
+// black-screen tip and Backups & support on the right; Start Backport /
+// Cancel, "Switch AMPR / PlayGo…" and (0.3.5-test5) "Add DLC…" in the page
+// header.
 
 #include "app/backport/BackportCore.h"
 #include "app/backport/BackportHost.h"

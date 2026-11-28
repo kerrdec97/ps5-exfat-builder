@@ -1,28 +1,48 @@
 # Backport (`native/src/app/backport/`, `native/src/engines/backport/`)
 
 The app does **not** contain a backport engine of its own. The Backport tab drives the bundled
-**PS5 Backport engine** (the owner's PS5 Backport GUI, `PS5BackportGUI.exe`) as a separate process.
-Every build, SDK rebuild, PS5 Pro build, AMPR / PlayGo switch and restore runs in that program's
-worker, so the results are the ones the standalone program produces.
+**PS5 Backport engine** (the owner's PS5 Backport GUI) as a separate process, on Windows, Linux and
+macOS. Every build, SDK rebuild, PS5 Pro build, AMPR / PlayGo switch, Add DLC and restore runs in
+that program's worker, so the results are the ones the standalone program produces.
 
-**Which engine is bundled.** By default the owner's published **testing build 0.3.5-test4**
-(GitHub `v0.3.5-test4`, 17 Nov 2026, SHA-256 `68d09ea5…e6f4`, backend `3e08eda5-19422409a6`; its
-release text says "Testing build, not a release"). The app says so wherever it names the engine
-(About, the engine line in Backups & support, the Activity log: "testing build"). The last regular
-release, **0.3.4** (`early-testing-beta-0.3.4`, `cf8eaa88…cf42`, backend `3e08eda5-914d90065d`), is
-still buildable with one option:
+**Which engine is bundled.** By default the owner's published **testing build 0.3.5-test5**
+(GitHub `testing-0.3.5-test5`, 27 Nov 2026, backend `3e08eda5-19422409a6`, the same engine as
+test4), which ships one build per platform:
+
+| Platform | Release file | SHA-256 | Bundled as (below `engines/backport/`) |
+|---|---|---|---|
+| Windows | `PS5BackportGUI-0.3.5-test5.exe` (126,655,122 B, one-file) | `f6bdf991…abc04` | `PS5BackportGUI.exe` |
+| Linux x86_64 | `PS5BackportGUI-0.3.5-test5-linux-x86_64.tar.gz` (PyInstaller folder) | `3698b7e6…086c` | `Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta` (+ `_internal/`), `BUILD_INFO.json`, `THIRD_PARTY_NOTICES.txt`, `licenses/` |
+| macOS arm64 | `PS5BackportGUI-0.3.5-test5-macos-arm64.zip` (`.app`, ad-hoc signed) | `56839d27…7b11` | `Deckerr97BackportGuiBeta.app` |
+| macOS x86_64 | `PS5BackportGUI-0.3.5-test5-macos-x86_64.zip` | `dd80b284…abc3` | `Deckerr97BackportGuiBeta.app` |
+
+Every platform also gets `engines/backport/.fw-engine-sha256` (the checked hash, one line, for the
+release scripts). The Linux `.tar.gz` is used rather than the AppImage (which needs FUSE); its
+unpacking keeps the symbolic links and executable bits (`cmake/BackportEngineUnpack.cmake`); the
+macOS `.zip` is unpacked with `ditto`, which keeps the bundle's links, modes and signature. The mac
+packaging moves `bin/engines` into `Contents/Resources` (code signing allows no data next to the
+executable); `engineExecutable()` looks below `Paths::resourceDir()`.
+
+The app says it is a testing build wherever it names the engine (About, the engine line in Backups &
+support, the Activity log). On Windows the two older pins stay buildable with one option:
+**0.3.5-test4** (`v0.3.5-test4`, `68d09ea5…e6f4`) and the last regular release **0.3.4**
+(`early-testing-beta-0.3.4`, `cf8eaa88…cf42`, backend `3e08eda5-914d90065d`):
 
     cmake -DFW_BACKPORT_ENGINE_VERSION=0.3.4 -DFW_BACKPORT_ENGINE_EXE=<PS5BackportGUI-0.3.4.exe> ...
 
-The option picks version, URL, SHA-256 and backend revision together in `cmake/BackportEngine.cmake`
-and reaches the code as `bp::kEngineVersion`, `bp::kEngineRevision` and `bp::kEngineIsTestingBuild`
-(the one source of every version text). With 0.3.4 the Offline mode tick is hidden.
-`packaging/make-release.ps1` checks the bundled file against the first SHA-256 line of that file,
-which is the default version's; a release made with 0.3.4 needs that check adjusted by the owner.
+`FW_BACKPORT_ENGINE_EXE` is this platform's release file (the exe, the `.tar.gz` or the `.zip`);
+`FW_FETCH_BACKPORT_ENGINE=ON` downloads it once instead. The option picks version, URL, SHA-256 and
+backend revision together in `cmake/BackportEngine.cmake` and reaches the code as
+`bp::kEngineVersion`, `bp::kEngineRevision` and `bp::kEngineIsTestingBuild` (the one source of every
+version text). With 0.3.4 the Offline mode tick is hidden; with 0.3.4 or test4, Add DLC and the
+test5 job keys are (`BackportPage::engineHasDlc()`). `packaging/make-release.ps1` checks the bundled
+file against the first SHA-256 line of that file, which is the default version's Windows exe.
 
-test4 was built from an uncommitted tree: its exact source is GUI commit `8b6b031e` plus the patch
-saved at build time (owner's note). Everything this app reads from it (job and result keys, ledger
-states, space rules, texts) was taken from that state only, never from the newer worktree.
+test4 and test5 were built from uncommitted trees. What this app reads from test4 (job and result
+keys, ledger states, space rules, texts) was taken from GUI commit `8b6b031e` plus the patch saved at
+build time; what it reads from test5 (the `dlc` job, `omit_appcontent`, `game_dir` for a ZIP source,
+`title_recipe`, the per-platform folders, the Add DLC window logic) from the Linux-port worktree the
+test5 builds were made from (`beta_gui` of branch `linux/port-0.3.5`, its uncommitted state).
 
 A native C++ backport pipeline existed in the v5.0 previews (planner, SELF writer, backup archive,
 apply journal, restore, SDK Fixer, detectors, `backport.*` settings and job kinds). It was removed on
@@ -36,11 +56,12 @@ description of code in this repository.
 
 | Part | Files | What it does |
 |---|---|---|
-| The page | `src/app/pages/BackportPage.*` | A native replacement for the original program's window, one-to-one: game library (scan folders, search, tick games), progress and activity, Save to (backport ZIPs, originals backup ZIPs), options (Target SDK, Apply, PS5 Pro fix, PS5 Pro build), Backups & support, Start Backport / Cancel, "Switch AMPR / PlayGo…". |
-| Engine host | `src/app/backport/BackportHost.*` (`fw::bp`) | Finds the engine executable, starts one worker process per job, speaks its protocol, cancels it. |
+| The page | `src/app/pages/BackportPage.*` | A native replacement for the original program's window, one-to-one: game library (scan folders, search, tick games), progress and activity, Save to (backport ZIPs, originals backup ZIPs), options (Target SDK, Apply, PS5 Pro fix, PS5 Pro console), Backups & support, Start Backport / Cancel, "Add DLC…", "Switch AMPR / PlayGo…". |
+| Engine host | `src/app/backport/BackportHost.*` (`fw::bp`) | Finds the engine executable, starts one worker process per job, speaks its protocol, cancels it; the engine's per-user folders and the standalone-program check, per platform. |
 | Window-side logic | `src/app/backport/BackportCore.*` (`fw::bp`) | What ran in the original program's window process and therefore runs natively: game discovery and metadata, the already-backported check, reads of the applied-backports ledger, the per-user settings file, the pre-run destination and free-space checks, the AMPR / PlayGo variant list and user-library checks, the support-logs ZIP. Rules and texts follow the original program. |
+| Add DLC | `src/app/backport/BackportDlc.*` (`fw::bp::dlc`) | test5's `dlc.py` window part: finding a game's DLC (next section but one); the worker writes the package. |
 | Native helpers | `src/engines/backport/*` (`fw::backport`, library `fw_engine_backport`) | Read-only readers used by `BackportCore.cpp` (next section). |
-| Packaging | `cmake/BackportEngine.cmake` | Bundles the engine as `engines/backport/PS5BackportGUI.exe` next to the app, pinned by SHA-256 (`FW_BACKPORT_ENGINE_VERSION` = `0.3.5-test4` (default) or `0.3.4`; `FW_BACKPORT_ENGINE_EXE` = a local copy of that exe, or `FW_FETCH_BACKPORT_ENGINE=ON` to download it once). The engine is a separate, closed-source program by the same author. |
+| Packaging | `cmake/BackportEngine.cmake`, `cmake/BackportEngineUnpack.cmake` | Bundles this platform's engine below `engines/backport/` next to the app, pinned by SHA-256 (table above). The engine is a separate, closed-source program by the same author. |
 
 The module `fw_engine_backport` registers **no settings, no dependencies and no job kinds**
 (`Module.cpp`). Backport runs are not jobs of the app's queue; the page owns its worker.
@@ -49,17 +70,25 @@ The module `fw_engine_backport` registers **no settings, no dependencies and no 
 
 From `BackportHost.h` (the authority for the protocol):
 
-* Executable: `FW_BACKPORT_ENGINE` (environment), then `<app>\engines\backport\PS5BackportGUI.exe`,
-  then the same under the app's parent folders (developer builds). Not found: the page says so and
-  nothing runs.
-* One process per job: `PS5BackportGUI.exe --worker <job.json>`. The job file is written to
-  `<DATA_DIR>\jobs` as UTF-8 without a BOM and deleted afterwards. Working directory = `DATA_DIR`,
-  every `PYTHON*` variable removed, no console window.
+* Executable: `FW_BACKPORT_ENGINE` (environment), then `<Paths::resourceDir()>/engines/backport/`
+  plus `PS5BackportGUI.exe` (Windows), `Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta` (Linux) or
+  `Deckerr97BackportGuiBeta.app/Contents/MacOS/Deckerr97BackportGuiBeta` (macOS)
+  (`bp::engineRelativePath()`), then the same under its parent folders (developer builds). Not
+  found: the page says so and nothing runs.
+* One process per job: `<engine> --worker <job.json>`. The job file is written to `<DATA_DIR>/jobs`
+  as UTF-8 without a BOM and deleted afterwards (one left by a killed app is swept once its writer is
+  gone: `processAlive()`, OpenProcess on Windows, `kill(pid, 0)` elsewhere). Working directory =
+  `DATA_DIR`, every `PYTHON*` variable removed; no console window on Windows; on Linux and macOS the
+  worker leads a session of its own (`setsid()` in the child), as the standalone program starts its
+  workers, so its process group holds everything its pipeline starts.
 * stdout: one JSON object per line; `progress` and `result` events are used, anything else is ignored.
   stderr is drained continuously (the last 200 lines are kept for the failure text).
 * stdin stays open for the worker's whole life (end of file means cancel). Cancel = `cancel\n`; after
   1.5 s the process tree is killed, but only while the last progress phase is `engine` (export and
-  apply finish or roll back their current step themselves).
+  apply finish or roll back their current step themselves). Windows: `taskkill /PID … /T /F`
+  (Windows' own). Linux and macOS: SIGTERM to the worker's process group, then SIGKILL 2 s later
+  (`kKillGraceMs`) to whatever of the group is left; when the app is closing, SIGKILL at once after a
+  2 s wait.
 * No result line: `CANCELLED` when cancel was asked, otherwise `FAILED` ("The backport worker stopped
   unexpectedly") with the stderr tail.
 * The engine's `selftest` job reports its revision and engine root (`EngineInfo`).
@@ -67,14 +96,23 @@ From `BackportHost.h` (the authority for the protocol):
 Per-user folders are the original program's, so a backport applied by the standalone PS5 Backport GUI
 is recognised here and the other way round:
 
-| Folder | Default | Holds |
-|---|---|---|
-| `CONFIG_DIR` | `%APPDATA%\Deckerr97BackportGuiBeta` | `settings.json`, `applied_backports.json` (the ledger, written by the worker) |
-| `DATA_DIR` | `%LOCALAPPDATA%\Deckerr97BackportGuiBeta` | `jobs`, `logs`, `logs\runs` |
+| Folder | Windows | Linux | macOS | Holds |
+|---|---|---|---|---|
+| `CONFIG_DIR` | `%APPDATA%\Deckerr97BackportGuiBeta` | `$XDG_CONFIG_HOME/Deckerr97BackportGuiBeta` (`~/.config/…`) | `~/Library/Application Support/Deckerr97BackportGuiBeta` | `settings.json`, `applied_backports.json` (the ledger, written by the worker) |
+| `DATA_DIR` | `%LOCALAPPDATA%\Deckerr97BackportGuiBeta` | `$XDG_DATA_HOME/Deckerr97BackportGuiBeta` (`~/.local/share/…`) | the same folder as `CONFIG_DIR` | `jobs`, `logs`, `logs/runs` |
+| engine home | `%SystemDrive%\D97B` or `%LOCALAPPDATA%\D97B` (below) | `$XDG_DATA_HOME/D97B` | `~/Library/Application Support/D97B` | the engine's unpacked copy |
 
-`D97BETA_CONFIG_DIR` and `D97BETA_DATA_DIR` override them, as in the original program. **Tests must
-set both** (to temporary folders) so the user's real settings and ledger are never touched; CTest
-also points both into the build folder for every test (`tests/CMakeLists.txt`).
+These are test5's `osutil.user_dirs` exactly (an XDG variable counts only when it is an absolute
+path). They are the engine's folders, not the app's own (`~/.config/exfat-image-builder` …).
+`D97BETA_CONFIG_DIR`, `D97BETA_DATA_DIR` and `D97BETA_ENGINE_HOME` override them, as in the original
+program. **Tests must set all three** (to temporary folders) so the user's real settings and ledger
+are never touched; CTest also points them into the build folder for every test
+(`tests/CMakeLists.txt`).
+
+**The standalone program running** (`foreignEngineRunning()`): a process named `PS5BackportGUI*.exe`
+(Windows, Toolhelp), or `Deckerr97BackportGuiBeta` / `PS5BackportGUI*` (the AppImage) on Linux
+(`/proc`: the exe link, or `comm` for another account's process) and macOS (`libproc`), that is not
+a descendant of this app (8 generations, through the parent IDs).
 
 Because the files are shared: `settings.json` is merged per key and is not overwritten when it cannot
 be read; folders are written with native separators; an unfinished apply is not offered for restore
@@ -85,8 +123,9 @@ games; the two folder fields are locked while it runs, and a change the standalo
 `settings.json` meanwhile applies to the next run only.
 
 **Engine home and the standalone program.** Both programs extract their engine to the same home
-(`%SystemDrive%\D97B` while Windows long paths are off, otherwise `%LOCALAPPDATA%\D97B`;
-`D97BETA_ENGINE_HOME` overrides it). Every worker job clears the engine's work folders first, and a
+(`%SystemDrive%\D97B` while Windows long paths are off, otherwise `%LOCALAPPDATA%\D97B`; Linux and
+macOS in the table above, kept private to the user by the engine; `D97BETA_ENGINE_HOME` overrides
+it). Every worker job clears the engine's work folders first, and a
 0.3.4 window started while another revision's worker runs removes the other revision folders. The
 app does not give its worker a home of its own (that would extract a second 120 MB copy); instead no
 job of any kind starts while a PS5 Backport GUI that this app did not start is running (Start
@@ -117,6 +156,34 @@ free-space check looks at `D97B` only.
 * **Offline mode (skip PSN sign-in)**: a tick in Options, off at every start and never saved, as in
   that program; sent as `options.offline_mode: true` only when ticked. Its texts are test4's.
 
+**What the host does for 0.3.5-test5** (`engineHasDlc()`; hidden for test4 and 0.3.4):
+
+* **PS5 Pro console (Pro FW 9.00+)**: test5's name and texts for the same option (`options.pssr2`).
+  For GTA VI (PPSA38500, 01.002.001) test5 makes its proven package instead of running the engine
+  (`title_recipes`): with the option the PS5 Pro package (V24 PRO), without it the base one (V24);
+  Target SDK, Offline mode and the GPU fix do not change it. The result's `title_recipe` (label,
+  firmware, evidence, or the note why it was not used) is shown as "Proven title package".
+* **Add DLC…** (header button; "Add DLC to its backport…" and "Add DLC to a backport ZIP or folder…"
+  in the row menu): the ticked games' backport ZIPs from this session or backported folders, else a
+  chosen ZIP or folder. One dialog per package: the game's ID (from the package, the row, typed, or
+  "Read a game folder…"), Find DLC (started at once when the ID is known), the found DLC as tick
+  boxes (DLC ticked; editions, bundles, season passes, currency listed and unticked with the reason),
+  Tick all DLC / Untick all, "Leave out libSceAppContent.sprx" (off; not allowed when a DLC data
+  folder is mounted), Skip this game, Make the package. The worker's job:
+  `{"cmd": "dlc", "package", "output_root", "entries": [{"content_id", "name", "mount_point"}],
+  "appcontent", "title_id", "title", "version"}`; the worker adds the dlc_emu 0.3 libraries and a
+  `dlc_emu.ini` and writes a new ZIP (a folder source gives a ZIP of just those files).
+  The search (`BackportDlc`) reads the package (and the row's game folder): an existing
+  `dlc_emu.ini`, `addcont*` / `dlc*` folders with their own `sce_sys/param.json`, and this title's
+  content IDs in the first GiB of `eboot.bin`; online, ProsperoPatches' add-on list (title page, then
+  `api/internal/loadac`) and the PlayStation Store product page of the game's region. Only the
+  title ID and content ID are sent. The web is never asked while `FW_OFFLINE` is set, in screenshot
+  mode, in a `tst_` program, or while the app's "Find regional releases online" setting
+  (`dlc.onlineLookup`) is off; the dialog then says the list is from the game's own files only.
+* **Switch AMPR / PlayGo**: "Leave libSceAppContent.sprx out of the new ZIP" (GitHub #17, off;
+  sent as `omit_appcontent: true` only when ticked, and only for a ZIP), and the row's own ZIP names
+  its `game_dir`, so a restore after that ZIP was copied over the applied folder still knows the files.
+
 **Closing.** The destination check before a run counts as busy, so closing the window or the power
 action after the queue waits for it, and a run whose check finishes during the close is not started
 ("Run not started: the app is closing"). A worker that is still exporting or applying when the app
@@ -143,6 +210,16 @@ a real executable: "BuildRefused … use a fully decrypted game dump"), the engi
 as sent (`offline_mode: true`), the game folder unchanged. The user's own engine homes and settings
 were not touched. This proves the protocol, not a backport: no game was built and nothing ran on a
 console.
+
+### The same with the real test5 builds (28 Nov 2026)
+
+Windows (`PS5BackportGUI-0.3.5-test5.exe`, `f6bdf991…abc04`) and Linux (the unpacked
+`-linux-x86_64.tar.gz`, `3698b7e6…086c`, WSL Ubuntu 22.04, run as a normal user), with the same
+isolation and `FW_BACKPORT_ENGINE` pointing at the bundled program: `tst_backport_engine` passes
+`engineSelftest` (revision `3e08eda5-19422409a6`), `engineProtocolOnASyntheticGame` (five progress
+lines, one result, `FAILED` "BuildRefused … use a fully decrypted game dump" on the stand-in, options
+recorded as sent) and `engineRefusesNonGame`. The macOS builds were not run (no Mac here). No game
+was built and nothing ran on a console.
 
 ## Native helpers (`src/engines/backport/`)
 
@@ -186,8 +263,10 @@ and downloads no library, firmware table or fakelib binary; the trio pins are ha
 |---|---|
 | `tests/engines/backport/tst_backport_self.cpp` | The native readers on synthetic files built in memory: a fake-signed SELF unwraps to its ELF and SDK; program headers and a version segment that would inflate the output are refused; truncated and encrypted input is refused without crashing; an ELF without a param has no SDK. |
 | `tests/app/tst_backport_engine.cpp` | The engine host. Always: scanner rules, preflight refusals, AMPR / PlayGo user-file checks, the settings round trip, worker failure paths. With `FW_BACKPORT_ENGINE` set: the engine's selftest and the protocol (progress, result, cancel and tree kill). With `FW_BACKPORT_E2E_GAME` as well: the game folder is copied into a temporary folder (under `FW_BACKPORT_E2E_COPY_DIR` when set) the first time an end-to-end test needs it, then a full backport of the copy with Apply off, a switch and an SDK rebuild, into temporary folders. The other tests never wait for the copy; too little free space for it skips the end-to-end tests, and a link in the dump fails them. |
+| `tests/app/tst_backport_engine.cpp` (platforms) | The engine's folders per platform (XDG rules on Linux), the bundle path, the Linux unpack step on a made-up archive (links, exec bit, old folder removed, `.fw-engine-sha256` last), the standalone-program check (a copy of the test helper named like the engine, started through the shell), process names and ancestry, and cancel of a fake worker (`fw_test_helper --worker`) with a child of its own: the whole tree ends, also when it ignores SIGTERM (Linux, macOS). |
+| `tests/app/tst_backport_dlc.cpp` | Add DLC's search on canned web pages and synthetic folders and ZIPs (IDs, param.json, dlc_emu.ini, DLC data folders, eboot.bin scan across reads, both sites, the merge and tick rules, offline and cancel), the `dlc` job keys and the file the (fake) worker reads, the fakelib job's `omit_appcontent` / `game_dir`, the title-package details. MOCK. |
 | `tests/app/tst_backport_page.cpp` | The page. |
-| `tests/app/tst_pagesb_backport.cpp` | The page's rules with a stand-in engine (a command script that speaks the worker protocol): one worker at a time, settings merging, the standalone program holding back every job, the Target SDK ceiling, Offline mode in the job, the destination check counting as busy, the dump check hand-over, the engine version texts, the SDK rebuild keys and the 0.3.5 result keys. MOCK: never evidence of what the engine or a console does. |
+| `tests/app/tst_pagesb_backport.cpp` | The page's rules with a stand-in engine (a command script on Windows, a `/bin/sh` script elsewhere, speaking the worker protocol): one worker at a time, settings merging, the standalone program holding back every job, the Target SDK ceiling, Offline mode in the job, Add DLC from a backported folder to the `dlc` job, the destination check counting as busy, the dump check hand-over, the engine version texts, the SDK rebuild keys and the 0.3.5 result keys. MOCK: never evidence of what the engine or a console does. |
 
 
 Not tested here: anything on a PS5. Whether a console loads a backport is a property of the bundled
