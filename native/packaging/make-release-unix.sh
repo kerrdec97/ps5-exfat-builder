@@ -247,7 +247,6 @@ HOOK
     FOLDER="$OUT_DIR/$NAME"
     rm -rf "$FOLDER"
     cp -a "$APPDIR" "$FOLDER"
-    rm -rf "$FOLDER/apprun-hooks"
     cat > "$FOLDER/exfat-image-builder" <<'RUN'
 #!/bin/sh
 # exFAT Image Builder, folder edition: a portable.txt in this folder keeps the

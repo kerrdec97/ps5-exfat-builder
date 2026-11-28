@@ -537,6 +537,10 @@ void Worker::killTree()
     // application, not to this worker, so it also fires after the worker
     // object is gone.
     const pid_t group = pid_t(m_proc->processId());
+    // 0 once the worker has ended: killpg(0, …) would signal this app's own
+    // process group (the app, and the shell's job when started from one).
+    if (group <= 1)
+        return;
     if (::killpg(group, SIGTERM) != 0) {
         m_proc->kill(); // no such group (not started through start()): at least the process we own
         return;
