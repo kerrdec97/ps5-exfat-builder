@@ -1,5 +1,6 @@
 #include "engines/dlc/FpkgCli.h"
 
+#include "core/Paths.h"
 #include "core/ProcessRunner.h"
 #include "core/Settings.h"
 #include "core/Tr.h"
@@ -84,7 +85,8 @@ QString bundledFpkgCliDir()
 {
     if (!QCoreApplication::instance())
         return {};
-    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools/fpkg-cli"));
+    // The program folder (Contents/Resources inside a macOS app bundle).
+    return QDir(Paths::resourceDir()).filePath(QStringLiteral("tools/fpkg-cli"));
 }
 
 FpkgCli locateFpkgCli(const QString& configured, const QString& envValue)

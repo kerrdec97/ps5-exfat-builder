@@ -1,6 +1,7 @@
 #include "engines/fpkg/Toolchain.h"
 
 #include "core/OrderedJson.h"
+#include "core/Paths.h"
 #include "core/Settings.h"
 #include "core/Tr.h"
 #include "engines/fpkg/FpkgSettings.h"
@@ -122,7 +123,8 @@ QString bundledToolkitDir()
 {
     if (!QCoreApplication::instance())
         return {};
-    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tools/fpkg-toolkit"));
+    // The program folder (Contents/Resources inside a macOS app bundle).
+    return QDir(Paths::resourceDir()).filePath(QStringLiteral("tools/fpkg-toolkit"));
 }
 
 PubToolchain locatePubTools(const QString& configured, const QString& envValue)
