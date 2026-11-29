@@ -2,8 +2,9 @@
 
 // Dump check: reads a game dump and says what is missing, damaged or left
 // over from a tool, before it is built into an image. It never writes: no
-// file is created, changed, renamed or deleted, and nothing is repaired
-// (restoring originals and backporting again is the Backport tab's work).
+// file is created, changed, renamed or deleted, and nothing is repaired here
+// (the repair the check result offers is planned in DumpRepair.h: junk to the
+// trash, restoring originals and backporting again in the Backport tab).
 //
 // One walk of the folder (links are reported, never followed). Of an
 // executable only the header is read (the SELF entry table and the ELF
@@ -75,6 +76,7 @@ struct DumpCheckOptions {
     int maxFindings = 500;  // listed findings; counts stay exact
     int maxPerCode = 100;   // listed findings of one code, so a flood of one kind does not hide the others
     int maxSamplePaths = 20; // paths kept by a finding about many files
+    int maxRepairPaths = 10000; // junk paths kept for the repair (DumpCheckResult::junk)
 };
 
 struct DumpCheckResult {
@@ -87,10 +89,15 @@ struct DumpCheckResult {
     QMap<QString, qint64> executables;  // executableClassName() -> count
     qint64 executableCount = 0;
     QJsonObject facts;                  // title ID, versions, SDKs, fakelib, backport state
+    // Every junk file and junk folder (relative, '/' separators), up to
+    // DumpCheckOptions::maxRepairPaths: what a repair moves to the trash.
+    QStringList junk;
+    bool junkComplete = true;           // false: there are more than were kept
 
     // "No problems found in 18,442 files" / "2 problems and 3 warnings in 18,442 files".
     QString summary() const;
-    // {findings: [...], counts: {...}, facts: {...}} (JobOutcome::details).
+    // {findings: [...], counts: {...}, facts: {...}, repair: {junk: [...], junkComplete}}
+    // (JobOutcome::details).
     QJsonObject toJson() const;
 };
 
@@ -107,8 +114,12 @@ QString dumpNameProblem(const QString& name);
 // The names of `names` that are the same but for letter case, in groups
 // ("Data", "data"). exFAT and the console's game mounts keep only one of each.
 QList<QStringList> caseCollisions(const QStringList& names);
-// Thumbs.db, desktop.ini, .DS_Store, *.part, *.tmp.
+// Thumbs.db, desktop.ini, .DS_Store, ._* (macOS resource forks), *.part, *.tmp.
 bool isJunkFileName(const QString& name);
+// Folders macOS leaves on a drive or in an archive: __MACOSX, .Spotlight-V100,
+// .fseventsd, .Trashes, .TemporaryItems, .AppleDouble. The check counts one
+// as junk and does not look inside it.
+bool isJunkFolderName(const QString& name);
 // eboot.bin, *.elf, *.self, *.prx, *.sprx.
 bool isExecutableName(const QString& name);
 

@@ -1,6 +1,6 @@
 #pragma once
 
-// Tools: Language Stripper, the dump check and the problem-report bundle.
+// Tools: Language Stripper, the dump check and its repair's tidy step, and the problem-report bundle.
 //
 // Job kinds and parameters:
 //   tools.languages.scan    {folder, batch: bool}            → details.games = [LanguageScan JSON]
@@ -16,7 +16,16 @@
 //                           errors, warnings, infos, listed, truncated, byCode: {code: n}}, facts: {...}};
 //                           it succeeds whenever the walk completed: verification Passed when nothing is
 //                           wrong, Inconclusive with problems or warnings; at most 500 findings are listed,
-//                           the counts are exact. `title` is only the name the job shows.
+//                           the counts are exact. `title` is only the name the job shows. details.repair =
+//                           {junk: [relative paths of every junk file and folder, capped], junkComplete}.
+//                           `repair` (optional): the account of a repair this check follows (DumpRepair.h,
+//                           app/services/DumpRepair.h); its steps are written to the job's log first and
+//                           the object comes back as details.afterRepair.
+//   tools.dump.tidy         {folder, paths: [relative], title?} → moves each path that is still a junk file
+//                           or junk folder inside `folder` to the system's trash (DumpRepair.h,
+//                           moveJunkToTrash); never deletes. details = {moved: [], left: [{path, why}],
+//                           skipped: [{path, why}]}; verification Passed when everything asked for is in the
+//                           trash or no longer there, Inconclusive when some stayed (a drive without a trash).
 //   tools.report            {destinationFolder, logsFolder, extraFiles: [], diagnostics: {}}
 //                                                             → outputs = [report zip]; also takes the newest
 //                           crash reports (<logsFolder>/crashes/crash-*.txt)
@@ -29,6 +38,7 @@ void registerModule(ModuleContext& ctx);
 
 namespace jobkinds {
 inline const QString kDumpCheck = QStringLiteral("tools.dump.check");
+inline const QString kDumpTidy = QStringLiteral("tools.dump.tidy");
 } // namespace jobkinds
 
 namespace keys {
