@@ -5,7 +5,10 @@
 // class, backport state), and the findings grouped by severity, read from
 // JobOutcome::details (shape in engines/tools/Module.h). A selected finding
 // is shown in full with "Show in folder"; "Copy report" puts a plain-text
-// report on the clipboard; "Backport…" asks the page for the Backport tab.
+// report on the clipboard; "Backport…" asks the page for the Backport tab;
+// "Repair…" for the dump repair (GitHub #26, DumpRepairSheet). The check that
+// follows a repair (details.afterRepair) says what the repair did at the top
+// and offers "Build image…" instead of "Repair…".
 
 #include "app/ui/Sheet.h"
 
@@ -47,14 +50,28 @@ public:
     // the folder is listed, the game ticked and selected, and with `restore`
     // its restore is offered (the tab asks first).
     static QVariantMap backportArgs(const QString& folder, bool restore);
+    // Repair… is offered for one game (not a folder of several), a PS5 game
+    // or any dump with junk; not in the check that follows a repair.
+    static bool offersRepair(const QJsonObject& details);
+    QPushButton* repairButton() { return m_repair; }
+    QPushButton* buildButton() { return m_build; }
+    // The check follows a repair: its account is shown at the top.
+    bool afterRepair() const { return !m_afterRepair.isEmpty(); }
+    // The lines of that account, as shown (translated).
+    QStringList repairLines() const;
 
 signals:
     void backportRequested();
     void restoreRequested();
+    void repairRequested();
+    void buildRequested();
 
 private:
     void updateSelection();
     bool m_offersRestore = false;
+    QJsonObject m_afterRepair;
+    QPushButton* m_repair = nullptr;
+    QPushButton* m_build = nullptr;
     QString m_folder;
     QTreeWidget* m_list = nullptr;
     QLabel* m_detail = nullptr;

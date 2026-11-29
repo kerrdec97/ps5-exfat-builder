@@ -2,6 +2,7 @@
 
 #include "app/backport/BackportCore.h"
 #include "app/pages/Page.h"
+#include "app/services/DumpRepair.h"
 #include "app/ui/Icons.h"
 #include "core/FileUtil.h"
 #include "core/Tr.h"
@@ -184,6 +185,14 @@ QString DumpCheckSheet::reportText(const QJsonObject& d, const QString& summary,
         if (n > list.size())
             lines << QStringLiteral("  … and %1 more that are counted but not listed").arg(formatCount(n - list.size()));
     }
+    // The check follows a repair: what it did, step by step.
+    if (const QJsonObject after = d.value(QStringLiteral("afterRepair")).toObject(); !after.isEmpty()) {
+        lines << QString() << QStringLiteral("REPAIR");
+        for (const QJsonValue& v : after.value(QStringLiteral("steps")).toArray())
+            lines << QStringLiteral("  %1 (%2): %3")
+                         .arg(v.toObject().value(QStringLiteral("step")).toString(), v.toObject().value(QStringLiteral("status")).toString(),
+                              repair::stepText(v.toObject(), false));
+    }
     lines << QString() << kReadOnlyLine;
     return lines.join(u'\n') + u'\n';
 }
@@ -197,6 +206,18 @@ DumpCheckSheet::DumpCheckSheet(QWidget* host, const QJsonObject& d, const QStrin
     const QJsonObject counts = countsOf(d), facts = factsOf(d);
     const qint64 errors = counts.value(QStringLiteral("errors")).toInteger();
     const qint64 warnings = counts.value(QStringLiteral("warnings")).toInteger();
+    m_afterRepair = d.value(QStringLiteral("afterRepair")).toObject();
+
+    // After a repair: what it did, before the new result.
+    if (afterRepair()) {
+        const bool done = repair::allDone(m_afterRepair);
+        auto* bar = new InfoBar(done ? Tone::Ok : Tone::Warn, this);
+        bar->setObjectName(QStringLiteral("dump-repair-account"));
+        bar->setTitle(done ? FW_TR("Repair finished. The dump was checked again:") : FW_TR("The repair stopped. The dump was checked again:"));
+        const QStringList shown = repairLines();
+        bar->setMessage(shown.isEmpty() ? FW_TR("Nothing was changed.") : shown.join(u'\n'));
+        body()->addWidget(bar);
+    }
 
     // What was checked. Paths, names and messages come from the dump: shown literally.
     auto* path = new ElideLabel(nativePath(m_folder), Qt::ElideMiddle, this);
@@ -370,6 +391,21 @@ DumpCheckSheet::DumpCheckSheet(QWidget* host, const QJsonObject& d, const QStrin
     // backport this app's engine applied, with its backup, is restored from
     // there; any other is opened there to backport (again). Nothing is written
     // from here: the Backport tab asks first.
+    // Repair (#26): one confirmation lists what will happen (DumpRepairSheet).
+    // After a repair the convert path is the next step: Build image.
+    if (afterRepair()) {
+        m_build = addButton(FW_TR("Build image…"), Role::Safe);
+        m_build->setObjectName(QStringLiteral("dump-check-build"));
+        m_build->setToolTip(FW_TR("Build an image of this game on the Build image page"));
+        connect(m_build, &QPushButton::clicked, this, [this] { emit buildRequested(); });
+    } else if (offersRepair(d)) {
+        m_repair = addButton(FW_TR("Repair…"), Role::Safe);
+        m_repair->setObjectName(QStringLiteral("dump-check-repair"));
+        m_repair->setToolTip(FW_TR("Junk to the %1, the originals restored, a backport for your firmware: you see the list and "
+                                   "confirm before anything changes")
+                                 .arg(repair::trashName()));
+        connect(m_repair, &QPushButton::clicked, this, [this] { emit repairRequested(); });
+    }
     m_offersRestore = backportBackupFor(m_folder, facts.value(QStringLiteral("backportState")).toString());
     auto* backport = addButton(m_offersRestore ? FW_TR("Restore originals…") : FW_TR("Backport…"), Role::Safe);
     backport->setObjectName(QStringLiteral("dump-check-backport"));
@@ -401,6 +437,25 @@ bool DumpCheckSheet::backportBackupFor(const QString& folder, const QString& bac
         return false; // no backup to restore from
     // Backported, or half (an apply or restore that did not finish).
     return backportState != QLatin1String("original") || bp::isUnfinishedLedgerState(record.value(QStringLiteral("state")).toString());
+}
+
+bool DumpCheckSheet::offersRepair(const QJsonObject& d)
+{
+    if (!d.value(QStringLiteral("afterRepair")).toObject().isEmpty())
+        return false;
+    const QJsonObject byCode = countsOf(d).value(QStringLiteral("byCode")).toObject();
+    if (byCode.value(QStringLiteral("several-games")).toInteger() > 0)
+        return false;
+    return factsOf(d).value(QStringLiteral("platform")).toString() == QLatin1String("PS5")
+        || !d.value(QStringLiteral("repair")).toObject().value(QStringLiteral("junk")).toArray().isEmpty();
+}
+
+QStringList DumpCheckSheet::repairLines() const
+{
+    QStringList out;
+    for (const QJsonValue& v : m_afterRepair.value(QStringLiteral("steps")).toArray())
+        out << QStringLiteral("• %1").arg(repair::stepText(v.toObject(), true));
+    return out;
 }
 
 QVariantMap DumpCheckSheet::backportArgs(const QString& folder, bool restore)

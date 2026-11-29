@@ -417,7 +417,14 @@ bool isJunkFileName(const QString& name)
 {
     const QString n = name.toLower();
     return n == QLatin1String("thumbs.db") || n == QLatin1String("desktop.ini") || n == QLatin1String(".ds_store")
-        || n.endsWith(QLatin1String(".part")) || n.endsWith(QLatin1String(".tmp"));
+        || (n.startsWith(QLatin1String("._")) && n.size() > 2) || n.endsWith(QLatin1String(".part")) || n.endsWith(QLatin1String(".tmp"));
+}
+
+bool isJunkFolderName(const QString& name)
+{
+    const QString n = name.toLower();
+    return n == QLatin1String("__macosx") || n == QLatin1String(".spotlight-v100") || n == QLatin1String(".fseventsd")
+        || n == QLatin1String(".trashes") || n == QLatin1String(".temporaryitems") || n == QLatin1String(".appledouble");
 }
 
 bool isExecutableName(const QString& name)
@@ -461,10 +468,12 @@ QJsonObject DumpCheckResult::toJson() const
                              {QStringLiteral("listed"), qint64(findings.size())},
                              {QStringLiteral("truncated"), truncated},
                              {QStringLiteral("byCode"), perCode}};
+    const QJsonObject repair{{QStringLiteral("junk"), QJsonArray::fromStringList(junk)}, {QStringLiteral("junkComplete"), junkComplete}};
     return QJsonObject{{QStringLiteral("folder"), QDir::toNativeSeparators(folder)},
                        {QStringLiteral("findings"), list},
                        {QStringLiteral("counts"), counts},
-                       {QStringLiteral("facts"), facts}};
+                       {QStringLiteral("facts"), facts},
+                       {QStringLiteral("repair"), repair}};
 }
 
 Result<DumpCheckResult> checkDump(const QString& folderIn, const CancellationToken& token, ProgressReporter* progress,
@@ -583,6 +592,7 @@ Result<DumpCheckResult> checkDump(const QString& folderIn, const CancellationTok
 
     // ---- the walk -------------------------------------------------------------------------
     Sample empty, junk, large, backups, fakeSigned, decryptedCopies;
+    qint64 junkFolders = 0; // of `junk`
     ExecutableInfo ebootInfo;
     bool ebootSeen = false;
     QMap<QString, qint64> sdks; // "4.50" -> executables built for it
@@ -591,6 +601,14 @@ Result<DumpCheckResult> checkDump(const QString& folderIn, const CancellationTok
     qint64 fakelibFiles = 0, fakelibLibraries = 0;
     bool fakelibOnlyEmulators = true;
     int engineLibraries = 0;    // files that are the Backport engine's own, by size and SHA-256
+
+    // Every junk path, for the repair (up to its own cap).
+    const auto keepJunk = [&result, &options](const QString& rel) {
+        if (result.junk.size() < options.maxRepairPaths)
+            result.junk << rel;
+        else
+            result.junkComplete = false;
+    };
 
     struct Folder {
         QString abs, rel; // rel: "" for the checked folder, else "a/b"
@@ -625,6 +643,12 @@ Result<DumpCheckResult> checkDump(const QString& folderIn, const CancellationTok
             }
             if (fi.isDir()) {
                 ++result.folders;
+                if (isJunkFolderName(name)) { // left by macOS; what is in it is junk too, and not looked at
+                    junk.add(rel, options.maxSamplePaths);
+                    ++junkFolders;
+                    keepJunk(rel);
+                    continue;
+                }
                 pending.push_back({fi.absoluteFilePath(), rel});
                 continue;
             }
@@ -641,8 +665,14 @@ Result<DumpCheckResult> checkDump(const QString& folderIn, const CancellationTok
                 empty.add(rel, options.maxSamplePaths);
             if (size > kFat32MaxFileBytes)
                 large.add(rel, options.maxSamplePaths);
-            if (isJunkFileName(name))
+            if (isJunkFileName(name)) {
+                // Not a game file, whatever it is named like ("._eboot.bin"
+                // is a macOS resource fork): not counted as an executable,
+                // a backup or a library.
                 junk.add(rel, options.maxSamplePaths);
+                keepJunk(rel);
+                continue;
+            }
             if (name.endsWith(QLatin1String(".bak"), Qt::CaseInsensitive))
                 backups.add(rel, options.maxSamplePaths);
             if (inFakelib) {
@@ -821,8 +851,9 @@ Result<DumpCheckResult> checkDump(const QString& folderIn, const CancellationTok
     found.addGroup(Severity::Info, QStringLiteral("empty-files"), empty,
                    empty.count == 1 ? QStringLiteral("1 file is empty (0 bytes).") : QStringLiteral("%1 files are empty (0 bytes).").arg(formatCount(empty.count)));
     found.addGroup(Severity::Info, QStringLiteral("junk-files"), junk,
-                   QStringLiteral("%1 the game does not need (Thumbs.db, desktop.ini, .DS_Store, *.part, *.tmp).")
-                       .arg(countOf(junk.count, QStringLiteral("file"), QStringLiteral("files"))));
+                   QStringLiteral("%1 the game does not need (Thumbs.db, desktop.ini, .DS_Store, ._ files, __MACOSX, *.part, *.tmp).")
+                       .arg(junkFolders > 0 ? countOf(junk.count, QStringLiteral("item"), QStringLiteral("items"))
+                                             : countOf(junk.count, QStringLiteral("file"), QStringLiteral("files"))));
     found.addGroup(Severity::Info, QStringLiteral("large-files"), large,
                    QStringLiteral("%1 larger than 4 GiB: that needs exFAT or PFS; a FAT32 USB drive cannot hold it.")
                        .arg(countOf(large.count, QStringLiteral("file is"), QStringLiteral("files are"))));

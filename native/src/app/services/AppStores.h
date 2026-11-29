@@ -52,6 +52,11 @@ public:
     void renameGame(const QString& folder, const QString& newFolder);
     QDateTime lastScan() const { return m_lastScan; }
     void setLastScan(const QDateTime& t);
+    // The Backport tab's options as they stand (memory only, never saved):
+    // {targetSdk, proFix, proBuild, offline, outputDir, backupDir}. A dump
+    // repair (Library › Check dump › Repair…) starts from them.
+    QJsonObject backportOptions() const { return m_backportOptions; }
+    void setBackportOptions(const QJsonObject& options) { m_backportOptions = options; }
     bool load();
     bool save() const;
 signals:
@@ -63,6 +68,7 @@ private:
     void takeFolderSetting();  // the setting changed: the folders follow it
     void writeFolderSetting(); // the folders changed: the setting follows them
 
+    QJsonObject m_backportOptions;
     QString m_path;
     QStringList m_folders;
     std::vector<LibraryGame> m_games;

@@ -71,8 +71,11 @@
 //   Tools          tools.languages.scan    {folder, batch}
 //                  tools.languages.strip   {gameRoot, remove: [..], backupFolder?}
 //                  tools.languages.restore {backupZip, gameRoot}
-//                  tools.dump.check        {folder, title?} → details = {folder, findings, counts, facts}
-//                                          (engines/tools/DumpCheck.h; reads the dump, changes nothing)
+//                  tools.dump.check        {folder, title?, repair?} → details = {folder, findings, counts, facts,
+//                                          repair, afterRepair?} (engines/tools/DumpCheck.h; reads the dump,
+//                                          changes nothing; `repair`: the account of the repair it follows)
+//                  tools.dump.tidy         {folder, paths: [..], title?} → the junk of a dump to the system's
+//                                          trash (engines/tools/DumpRepair.h; never deletes)
 //                  tools.report            {destinationFolder, logsFolder, extraFiles: [..], diagnostics: {}}
 
 #include "core/Result.h"
@@ -149,7 +152,12 @@ Result<QString> submitLanguageRestore(AppContext& ctx, const QString& backupZip,
 // tools.dump.check: a read-only check of the game dump in `folder` (structure,
 // executables, backport state, file names). `title`: the game's name for the
 // job's row ("Check Astro Bot"); empty = the folder's name.
-Result<QString> submitDumpCheck(AppContext& ctx, const QString& folder, const QString& title = {});
+// `repair`: after a repair (app/services/DumpRepair.h), its account: the
+// check logs its steps and gives it back as details.afterRepair.
+Result<QString> submitDumpCheck(AppContext& ctx, const QString& folder, const QString& title = {}, const QJsonObject& repair = {});
+// tools.dump.tidy: moves `paths` (relative to `folder`, the junk a check
+// found) to the system's trash; never deletes.
+Result<QString> submitDumpTidy(AppContext& ctx, const QString& folder, const QStringList& paths, const QString& title = {});
 // The ZIP holds the logs with the newest crash reports beside them (text),
 // the settings, history and queue files, `diagnostics` and `extraFiles`. Of
 // the extra files a memory dump (.dmp) is never passed on (it cannot be

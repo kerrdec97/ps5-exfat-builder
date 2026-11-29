@@ -2,6 +2,7 @@
 
 #include "core/FileUtil.h"
 #include "engines/tools/DumpCheck.h"
+#include "engines/tools/DumpRepair.h"
 #include "engines/tools/LanguageStripper.h"
 #include "engines/tools/ReportBundle.h"
 
@@ -202,12 +203,26 @@ public:
     }
     Result<JobOutcome> run(JobContext& ctx) override
     {
+        // A check after a repair: what the repair did, step by step, opens the log.
+        const QJsonObject repair = m_p.value(QStringLiteral("repair")).toObject();
+        for (const QJsonValue& v : repair.value(QStringLiteral("steps")).toArray()) {
+            const QJsonObject st = v.toObject();
+            const QString line = QStringLiteral("Repair, %1: %2 (%3)")
+                                     .arg(st.value(QStringLiteral("step")).toString(), st.value(QStringLiteral("text")).toString(),
+                                          st.value(QStringLiteral("status")).toString());
+            if (st.value(QStringLiteral("status")).toString() == QLatin1String("done"))
+                ctx.log.info(line);
+            else
+                ctx.log.warn(line);
+        }
         auto r = checkDump(folder(), ctx.token, ctx.progress);
         if (!r.ok())
             return r.takeError();
         JobOutcome o;
         o.summary = r->summary();
         o.details = r->toJson();
+        if (!repair.isEmpty())
+            o.details.insert(QStringLiteral("afterRepair"), repair);
         o.verification = r->errors == 0 && r->warnings == 0 ? Verification::Passed : Verification::Inconclusive;
         o.verificationDetail = QStringLiteral("Read-only check of the folder structure, the executables' headers, the backport "
                                               "state and the file names. Nothing in the dump was changed.");
@@ -237,6 +252,58 @@ private:
         const QString given = m_p.value(QStringLiteral("title")).toString().trimmed();
         return given.isEmpty() ? QFileInfo(folder()).fileName() : given;
     }
+    QJsonObject m_p;
+};
+
+// The first step of a dump repair: the junk the check found goes to the
+// system's trash. Nothing is deleted; what cannot be moved stays and is listed.
+class DumpTidyJob : public Job {
+public:
+    explicit DumpTidyJob(QJsonObject p) : m_p(std::move(p)) {}
+    QString kind() const override { return jobkinds::kDumpTidy; }
+    QString title() const override
+    {
+        const QString given = m_p.value(QStringLiteral("title")).toString().trimmed();
+        return QStringLiteral("Tidy %1").arg(given.isEmpty() ? QFileInfo(folder()).fileName() : given);
+    }
+    QString subtitle() const override
+    {
+        return QStringLiteral("%1 to the trash · %2").arg(formatCount(paths().size()), QDir::toNativeSeparators(folder()));
+    }
+    QStringList phases() const override { return {QStringLiteral("Tidying")}; }
+    QJsonObject parameters() const override { return m_p; }
+    Status validate(const SettingsValues&) const override
+    {
+        if (!QFileInfo(folder()).isDir())
+            return Error(ErrorCode::NotFound, QStringLiteral("Choose the game folder to tidy."));
+        if (paths().isEmpty())
+            return Error(ErrorCode::InvalidArgument, QStringLiteral("Nothing to move to the trash."));
+        return success();
+    }
+    Result<JobOutcome> run(JobContext& ctx) override
+    {
+        ctx.log.info(QStringLiteral("Moving %1 junk item(s) of %2 to the trash").arg(paths().size()).arg(QDir::toNativeSeparators(folder())));
+        auto r = moveJunkToTrash(folder(), paths(), ctx.token, ctx.progress, ctx.log);
+        if (!r.ok())
+            return r.takeError();
+        JobOutcome o;
+        o.details = r->toJson();
+        o.summary = QStringLiteral("Moved %1 of %2 junk item(s) to the trash").arg(r->moved.size()).arg(paths().size());
+        if (!r->left.isEmpty())
+            o.summary += QStringLiteral("; %1 left in place").arg(r->left.size());
+        constexpr int kMaxListed = 50;
+        for (int i = 0; i < r->left.size() && i < kMaxListed; ++i)
+            o.warnings << QStringLiteral("Left in place: %1 (%2)").arg(r->left[i].first, r->left[i].second);
+        if (r->left.size() > kMaxListed)
+            o.warnings << QStringLiteral("…and %1 more left in place.").arg(r->left.size() - kMaxListed);
+        o.verification = r->left.isEmpty() ? Verification::Passed : Verification::Inconclusive;
+        o.verificationDetail = QStringLiteral("Each moved item was looked for again: none is left in the folder. Nothing was deleted.");
+        return o;
+    }
+
+private:
+    QString folder() const { return m_p.value(QStringLiteral("folder")).toString(); }
+    QStringList paths() const { return toStringList(m_p.value(QStringLiteral("paths"))); }
     QJsonObject m_p;
 };
 
@@ -312,6 +379,7 @@ void registerModule(ModuleContext& ctx)
     ctx.jobs.add(QStringLiteral("tools.languages.strip"), QStringLiteral("Remove languages"), creator<StripJob>());
     ctx.jobs.add(QStringLiteral("tools.languages.restore"), QStringLiteral("Restore languages"), creator<RestoreJob>());
     ctx.jobs.add(jobkinds::kDumpCheck, QStringLiteral("Dump check"), creator<DumpCheckJob>());
+    ctx.jobs.add(jobkinds::kDumpTidy, QStringLiteral("Dump tidy"), creator<DumpTidyJob>());
     ctx.jobs.add(QStringLiteral("tools.report"), QStringLiteral("Problem report"), creator<ReportJob>());
 }
 

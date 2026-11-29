@@ -197,6 +197,14 @@ game listed, ticked and selected (`navigateWith{folder, select}`). When the dump
 half-restored and the ledger has its apply with a backup journal, the button is "Restore originals…"
 and the tab offers that game's restore (`restore: true`), asking first as by hand.
 
+**Dump repair (#26).** Check dump › "Repair…" (`docs/engines/TOOLS.md`, "Dump repair") hands its
+restore and backport steps to this tab: `navigateWith{folder, select, repair: <account>}`. The game is
+listed and selected, then the tab runs the engine's `restore` job from the app's backup (no second
+question, no result sheet), scans again, and starts its usual run for that game with the repair's
+Target SDK and Apply on (the destination check runs as always; the apply question does not). The result
+goes into the repair's account and the dump is checked again; a cancel ends the repair without a check.
+A repair that arrives while the tab is busy is refused at once. MOCK evidence: `tst_dump_repair`.
+
 ### Worker protocol proof with the real test4 exe
 
 Run on 23 Nov 2026 with the bundled file (SHA-256 `68d09ea5…e6f4`), isolated `FW_DATA_DIR`,

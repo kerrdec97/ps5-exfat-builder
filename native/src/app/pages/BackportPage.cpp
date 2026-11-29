@@ -2,6 +2,7 @@
 
 #include "app/AppContext.h"
 #include "app/backport/BackportDlc.h"
+#include "app/services/DumpRepair.h"
 #include "app/ui/Icons.h"
 #include "app/ui/Sheet.h"
 #include "core/FileUtil.h"
@@ -33,6 +34,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
@@ -1236,6 +1238,7 @@ void BackportPage::saveDestinations()
     m_settings.outputDir = out;
     m_settings.backupDir = bak;
     persistSettings(keys);
+    publishOptions();
 }
 
 // "Last scan 14:02" at the end of the search row: whole when it is short,
@@ -1269,6 +1272,17 @@ void BackportPage::updateModeLine()
     if (m_offline->isChecked() && engineHasOfflineMode())
         parts << FW_TR("Offline mode");
     m_modeLine->setText(FW_TR("Next run: %1").arg(parts.join(QStringLiteral(" \u00b7 "))));
+    publishOptions();
+}
+
+void BackportPage::publishOptions()
+{
+    m_library.setBackportOptions(QJsonObject{{QStringLiteral("targetSdk"), targetSdk()},
+                                             {QStringLiteral("proFix"), m_proFix->isChecked()},
+                                             {QStringLiteral("proBuild"), m_proBuild->isChecked()},
+                                             {QStringLiteral("offline"), m_offline->isChecked() && engineHasOfflineMode()},
+                                             {QStringLiteral("outputDir"), outputRoot()},
+                                             {QStringLiteral("backupDir"), bp::nativeFolder(m_bakField->path())}});
 }
 
 bool BackportPage::setRunState(RunState state)
@@ -1678,6 +1692,26 @@ void BackportPage::setDragHighlight(bool on)
 
 void BackportPage::navigateWith(const QVariantMap& args)
 {
+    // A dump repair's restore and backport (#26): one at a time, never next to another run.
+    if (args.contains(QStringLiteral("repair"))) {
+        QJsonObject state = QJsonObject::fromVariantMap(args.value(QStringLiteral("repair")).toMap());
+        if (isRepairing() || !isIdle()) { // a scan may run: the game is selected when it ends
+            repair::addStep(state, QStringLiteral("start"), QStringLiteral("failed"),
+                            FW_TR_NOOP("The Backport tab was busy with another run. Repair again when it has finished."));
+            log(QStringLiteral("WARN"), QStringLiteral("Repair not started: the tab is busy"));
+            (void)repair::checkAgain(m_ctx, state);
+            return;
+        }
+        const tools::DumpRepairPlan plan = repair::planOf(state);
+        m_repair = state;
+        m_repairStage = RepairStage::Selecting;
+        m_repairKey = bp::normKey(plan.gameFolder);
+        log(QStringLiteral("INFO"), QStringLiteral("Repair of %1: %2")
+                                        .arg(QDir::toNativeSeparators(plan.gameFolder),
+                                             plan.restore && plan.backport ? QStringLiteral("restore the originals, then backport for firmware %1.xx (SDK %2)").arg(plan.firmware).arg(plan.targetSdk)
+                                             : plan.restore             ? QStringLiteral("restore the originals")
+                                                                        : QStringLiteral("backport for firmware %1.xx (SDK %2)").arg(plan.firmware).arg(plan.targetSdk)));
+    }
     // One request for any number of folders: one write of the shared settings
     // and one scan.
     QStringList dirs = args.value(QStringLiteral("folders")).toStringList();
@@ -1707,8 +1741,13 @@ void BackportPage::selectRequested()
     m_selectKey.clear();
     m_selectRestore = false;
     BackportRow* r = m_model->rowByKey(key);
-    if (!r)
+    const bool repairing = m_repairStage == RepairStage::Selecting && key == m_repairKey;
+    if (!r) {
+        if (repairing)
+            endRepair(QStringLiteral("start"), QStringLiteral("failed"), FW_TR_NOOP("The Backport tab did not list the game folder %1."),
+                      {QDir::toNativeSeparators(repair::planOf(m_repair).gameFolder)});
         return;
+    }
     if (isIdle() && r->game.appliedRecord.isEmpty() && !r->game.alreadyBackported) {
         r->checked = true;
         m_model->rowChanged(key);
@@ -1722,6 +1761,10 @@ void BackportPage::selectRequested()
         m_table->selectionModel()->select(shown, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
         m_table->setCurrentIndex(shown);
         m_table->scrollTo(shown, QAbstractItemView::PositionAtCenter);
+    }
+    if (repairing) {
+        QTimer::singleShot(0, this, &BackportPage::repairSelected);
+        return;
     }
     if (!restore)
         return;
@@ -1892,6 +1935,8 @@ void BackportPage::onScanFinished(quint64 gen, int count)
     syncLibraryStatus();
     if (!m_selectKey.isEmpty())
         QTimer::singleShot(0, this, &BackportPage::selectRequested);
+    if (m_repairStage == RepairStage::Rescanning)
+        QTimer::singleShot(0, this, &BackportPage::repairBackport); // the restored folder is read again first
 }
 
 void BackportPage::markSdkLimits()
@@ -2175,6 +2220,13 @@ void BackportPage::preflightDone(const bp::Preflight& pf, const QStringList& key
 {
     if (!isPreflight())
         return;
+    // A repair's backport that does not start here (an error, a question
+    // answered No, the app closing) ends the repair.
+    QPointer<BackportPage> guarded(this);
+    const auto repairGuard = qScopeGuard([guarded] {
+        if (guarded && guarded->m_repairStage == RepairStage::Backporting && guarded->isIdle())
+            guarded->endRepair(QStringLiteral("backport"), QStringLiteral("failed"), FW_TR_NOOP("The backport did not start: see the Backport tab."));
+    });
     showEngineState();
     // The app is closing (cancelAndWait): no question, no run.
     if (m_abortPreflight) {
@@ -2209,7 +2261,8 @@ void BackportPage::preflightDone(const bp::Preflight& pf, const QStringList& key
             return;
         }
     }
-    if (m_apply->isChecked()) {
+    // A repair's backport was confirmed in the repair's own sheet.
+    if (m_apply->isChecked() && m_repairStage != RepairStage::Backporting) {
         QStringList shown;
         for (int i = 0; i < dirs.size() && i < 12; ++i)
             shown << QStringLiteral("• %1").arg(dirs[i]);
@@ -2690,6 +2743,95 @@ void BackportPage::runFinished()
                            FW_TR("No"), FW_TR("Save logs ZIP"), false, Sheet::Icon::Warning))
             exportLogs(QStringLiteral("after run: ") + failedNotes.join(QStringLiteral("; ")), true);
     }
+    if (m_repairStage == RepairStage::Backporting && m_runKeys.contains(m_repairKey)) {
+        const BackportRow* r = m_model->rowByKey(m_repairKey);
+        const QString status = r ? r->status : QString();
+        const tools::DumpRepairPlan plan = repair::planOf(m_repair);
+        if (status == QLatin1String("Done"))
+            endRepair(QStringLiteral("backport"), QStringLiteral("done"),
+                      FW_TR_NOOP("Backported for firmware %1.xx (an SDK %2 build) and applied to the game folder."),
+                      {QString::number(plan.firmware), QString::number(plan.targetSdk)});
+        else if (status == QLatin1String("No change needed"))
+            endRepair(QStringLiteral("backport"), QStringLiteral("done"), FW_TR_NOOP("The engine found nothing to change: %1"), {r->detail});
+        else if (cancelled || status == QLatin1String("Cancelled"))
+            endRepair(QStringLiteral("backport"), QStringLiteral("cancelled"),
+                      FW_TR_NOOP("The backport was cancelled. The game folder is as the last finished step left it."));
+        else
+            endRepair(QStringLiteral("backport"), QStringLiteral("failed"), FW_TR_NOOP("The backport did not complete (%1): %2"),
+                      {status, r ? r->detail : QString()});
+    }
+}
+
+// ---- dump repair (#26) ----------------------------------------------------------------------
+
+void BackportPage::repairSelected()
+{
+    if (m_repairStage != RepairStage::Selecting)
+        return;
+    const tools::DumpRepairPlan plan = repair::planOf(m_repair);
+    if (!plan.restore) {
+        repairBackport();
+        return;
+    }
+    m_repairStage = RepairStage::Restoring;
+    runRestore(plan.backupRun);
+    // Refused (the engine, PS5 Backport GUI running) before anything started.
+    if (m_repairStage == RepairStage::Restoring && !isRunning())
+        endRepair(QStringLiteral("restore"), QStringLiteral("failed"), FW_TR_NOOP("The restore did not start: see the Backport tab."));
+}
+
+void BackportPage::repairBackport()
+{
+    if (m_repairStage != RepairStage::Selecting && m_repairStage != RepairStage::Rescanning)
+        return;
+    const tools::DumpRepairPlan plan = repair::planOf(m_repair);
+    if (!plan.backport) {
+        endRepair({}, {}, {});
+        return;
+    }
+    if (!m_model->rowByKey(m_repairKey)) {
+        endRepair(QStringLiteral("backport"), QStringLiteral("failed"), FW_TR_NOOP("The Backport tab did not list the game folder %1."),
+                  {QDir::toNativeSeparators(plan.gameFolder)});
+        return;
+    }
+    m_repairStage = RepairStage::Backporting;
+    // The repair's options, on the page, so the run shows what it builds:
+    // its Target SDK, applied to the game folder, the rest as the sheet had them.
+    const QJsonObject o = m_repair.value(QStringLiteral("options")).toObject();
+    if (const int i = m_sdk->findData(plan.targetSdk); i >= 0)
+        m_sdk->setCurrentIndex(i);
+    m_apply->setChecked(true);
+    m_proFix->setChecked(o.value(QStringLiteral("proFix")).toBool());
+    m_proBuild->setChecked(o.value(QStringLiteral("proBuild")).toBool());
+    m_offline->setChecked(o.value(QStringLiteral("offline")).toBool());
+    startRun({m_repairKey});
+    if (m_repairStage == RepairStage::Backporting && isIdle())
+        endRepair(QStringLiteral("backport"), QStringLiteral("failed"), FW_TR_NOOP("The backport did not start: see the Backport tab."));
+}
+
+void BackportPage::endRepair(const QString& step, const QString& status, const QString& tr, const QStringList& args)
+{
+    if (m_repairStage == RepairStage::None)
+        return;
+    QJsonObject state = m_repair;
+    m_repair = {};
+    m_repairStage = RepairStage::None;
+    m_repairKey.clear();
+    if (!step.isEmpty()) {
+        repair::addStep(state, step, status, tr, args);
+        const QJsonArray steps = state.value(QStringLiteral("steps")).toArray();
+        log(status == QLatin1String("done") ? QStringLiteral("OK") : QStringLiteral("WARN"),
+            QStringLiteral("Repair: %1").arg(repair::stepText(steps.last().toObject(), false)));
+    }
+    if (status == QLatin1String("cancelled")) {
+        AppContext* ctx = &m_ctx;
+        emit toastActionRequested(Tone::Warn, FW_TR("Repair cancelled"), FW_TR("The dump is as the last finished step left it."),
+                                  FW_TR("Check again"), [ctx, state] { (void)repair::checkAgain(*ctx, state); });
+        return;
+    }
+    log(QStringLiteral("INFO"), QStringLiteral("Repair: checking the dump again"));
+    if (auto r = repair::checkAgain(m_ctx, state); !r.ok())
+        emit toastRequested(Tone::Err, FW_TR("The dump was not checked again"), r.error().message);
 }
 
 void BackportPage::retryFailed()
@@ -2788,8 +2930,13 @@ void BackportPage::batchFinished()
     m_percent->setText(m_batchResults.empty() ? QStringLiteral("0%") : QStringLiteral("100%"));
     if (kind == Kind::Restore) {
         m_current->setFullText(FW_TR("Restore finished"));
-        if (m_batchResults.empty())
+        // A repair's restore: its result goes into the repair's account, no sheet of its own.
+        const bool repairing = m_repairStage == RepairStage::Restoring;
+        if (m_batchResults.empty()) {
+            if (repairing)
+                endRepair(QStringLiteral("restore"), QStringLiteral("failed"), FW_TR_NOOP("The restore did not start: see the Backport tab."));
             return;
+        }
         const QJsonObject r = m_batchResults.front().second;
         const QString game = QDir::toNativeSeparators(r.value(QStringLiteral("game_dir")).toString());
         for (const auto& [label, note] : newerEngineDetails(r))
@@ -2797,7 +2944,13 @@ void BackportPage::batchFinished()
                 log(QStringLiteral("INFO"), (QStringLiteral("    %1: %2").arg(label, line)).left(600));
         if (r.value(QStringLiteral("status")).toString() == QLatin1String("DONE")) {
             log(QStringLiteral("OK"), QStringLiteral("Originals restored in %1").arg(game));
-            Sheet::message(window(), FW_TR("Originals restored"), FW_TR("The original files were restored in\n%1.").arg(game));
+            if (repairing) {
+                repair::addStep(m_repair, QStringLiteral("restore"), QStringLiteral("done"), FW_TR_NOOP("Original files restored from %1."),
+                                {repair::planOf(m_repair).backupRun});
+                m_repairStage = RepairStage::Rescanning; // the backport follows the scan below
+            } else {
+                Sheet::message(window(), FW_TR("Originals restored"), FW_TR("The original files were restored in\n%1.").arg(game));
+            }
         } else {
             QString why = r.value(QStringLiteral("headline")).toString();
             if (why.isEmpty()) {
@@ -2807,7 +2960,10 @@ void BackportPage::batchFinished()
                 why = probs.join(QStringLiteral("; "));
             }
             log(QStringLiteral("ERROR"), QStringLiteral("Restore did not complete: %1").arg(why));
-            Sheet::message(window(), FW_TR("Restore did not complete"), FW_TR("Restore did not complete:\n%1").arg(why), Sheet::Icon::Error);
+            if (repairing)
+                endRepair(QStringLiteral("restore"), QStringLiteral("failed"), FW_TR_NOOP("The restore did not complete: %1"), {why});
+            else
+                Sheet::message(window(), FW_TR("Restore did not complete"), FW_TR("Restore did not complete:\n%1").arg(why), Sheet::Icon::Error);
         }
         rescan();
         return;
