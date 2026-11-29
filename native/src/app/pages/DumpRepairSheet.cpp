@@ -191,7 +191,7 @@ void DumpRepairSheet::refresh()
         for (const tools::RepairIssue& i : list) {
             total += 1;
             if (shown.size() < kShownIssues)
-                shown << (i.path.isEmpty() ? i.message : QStringLiteral("%1 · %2").arg(i.path, i.message));
+                shown << (i.path.isEmpty() || i.message.contains(i.path) ? i.message : QStringLiteral("%1 · %2").arg(i.path, i.message)); // the message may name the file already
         }
         // A code the check counted more often than it listed.
         QHash<QString, qint64> listed, counted;

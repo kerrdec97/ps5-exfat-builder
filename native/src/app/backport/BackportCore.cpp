@@ -170,11 +170,26 @@ QString normKey(const QString& path)
         return {};
     QFileInfo fi(path);
     QString p = fi.canonicalFilePath();
-    if (p.isEmpty())
-        p = QDir::cleanPath(fi.absoluteFilePath());
+    if (p.isEmpty()) {
+        // A folder that does not exist yet (an output to be created): its
+        // nearest existing parent canonical, the rest as written. Otherwise a
+        // link on the way (macOS: /var is /private/var, /tmp is /private/tmp)
+        // makes "inside the game folder" compare two spellings of one folder.
+        const QString abs = QDir::cleanPath(fi.absoluteFilePath());
+        QString head = abs, tail;
+        while (!head.isEmpty() && !QFileInfo::exists(head)) {
+            const qsizetype cut = head.lastIndexOf(u'/');
+            if (cut <= 0)
+                break;
+            tail = head.mid(cut) + tail;
+            head = head.left(cut);
+        }
+        const QString canonHead = QFileInfo(head).canonicalFilePath();
+        p = canonHead.isEmpty() ? abs : QDir::cleanPath(canonHead + tail);
+    }
     p = QDir::toNativeSeparators(p);
-#ifdef Q_OS_WIN
-    p = p.toLower();
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    p = p.toLower(); // NTFS, and APFS as macOS formats it, ignore letter case
 #endif
     while (p.size() > 3 && (p.endsWith(u'\\') || p.endsWith(u'/')))
         p.chop(1);

@@ -286,6 +286,23 @@ private slots:
         QCOMPARE(executableBytes(g2), qint64(0)); // "x" is no ELF/SELF
     }
 
+    // An output folder that does not exist yet, reached through a link
+    // (macOS: /var is /private/var), is still seen inside the game folder.
+    void preflightSeesThroughLinks()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Uses a POSIX symbolic link");
+#else
+        QTemporaryDir root;
+        const QString game = root.filePath(QStringLiteral("real/game"));
+        QVERIFY(writeFile(game + QStringLiteral("/eboot.bin"), "x"));
+        QVERIFY(QFile::link(root.filePath(QStringLiteral("real")), root.filePath(QStringLiteral("link"))));
+        const QString linkedGame = root.filePath(QStringLiteral("link/game"));
+        const Preflight p = preflight(linkedGame + QStringLiteral("/out"), root.filePath(QStringLiteral("bak")), {game});
+        QVERIFY2(p.errors.join(u'|').contains(QStringLiteral("inside the game folder")), qPrintable(p.errors.join(u'|')));
+#endif
+    }
+
     void preflightRefusals()
     {
         QTemporaryDir root;
