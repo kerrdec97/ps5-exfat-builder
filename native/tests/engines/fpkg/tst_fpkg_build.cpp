@@ -7,6 +7,7 @@
 
 #include "core/Log.h"
 #include "engines/fpkg/AsciiAliases.h"
+#include "engines/fpkg/DlcInclude.h"
 #include "engines/fpkg/FpkgBuilder.h"
 #include "engines/fpkg/Gp5.h"
 #include "engines/fpkg/Jobs.h"
@@ -26,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -1722,6 +1724,252 @@ private slots:
         const qint64 b0 = qint64(inv[1].value(QStringLiteral("t0")).toDouble());
         QVERIFY2(b0 >= a1, qPrintable(QStringLiteral("%1-%2 then %3").arg(a0).arg(a1).arg(b0)));
         QVERIFY(QFileInfo::exists(QDir(out).filePath(kStem + QStringLiteral(" (1).pkg"))));
+    }
+
+    // ---- DLC folders packed with the game (GitHub #95) -------------------------------------
+    // MOCK: the stand-in publisher. Whether a console's game sees the DLC
+    // through dlc_emu is HARDWARE REQUIRED.
+
+private:
+    // One DLC's extracted content: sce_sys/param.json naming `cid`, and data.
+    bool makeDlcFolder(const QString& d, const QString& cid, const QByteArray& data)
+    {
+        return put(d, QStringLiteral("sce_sys/param.json"),
+                   QStringLiteral("{\"contentId\":\"%1\",\"contentVersion\":\"01.000.000\","
+                                  "\"localizedParameters\":{\"defaultLanguage\":\"en-US\",\"en-US\":{\"titleName\":\"DLC\"}}}")
+                       .arg(cid).toUtf8())
+            && put(d, QStringLiteral("data/content.pak"), data) && put(d, QStringLiteral("readme.txt"), "dlc");
+    }
+
+    // Every file below `d` with its SHA-256 (to prove a folder was not changed).
+    QMap<QString, QByteArray> treeDigest(const QString& d)
+    {
+        QMap<QString, QByteArray> out;
+        QDirIterator it(d, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString f = it.next();
+            out.insert(QDir(d).relativeFilePath(f), QCryptographicHash::hash(readAll(f), QCryptographicHash::Sha256));
+        }
+        QDirIterator dirs(d, QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDirIterator::Subdirectories);
+        while (dirs.hasNext())
+            out.insert(QDir(d).relativeFilePath(dirs.next()) + u'/', QByteArray());
+        return out;
+    }
+
+    // A game with the DLC emulator's module and its own dlc_emu.ini entry, no addcont folder.
+    bool makeDlcGame(const QString& game)
+    {
+        return makeSimpleDump(game) && QDir(QDir(game).filePath(QStringLiteral("addcont0"))).removeRecursively()
+            && put(game, QStringLiteral("fakelib/libSceAppContent.sprx"), "appcontent")
+            && put(game, QStringLiteral("dlc_emu.ini"),
+                   "[PSAC]\r\ncontent_id=UP0000-PPSA01234_00-GAMEOWNENTRY0001\r\ndownload_status=NO_EXTRA_DATA\r\n");
+    }
+
+private slots:
+    void dlcFoldersArePackedAsAddcont()
+    {
+        const QString game = dir(QStringLiteral("dlcpack/game"));
+        const QString dlcA = dir(QStringLiteral("dlcpack/DLC Alpha"));
+        const QString dlcB = dir(QStringLiteral("dlcpack/dlc-beta"));
+        const QString out = m_root.filePath(QStringLiteral("dlcpack/out"));
+        QVERIFY(makeDlcGame(game));
+        QVERIFY(makeDlcFolder(dlcA, QStringLiteral("UP0000-PPSA01234_00-DLCALPHA00000001"), QByteArray(500, 'A')));
+        QVERIFY(makeDlcFolder(dlcB, QStringLiteral("UP0000-PPSA01234_00-DLCBETA000000002"), QByteArray(700, 'B')));
+        const auto gameBefore = treeDigest(game), aBefore = treeDigest(dlcA), bBefore = treeDigest(dlcB);
+
+        auto job = buildJob(game, out, {{QStringLiteral("dlcFolders"), QJsonArray{dlcA, dlcB}}});
+        // The list is part of the job's parameters (re-created from them).
+        QCOMPARE(job.parameters().value(QStringLiteral("dlcFolders")).toArray(), (QJsonArray{dlcA, dlcB}));
+        QVERIFY(job.busyPaths().contains(QDir::cleanPath(dlcA)));
+        auto rr = run(job, {{keys::kKeepIntermediate, true}});
+        QVERIFY2(rr.result.ok(), qPrintable(rr.result.ok() ? QString() : rr.result.error().toLogString()));
+
+        auto project = readGp5(QDir(out).filePath(kStem + QStringLiteral(".gp5")));
+        QVERIFY(project.ok());
+        QHash<QString, QString> srcOf;
+        for (const auto& f : project->files)
+            srcOf.insert(f.dst, QDir::cleanPath(QDir::fromNativeSeparators(f.src)));
+        // Each DLC folder is addcont<N>, read in place from the DLC folder.
+        QCOMPARE(srcOf.value(QStringLiteral("addcont0/data/content.pak")), QDir::cleanPath(QDir(dlcA).filePath(QStringLiteral("data/content.pak"))));
+        QCOMPARE(srcOf.value(QStringLiteral("addcont0/sce_sys/param.json")), QDir::cleanPath(QDir(dlcA).filePath(QStringLiteral("sce_sys/param.json"))));
+        QCOMPARE(srcOf.value(QStringLiteral("addcont0/readme.txt")), QDir::cleanPath(QDir(dlcA).filePath(QStringLiteral("readme.txt"))));
+        QCOMPARE(srcOf.value(QStringLiteral("addcont1/data/content.pak")), QDir::cleanPath(QDir(dlcB).filePath(QStringLiteral("data/content.pak"))));
+        QCOMPARE(srcOf.value(QStringLiteral("addcont1/sce_sys/param.json")), QDir::cleanPath(QDir(dlcB).filePath(QStringLiteral("sce_sys/param.json"))));
+        QVERIFY(srcOf.contains(QStringLiteral("fakelib/libSceAppContent.sprx")));
+        QVERIFY(!project->emptyDirs.contains(QStringLiteral("addcont0")));
+
+        // The packaged dlc_emu.ini: the game's own entry, then one per DLC, as the DLC emulator editor writes them.
+        const QString iniSrc = srcOf.value(QStringLiteral("dlc_emu.ini"));
+        QVERIFY(iniSrc.contains(QStringLiteral(".gp5-assets")));
+        QCOMPARE(readAll(iniSrc),
+                 QByteArray("[PSAC]\r\ncontent_id=UP0000-PPSA01234_00-GAMEOWNENTRY0001\r\ndownload_status=NO_EXTRA_DATA\r\n"
+                            "\r\n"
+                            "[PSAC]\r\ncontent_id=UP0000-PPSA01234_00-DLCALPHA00000001\r\ndownload_status=INSTALLED\r\nmount_point=/app0/addcont0\r\n"
+                            "\r\n"
+                            "[PSAC]\r\ncontent_id=UP0000-PPSA01234_00-DLCBETA000000002\r\ndownload_status=INSTALLED\r\nmount_point=/app0/addcont1\r\n"));
+
+        // The logs name each DLC folder packed.
+        const QByteArray log01 = readAll(QDir(out).filePath(kStem + QStringLiteral("-build-logs/01-create-gp5.log")));
+        QVERIFY2(log01.contains("dlc_emu.ini: UP0000-PPSA01234_00-DLCALPHA00000001 mounts addcont0 (3 file(s)"), log01.constData());
+        QVERIFY(log01.contains("dlc_emu.ini: UP0000-PPSA01234_00-DLCBETA000000002 mounts addcont1 (3 file(s)"));
+        QVERIFY(log01.contains(QDir::toNativeSeparators(dlcA).toUtf8() + " (UP0000-PPSA01234_00-DLCALPHA00000001) packed as addcont0"));
+        QVERIFY(logged(QStringLiteral("is packed as addcont1")));
+        QCOMPARE(rr.result->details.value(QStringLiteral("dlc")).toArray().size(), 2);
+
+        // The user's folders are byte for byte as they were.
+        QCOMPARE(treeDigest(game), gameBefore);
+        QCOMPARE(treeDigest(dlcA), aBefore);
+        QCOMPARE(treeDigest(dlcB), bBefore);
+    }
+
+    void dlcFoldersFollowTheGamesAddcont()
+    {
+        // A game that already has addcont0 (and a dlc_emu.ini entry for addcont2) gets the next numbers.
+        const QString game = dir(QStringLiteral("dlcnext/game"));
+        const QString dlc = dir(QStringLiteral("dlcnext/dlc"));
+        const QString out = m_root.filePath(QStringLiteral("dlcnext/out"));
+        QVERIFY(makeSimpleDump(game)); // has an empty addcont0
+        put(game, QStringLiteral("fakelib/libSceAppContent.sprx"), "appcontent");
+        QVERIFY(makeDlcFolder(dlc, QStringLiteral("UP0000-PPSA01234_00-DLCNEXT000000001"), "n"));
+        auto job = buildJob(game, out, {{QStringLiteral("dlcFolders"), QJsonArray{dlc}}});
+        auto rr = run(job, {{keys::kKeepIntermediate, true}});
+        QVERIFY2(rr.result.ok(), qPrintable(rr.result.ok() ? QString() : rr.result.error().toLogString()));
+        auto project = readGp5(QDir(out).filePath(kStem + QStringLiteral(".gp5")));
+        QVERIFY(project.ok());
+        QStringList dsts;
+        QString iniSrc;
+        for (const auto& f : project->files) {
+            dsts << f.dst;
+            if (f.dst == u"dlc_emu.ini")
+                iniSrc = f.src;
+        }
+        QVERIFY(dsts.contains(QStringLiteral("addcont1/data/content.pak")));
+        QVERIFY(!dsts.contains(QStringLiteral("addcont0/data/content.pak")));
+        QVERIFY(project->emptyDirs.contains(QStringLiteral("addcont0"))); // the game's own, still declared
+        // A game without dlc_emu.ini gets one with just the new entry.
+        QCOMPARE(readAll(iniSrc), QByteArray("[PSAC]\r\ncontent_id=UP0000-PPSA01234_00-DLCNEXT000000001\r\n"
+                                             "download_status=INSTALLED\r\nmount_point=/app0/addcont1\r\n"));
+        QVERIFY(!QFileInfo::exists(QDir(game).filePath(QStringLiteral("dlc_emu.ini"))));
+
+        // An entry of the game's dlc_emu.ini that names addcont2 moves the DLC on to addcont3.
+        put(game, QStringLiteral("dlc_emu.ini"), "[PSAC]\ncontent_id=UP0000-PPSA01234_00-GAMEOWNENTRY0001\nmount_point=/app0/addcont2\n");
+        auto plan = planDlcMounts(game, kCid, readDlcFolders({dlc}).value(), true);
+        QVERIFY(plan.ok());
+        QCOMPARE(plan->mounts.front().mountFolder, QStringLiteral("addcont3"));
+        // (The game's LF line endings are kept for the new lines.)
+        QCOMPARE(plan->dlcEmuIni, QByteArray("[PSAC]\ncontent_id=UP0000-PPSA01234_00-GAMEOWNENTRY0001\nmount_point=/app0/addcont2\n\n"
+                                             "[PSAC]\ncontent_id=UP0000-PPSA01234_00-DLCNEXT000000001\ndownload_status=INSTALLED\n"
+                                             "mount_point=/app0/addcont3\n"));
+    }
+
+    void dlcFoldersRefusedBeforeTheBuild()
+    {
+        const QString game = dir(QStringLiteral("dlcbad/game"));
+        const QString out = m_root.filePath(QStringLiteral("dlcbad/out"));
+        QVERIFY(makeDlcGame(game));
+        const QString good = dir(QStringLiteral("dlcbad/good"));
+        QVERIFY(makeDlcFolder(good, QStringLiteral("UP0000-PPSA01234_00-DLCGOOD000000001"), "g"));
+        const auto validate = [&](const QJsonArray& folders, const QVariantMap& extra = {}) {
+            auto job = buildJob(game, out, {{QStringLiteral("dlcFolders"), folders}});
+            QVariantMap settings = baseSettings();
+            for (auto it = extra.begin(); it != extra.end(); ++it)
+                settings.insert(it.key(), it.value());
+            return job.validate(m_env.values(settings));
+        };
+        QVERIFY(validate({good}).ok());
+
+        // No Content ID: no param.json, or one without contentId, or a game's.
+        const QString noParam = dir(QStringLiteral("dlcbad/noparam"));
+        put(noParam, QStringLiteral("data/x.pak"), "x");
+        Status st = validate({good, noParam});
+        QCOMPARE(errorOf(st).code, ErrorCode::NotFound);
+        QVERIFY2(errorOf(st).message.contains(QStringLiteral("no sce_sys/param.json")), qPrintable(errorOf(st).message));
+        const QString noCid = dir(QStringLiteral("dlcbad/nocid"));
+        put(noCid, QStringLiteral("sce_sys/param.json"), "{\"contentVersion\":\"01.000.000\"}");
+        st = validate({noCid});
+        QCOMPARE(errorOf(st).code, ErrorCode::CorruptData);
+        QVERIFY(errorOf(st).message.contains(QStringLiteral("names no Content ID")));
+        const QString badCid = dir(QStringLiteral("dlcbad/badcid"));
+        put(badCid, QStringLiteral("sce_sys/param.json"), "{\"contentId\":\"PPSA01234-DLC\"}");
+        QCOMPARE(errorOf(validate({badCid})).code, ErrorCode::CorruptData);
+        const QString theGame = dir(QStringLiteral("dlcbad/gamecopy"));
+        QVERIFY(makeDlcFolder(theGame, kCid, "g"));
+        st = validate({theGame});
+        QCOMPARE(errorOf(st).code, ErrorCode::InvalidArgument);
+        QVERIFY(errorOf(st).message.contains(QStringLiteral("is the game itself")));
+
+        // Two folders with one Content ID; one folder twice.
+        const QString twin = dir(QStringLiteral("dlcbad/twin"));
+        QVERIFY(makeDlcFolder(twin, QStringLiteral("UP0000-PPSA01234_00-DLCGOOD000000001"), "t"));
+        st = validate({good, twin});
+        QCOMPARE(errorOf(st).code, ErrorCode::AlreadyExists);
+        QVERIFY(errorOf(st).message.contains(QStringLiteral("are the same DLC")));
+        QCOMPARE(errorOf(validate({good, good})).code, ErrorCode::InvalidArgument);
+        // A Content ID the game's dlc_emu.ini already lists.
+        const QString listed = dir(QStringLiteral("dlcbad/listed"));
+        QVERIFY(makeDlcFolder(listed, QStringLiteral("UP0000-PPSA01234_00-GAMEOWNENTRY0001"), "l"));
+        st = validate({listed});
+        QCOMPARE(errorOf(st).code, ErrorCode::AlreadyExists);
+        QVERIFY(errorOf(st).message.contains(QStringLiteral("already lists")));
+        // A DLC folder inside the game folder is packed with the game already.
+        QVERIFY(makeDlcFolder(QDir(game).filePath(QStringLiteral("dlcinside")), QStringLiteral("UP0000-PPSA01234_00-DLCINSIDE0000001"), "i"));
+        QCOMPARE(errorOf(validate({QDir(game).filePath(QStringLiteral("dlcinside"))})).code, ErrorCode::InvalidArgument);
+        QDir(QDir(game).filePath(QStringLiteral("dlcinside"))).removeRecursively();
+
+        // "Keep the DLC emulator" off for the job: a conflict, reported, not overridden.
+        st = validate({good}, {{keys::kKeepDlcEmulator, false}});
+        QCOMPARE(errorOf(st).code, ErrorCode::InvalidArgument);
+        QVERIFY(errorOf(st).message.contains(QStringLiteral("Keep the DLC emulator")));
+
+        // No DLC emulator modules in fakelib: refused, with the way out.
+        QVERIFY(QFile::remove(QDir(game).filePath(QStringLiteral("fakelib/libSceAppContent.sprx"))));
+        st = validate({good});
+        QCOMPARE(errorOf(st).code, ErrorCode::DependencyMissing);
+        QVERIFY(errorOf(st).message.contains(QStringLiteral("Add DLC")));
+        put(game, QStringLiteral("FAKELIB2/LibSceAppContent.PRX"), "appcontent"); // any letter case, fakelib2 too
+        QVERIFY(validate({good}).ok());
+
+        // Only App builds: an update or a .gp5 project refuses DLC folders.
+        auto update = buildJob(game, out, {{QStringLiteral("dlcFolders"), QJsonArray{good}},
+                                           {QStringLiteral("basePackage"), m_root.filePath(QStringLiteral("dlcbad/base.pkg"))}});
+        put(m_root.filePath(QStringLiteral("dlcbad")), QStringLiteral("base.pkg"), "x");
+        QVERIFY(errorOf(update.validate(m_env.values(baseSettings()))).message.contains(QStringLiteral("App build only")));
+        put(game, QStringLiteral("my.gp5"), "<psproject/>");
+        auto gp5 = buildJob(QDir(game).filePath(QStringLiteral("my.gp5")), out, {{QStringLiteral("dlcFolders"), QJsonArray{good}}});
+        QVERIFY(errorOf(gp5.validate(m_env.values(baseSettings()))).message.contains(QStringLiteral(".gp5")));
+        QFile::remove(QDir(game).filePath(QStringLiteral("my.gp5")));
+        // A malformed list in saved parameters is refused when the job is made.
+        QVERIFY(!BuildRequest::fromJson({{QStringLiteral("source"), game}, {QStringLiteral("dlcFolders"), QStringLiteral("x")}}).ok());
+        // Nothing was run.
+        QVERIFY(invocations().isEmpty());
+    }
+
+    void dlcFoldersWithAnImageSource()
+    {
+        // An image is checked once it is staged: the staged game lacks the emulator module.
+        const QString tree = dir(QStringLiteral("dlcimg/tree"));
+        QVERIFY(makeDlcGame(QDir(tree).filePath(QStringLiteral("PPSA01234-app"))));
+        put(m_root.filePath(QStringLiteral("dlcimg")), QStringLiteral("game.exfat"), "not really an image");
+        const QString dlc = dir(QStringLiteral("dlcimg/dlc"));
+        QVERIFY(makeDlcFolder(dlc, QStringLiteral("UP0000-PPSA01234_00-DLCIMAGE00000001"), "i"));
+        auto stager = std::make_shared<FolderStager>(tree);
+        registerSourceStager(stager);
+        const auto cleanup = qScopeGuard([] { unregisterSourceStagers(); });
+        auto job = buildJob(m_root.filePath(QStringLiteral("dlcimg/game.exfat")), m_root.filePath(QStringLiteral("dlcimg/out")),
+                            {{QStringLiteral("dlcFolders"), QJsonArray{dlc}}});
+        auto rr = run(job, {{keys::kKeepIntermediate, true}});
+        QVERIFY2(rr.result.ok(), qPrintable(rr.result.ok() ? QString() : rr.result.error().toLogString()));
+        auto project = readGp5(QDir(m_root.filePath(QStringLiteral("dlcimg/out"))).filePath(kStem + QStringLiteral(".gp5")));
+        QVERIFY(project.ok());
+        bool found = false;
+        for (const auto& f : project->files)
+            found = found || f.dst == u"addcont0/data/content.pak";
+        QVERIFY(found);
+        QFile::remove(QDir(tree).filePath(QStringLiteral("PPSA01234-app/fakelib/libSceAppContent.sprx")));
+        QFile::remove(m_fakeLog);
+        auto missing = run(job, {{keys::kOutputConflict, QStringLiteral("overwrite")}});
+        QCOMPARE(errorOf(missing.result).code, ErrorCode::DependencyMissing);
+        QVERIFY(invocations().isEmpty());
     }
 
     void jobFactoryRoundTripAndValidation()

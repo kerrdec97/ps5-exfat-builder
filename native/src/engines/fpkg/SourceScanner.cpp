@@ -291,6 +291,26 @@ private:
                 // A file in a higher-priority root keeps its data.
             }
         }
+        // Folders packed as root folders of the first root (DLC folders as
+        // addcont<N>): walked in place below that name.
+        if (parts.isEmpty() && !absDirs.empty()) {
+            for (const auto& [name, folder] : m_opt.mounts) {
+                const QString key = name.toCaseFolded();
+                if (byKey.count(key))
+                    return Error(ErrorCode::AlreadyExists,
+                                 QStringLiteral("The game already has %1, so %2 cannot be packed under that name.")
+                                     .arg(out[byKey[key]].name, QDir::toNativeSeparators(folder)));
+                MergedEntry e;
+                e.name = name;
+                e.isDir = true;
+                e.dirAbs.assign(absDirs.size(), QString());
+                e.dirAbs[0] = folder;
+                e.lastRoot = 0;
+                e.lastAbs = folder;
+                byKey.emplace(key, out.size());
+                out.push_back(std::move(e));
+            }
+        }
         std::stable_sort(out.begin(), out.end(), [](const MergedEntry& a, const MergedEntry& b) {
             const QString fa = a.name.toCaseFolded(), fb = b.name.toCaseFolded();
             const int c = fa.compare(fb);
@@ -323,6 +343,10 @@ private:
             }
         }
         if (parts.size() == 1 && e.name.compare(QStringLiteral("Saved"), Qt::CaseInsensitive) == 0) {
+            for (const auto& [name, folder] : m_opt.mounts)
+                if (name.compare(parts[0], Qt::CaseInsensitive) == 0
+                    && !findPathCaseInsensitive(folder, QStringLiteral("Content/Paks"), true).isEmpty())
+                    ctx.rootFolderHasContentPaks = true;
             for (const QString& root : m_roots) {
                 if (root.isEmpty())
                     continue;
@@ -359,11 +383,19 @@ Result<ScanResult> scanSource(const QStringList& roots, const ScanOptions& optio
                          QStringLiteral("The folder %1 does not exist.").arg(QDir::toNativeSeparators(r)));
         absRoots.push_back(fi.absoluteFilePath());
     }
+    ScanOptions opt = options;
+    for (auto& [name, folder] : opt.mounts) {
+        const QFileInfo fi(folder);
+        if (!fi.isDir())
+            return Error(ErrorCode::NotFound,
+                         QStringLiteral("The folder %1 does not exist.").arg(QDir::toNativeSeparators(folder)));
+        folder = fi.absoluteFilePath();
+    }
     ScanResult res;
     QStringList absList;
     for (const auto& r : absRoots)
         absList << r;
-    Walker w(absList, options, token, res);
+    Walker w(absList, opt, token, res);
     FW_TRY(w.walk({}, absRoots));
     return res;
 }

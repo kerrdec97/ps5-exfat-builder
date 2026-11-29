@@ -23,6 +23,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <utility>
 #include <vector>
 
 namespace fw::fpkg {
@@ -33,6 +34,11 @@ struct ScanOptions {
     // an earlier package build).
     QStringList ignoredBaseRootDirs = {QStringLiteral("playgo-languages"), QStringLiteral("playgo-chunks")};
     int checkpointEvery = 2000;
+    // Other folders packed as root folders of the first root, read in place
+    // (name, real folder): a DLC folder as addcont<N> (GitHub #95). The
+    // folder is walked with the same rules as a folder of that name in the
+    // game; a name the game already has is an error.
+    std::vector<std::pair<QString, QString>> mounts;
 };
 
 struct ScannedFile {

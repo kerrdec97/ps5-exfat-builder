@@ -18,6 +18,7 @@
 #include "core/OrderedJson.h"
 #include "core/Result.h"
 #include "engines/fpkg/ContentNaming.h"
+#include "engines/fpkg/DlcInclude.h"
 #include "engines/fpkg/FpkgSettings.h"
 #include "engines/fpkg/Gp5.h"
 #include "engines/fpkg/InputRepair.h"
@@ -49,6 +50,9 @@ struct BuildRequest {
     QString contentVersion;  // optional; written into the packaged param.json
     QString title;           // optional; written into the packaged param.json
     bool titleAllLanguages = true; // the title renames every language, not only the default one (#94)
+    // App builds: DLC folders packed with the game as addcont<N>, each with a
+    // dlc_emu.ini entry (#95, DlcInclude.h). JSON "dlcFolders": [paths].
+    QStringList dlcFolders;
     // Not serialised; set by composite jobs (backport updates): keep Sony's
     // <update>.naps_metric.json next to the update instead of deleting it.
     bool keepNapsMetric = false;
@@ -128,6 +132,9 @@ struct BuildPlan {
     qint64 uncompressedBytes = 0;
     int fileEntries = 0;
 
+    std::vector<DlcMount> dlcMounts; // DLC folders packed as addcont<N> (#95)
+    QByteArray dlcEmuIni;       // the packaged dlc_emu.ini when DLC folders are added ("" otherwise)
+
     QStringList log;            // 01-create-gp5.log body
     QStringList warnings;       // also in the job outcome
 };
@@ -140,6 +147,7 @@ struct PlanOptions {
     QString contentVersion;
     QString title;
     bool titleAllLanguages = true; // see BuildRequest
+    QStringList dlcFolders;     // see BuildRequest (App builds only)
     bool haveDds2png = false;
 };
 
