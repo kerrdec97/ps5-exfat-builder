@@ -51,6 +51,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QGuiApplication>
 #include <QHelpEvent>
 #include <QLabel>
@@ -1922,6 +1923,86 @@ private slots:
         m_page->setOutputFolder({});
         m_page->setSource({});
         m_page->setFormat(jobs::kFormatExfat);
+    }
+
+    // GitHub #95: "DLC to include" on the Package card of an App build; the
+    // folders travel in the job's parameters (MOCK: nothing is packed here).
+    void dlcToIncludeReachesTheJob()
+    {
+        auto& q = m_ctx->queue();
+        m_page->showForm();
+        m_window->navigate(QStringLiteral("build"), {{QStringLiteral("format"), pages::kFormatFpkg},
+                                                     {QStringLiteral("packageType"), QStringLiteral("app")}});
+        const QString game = path(QStringLiteral("Dumps/PPSA01236-app"));
+        QVERIFY(makeDump(game, QStringLiteral("DLC Host"), QStringLiteral("PPSA01236"), QStringLiteral("UP0000-PPSA01236_00-DLCHOSTGAME00000")));
+        QVERIFY(fwtest::writeTextFile(game + QStringLiteral("/fakelib/libSceAppContent.sprx"), "appcontent"));
+        const QString dlc = path(QStringLiteral("DLC/PPSA01236 Map Pack"));
+        QVERIFY(fwtest::writeTextFile(dlc + QStringLiteral("/sce_sys/param.json"),
+                                      "{\"contentId\":\"UP0000-PPSA01236_00-MAPPACK000000001\"}"));
+        QVERIFY(fwtest::writeTextFile(dlc + QStringLiteral("/data/map.pak"), QByteArray(5000, 'm')));
+        QVERIFY(selectSource(game));
+
+        QWidget* field = m_page->dlcField();
+        QVERIFY(field && field->isVisibleTo(m_page));
+        QPushButton* add = m_page->findChild<QPushButton*>(QStringLiteral("add-dlc-folder"));
+        QVERIFY(add && add->isVisibleTo(m_page));
+        QCOMPARE(add->text(), QStringLiteral("Add DLC folder…"));
+        // One row per folder (a folder added twice is one), each with its remove button.
+        m_page->setDlcFolders({dlc, QDir::toNativeSeparators(dlc)});
+        QCOMPARE(m_page->dlcFolders(), QStringList{clean(dlc)});
+        const auto removeButtons = [&] {
+            QList<ui::IconButton*> out;
+            for (ui::IconButton* b : field->findChildren<ui::IconButton*>())
+                if (b->accessibleName() == QStringLiteral("Remove this DLC folder") && b->isVisibleTo(m_page))
+                    out << b;
+            return out;
+        };
+        QTRY_COMPARE(removeButtons().size(), 1);
+
+        m_page->setOutputFolder(path(QStringLiteral("dlc-out")));
+        q.holdQueue(true);
+        const QString id = addToQueue();
+        QVERIFY(!id.isEmpty());
+        const QJsonObject p = q.record(id)->parameters;
+        QCOMPARE(q.record(id)->kind, QStringLiteral("fpkg.build"));
+        QCOMPARE(p.value(QStringLiteral("dlcFolders")).toArray().size(), 1);
+        QCOMPARE(clean(p.value(QStringLiteral("dlcFolders")).toArray().first().toString()), clean(dlc));
+        auto req = fpkg::BuildRequest::fromJson(p);
+        QVERIFY(req.ok());
+        QCOMPARE(req->dlcFolders.size(), 1);
+        QVERIFY(q.remove(id));
+
+        // The engine's refusals reach the form: a DLC folder without its param.json.
+        const QString noParam = path(QStringLiteral("DLC/no-param"));
+        QVERIFY(fwtest::writeTextFile(noParam + QStringLiteral("/data/x.pak"), "x"));
+        m_page->setDlcFolders({dlc, noParam});
+        QVERIFY(addToQueue().isEmpty());
+        m_page->setDlcFolders({dlc});
+        q.holdQueue(false);
+
+        // Removing the row removes the folder; no folders, no parameter.
+        QTRY_COMPARE(removeButtons().size(), 1);
+        removeButtons().first()->click();
+        QVERIFY(m_page->dlcFolders().isEmpty());
+        QTRY_COMPARE(removeButtons().size(), 0);
+        q.holdQueue(true);
+        const QString plain = addToQueue();
+        QVERIFY(!plain.isEmpty());
+        QVERIFY(!q.record(plain)->parameters.contains(QStringLiteral("dlcFolders")));
+        QVERIFY(q.remove(plain));
+        q.holdQueue(false);
+
+        // Only an App package has DLC to include; an image has no Package card.
+        m_window->navigate(QStringLiteral("build"), {{QStringLiteral("packageType"), QStringLiteral("addon")}});
+        QVERIFY(!field->isVisibleTo(m_page));
+        m_window->navigate(QStringLiteral("build"), {{QStringLiteral("packageType"), QStringLiteral("update")}});
+        QVERIFY(!field->isVisibleTo(m_page));
+        m_window->navigate(QStringLiteral("build"), {{QStringLiteral("packageType"), QStringLiteral("app")}});
+        QVERIFY(field->isVisibleTo(m_page));
+        m_page->setFormat(jobs::kFormatExfat);
+        QVERIFY(!field->isVisibleTo(m_page));
+        m_page->setOutputFolder({});
+        m_page->setSource({});
     }
 
     // A16: before a job starts the page asks the output drive on a worker of
