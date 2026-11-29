@@ -466,7 +466,7 @@ private slots:
         QVERIFY(!sheet->backportSwitch()->parentWidget()->isEnabled());
         const QString shown = sheet->shownTexts().join(u'\n');
         QVERIFY2(shown.contains(QStringLiteral("Needs a new copy of these files from the original dump")), qPrintable(shown));
-        QVERIFY2(shown.contains(QStringLiteral("eboot.bin · eboot.bin is missing")), qPrintable(shown));
+        QVERIFY2(shown.contains(QStringLiteral("eboot.bin is missing")) && !shown.contains(QStringLiteral("eboot.bin · eboot.bin")) /* named once */, qPrintable(shown));
         QVERIFY(shown.contains(QStringLiteral("Not backported")));
         QVERIFY(!sheet->repairButton()->isEnabled());
         // Every firmware: still none.
