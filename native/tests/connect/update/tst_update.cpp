@@ -33,11 +33,15 @@ namespace {
 const QString kProgram = QStringLiteral("exFAT.Image.Builder.exe"); // as GitHub serves "exFAT Image Builder.exe"
 const QByteArray kProgramInSums = "exFAT Image Builder.exe";
 #elif defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
-const QString kProgram = QStringLiteral("exFAT-Image-Builder-macos-arm64.dmg");
-const QByteArray kProgramInSums = "exFAT-Image-Builder-macos-arm64.dmg";
+// The zip (the app and its tools folder) is what the releases carry; the disk
+// image is still understood (macOsTakesTheZipOrTheDiskImage).
+const QString kProgram = QStringLiteral("exFAT-Image-Builder-macos-arm64.zip");
+const QByteArray kProgramInSums = "exFAT-Image-Builder-macos-arm64.zip";
+const QString kMacDiskImage = QStringLiteral("exFAT-Image-Builder-macos-arm64.dmg");
 #elif defined(Q_OS_MACOS)
-const QString kProgram = QStringLiteral("exFAT-Image-Builder-macos-x86_64.dmg");
-const QByteArray kProgramInSums = "exFAT-Image-Builder-macos-x86_64.dmg";
+const QString kProgram = QStringLiteral("exFAT-Image-Builder-macos-x86_64.zip");
+const QByteArray kProgramInSums = "exFAT-Image-Builder-macos-x86_64.zip";
+const QString kMacDiskImage = QStringLiteral("exFAT-Image-Builder-macos-x86_64.dmg");
 #elif defined(Q_PROCESSOR_ARM_64)
 const QString kProgram = QStringLiteral("exFAT-Image-Builder-linux-aarch64.AppImage");
 const QByteArray kProgramInSums = "exFAT-Image-Builder-linux-aarch64.AppImage";
@@ -267,6 +271,41 @@ private slots:
         QCOMPARE(update::findChecksum("\xEF\xBB\xBF" + sums, kProgram), QString(64, u'c'));
 #endif
     }
+
+#ifdef Q_OS_MACOS
+    // 5.2.0 carried exFAT-Image-Builder-macos-<arch>.zip and no disk image: a
+    // Mac must find the zip, take a lone disk image too, and prefer the zip
+    // (it carries the tools folder) when a release has both, in either order.
+    void macOsTakesTheZipOrTheDiskImage()
+    {
+        update::setLoopbackAllowedForTests(false);
+        const auto withAssets = [](const QStringList& names) {
+            QJsonObject o = QJsonDocument::fromJson(v5Release(kGithub, QStringLiteral("5.3.0"), 6 * 1024 * 1024, false)).object();
+            QJsonArray assets = o.value(QStringLiteral("assets")).toArray();
+            for (const QString& n : names)
+                assets.append(asset(kGithub, QStringLiteral("5.3.0"), n, 6 * 1024 * 1024, QStringLiteral("application/zip")));
+            o.insert(QStringLiteral("assets"), assets);
+            return QJsonDocument(o).toJson();
+        };
+        auto zip = update::parseRelease(withAssets({kProgram}), QStringLiteral("5.2.0"));
+        QVERIFY(zip.ok() && zip->canDownload());
+        QCOMPARE(zip->assetName, kProgram);
+        auto dmg = update::parseRelease(withAssets({kMacDiskImage}), QStringLiteral("5.2.0"));
+        QVERIFY(dmg.ok() && dmg->canDownload());
+        QCOMPARE(dmg->assetName, kMacDiskImage);
+        for (const QStringList& order : {QStringList{kMacDiskImage, kProgram}, QStringList{kProgram, kMacDiskImage}}) {
+            auto both = update::parseRelease(withAssets(order), QStringLiteral("5.2.0"));
+            QVERIFY(both.ok());
+            QCOMPARE(both->assetName, kProgram);
+        }
+        // The other processor's zip is never offered.
+        const QString other = kProgram.contains(QStringLiteral("arm64"))
+                                  ? QStringLiteral("exFAT-Image-Builder-macos-x86_64.zip")
+                                  : QStringLiteral("exFAT-Image-Builder-macos-arm64.zip");
+        auto wrong = update::parseRelease(withAssets({other}), QStringLiteral("5.2.0"));
+        QVERIFY(wrong.ok() && !wrong->canDownload());
+    }
+#endif
 
     void parsesV5Release()
     {

@@ -101,6 +101,11 @@ On the owner's PC, Linux is built and tested in WSL (Ubuntu 22.04, tools in
   `SHA256SUMS-<platform>-<arch>.txt`, whose lines go into the release's one
   `SHA256SUMS.txt` (the update check reads that file).
 
+The update check on a Mac takes `exFAT-Image-Builder-macos-<arch>.zip` (the
+private edition's folder, published under that name from 5.2.0) or the
+`.dmg`, and offers the zip when a release has both; the banner after the
+download says how to put each one in place.
+
 ### Private editions
 
 Like `make-release.ps1 -PrivateToolkit/-PrivateDlcEngine/-PrivateYoutube` on

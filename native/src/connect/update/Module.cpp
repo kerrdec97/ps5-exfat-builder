@@ -27,17 +27,19 @@ namespace {
 // The release tag carries the version; the one-file program's name has none.
 const QRegularExpression kTagRe(QStringLiteral("^v?(\\d+\\.\\d+\\.\\d+)$"));
 // This platform's download. Windows: "exFAT Image Builder.exe" as built
-// (GitHub serves the spaces as dots). Linux: the AppImage, macOS: the disk
-// image for this processor (packaging/make-release-unix.sh). Like the
+// (GitHub serves the spaces as dots). Linux: the AppImage, macOS: for this
+// processor the zip of the app with its tools folder (what the releases
+// carry, packaging/make-private-macos.sh) or the disk image
+// (make-release-unix.sh); a release with both offers the zip. Like the
 // Windows program, their names carry no version. A build for another
 // platform is never offered.
 #if defined(Q_OS_WIN)
 const QRegularExpression kProgramRe(QStringLiteral("^exFAT[ .]Image[ .]Builder\\.exe$"),
                                     QRegularExpression::CaseInsensitiveOption);
 #elif defined(Q_OS_MACOS) && defined(Q_PROCESSOR_ARM_64)
-const QRegularExpression kProgramRe(QStringLiteral("^exFAT-Image-Builder-macos-arm64\\.dmg$"));
+const QRegularExpression kProgramRe(QStringLiteral("^exFAT-Image-Builder-macos-arm64\\.(zip|dmg)$"));
 #elif defined(Q_OS_MACOS)
-const QRegularExpression kProgramRe(QStringLiteral("^exFAT-Image-Builder-macos-x86_64\\.dmg$"));
+const QRegularExpression kProgramRe(QStringLiteral("^exFAT-Image-Builder-macos-x86_64\\.(zip|dmg)$"));
 #elif defined(Q_PROCESSOR_ARM_64)
 const QRegularExpression kProgramRe(QStringLiteral("^exFAT-Image-Builder-linux-aarch64\\.AppImage$"));
 #else
@@ -501,7 +503,10 @@ Result<ReleaseInfo> parseRelease(const QByteArray& githubJson, const QString& ru
             continue;
         const QString name = a.value(QStringLiteral("name")).toString();
         if (kProgramRe.match(name).hasMatch()) {
-            if (program.isEmpty())
+            // The first match, except that a zip replaces a disk image (macOS).
+            const bool zipOverOther = name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive)
+                && !program.value(QStringLiteral("name")).toString().endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive);
+            if (program.isEmpty() || zipOverOther)
                 program = a;
         } else if (const auto m = kInstallerRe.match(name); m.hasMatch()) {
             if (installer.isEmpty()) {

@@ -3084,6 +3084,7 @@
     "To update, close the app and replace your exFAT Image Builder AppImage with the downloaded file (%1). Keep it executable (chmod +x).": "要更新，请关闭应用，并用下载的文件（%1）替换你的 exFAT Image Builder AppImage。请保持其可执行（chmod +x）。",
     "To update, close the app and replace your exFAT Image Builder.exe with the downloaded file (%1).": "要更新，请关闭应用，并用下载的文件（%1）替换你的 exFAT Image Builder.exe。",
     "To update, close the app, open the downloaded disk image (%1) and drag exFAT Image Builder into Applications, replacing the old copy.": "要更新，请关闭应用，打开下载的磁盘映像（%1），将 exFAT Image Builder 拖到 Applications 中，替换旧副本。",
+    "To update, close the app, unzip the downloaded file (%1) and replace your exFAT Image Builder folder with the one inside, keeping the app and its tools folder together.": "要更新，请关闭应用，解压下载的文件（%1），用其中的文件夹替换你的 exFAT Image Builder 文件夹，并让应用与其 tools 文件夹放在一起。",
     "Toggle sidebar": "切换侧边栏",
     "Tokens: %PPSA% %TITLE% %VERSION% %TYPE% %DATE%. Empty brackets left by a missing value are removed.": "标记：%PPSA% %TITLE% %VERSION% %TYPE% %DATE%。缺少值时留下的空括号会被删除。",
     "Tokens: %TITLE% %PPSA% %VERSION% %FIRMWARE% %SDK% %TYPE% %DATE% %FOLDER%. Empty brackets left by a missing value are removed.": "标记：%TITLE% %PPSA% %VERSION% %FIRMWARE% %SDK% %TYPE% %DATE% %FOLDER%。缺少值时留下的空括号会被删除。",

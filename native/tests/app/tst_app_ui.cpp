@@ -200,13 +200,14 @@ const QString kUpdateProgram = QStringLiteral("exFAT.Image.Builder.exe"); // as 
 const QByteArray kUpdateProgramInSums = "exFAT Image Builder.exe";
 const QString kReplaceHint = QStringLiteral("close the app and replace your exFAT Image Builder.exe");
 #elif defined(Q_OS_MACOS)
+// The zip the releases carry (the app and its tools folder), not the disk image.
 #if defined(Q_PROCESSOR_ARM_64)
-const QString kUpdateProgram = QStringLiteral("exFAT-Image-Builder-macos-arm64.dmg");
+const QString kUpdateProgram = QStringLiteral("exFAT-Image-Builder-macos-arm64.zip");
 #else
-const QString kUpdateProgram = QStringLiteral("exFAT-Image-Builder-macos-x86_64.dmg");
+const QString kUpdateProgram = QStringLiteral("exFAT-Image-Builder-macos-x86_64.zip");
 #endif
 const QByteArray kUpdateProgramInSums = kUpdateProgram.toUtf8();
-const QString kReplaceHint = QStringLiteral("drag exFAT Image Builder into Applications");
+const QString kReplaceHint = QStringLiteral("unzip the downloaded file");
 #else
 #if defined(Q_PROCESSOR_ARM_64)
 const QString kUpdateProgram = QStringLiteral("exFAT-Image-Builder-linux-aarch64.AppImage");

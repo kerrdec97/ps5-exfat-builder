@@ -3084,6 +3084,7 @@
     "To update, close the app and replace your exFAT Image Builder AppImage with the downloaded file (%1). Keep it executable (chmod +x).": "업데이트하려면 앱을 닫고 exFAT Image Builder AppImage를 다운로드한 파일(%1)로 교체하세요. 실행 권한은 유지하세요(chmod +x).",
     "To update, close the app and replace your exFAT Image Builder.exe with the downloaded file (%1).": "업데이트하려면 앱을 닫고 exFAT Image Builder.exe를 다운로드한 파일(%1)로 교체하세요.",
     "To update, close the app, open the downloaded disk image (%1) and drag exFAT Image Builder into Applications, replacing the old copy.": "업데이트하려면 앱을 닫고, 다운로드한 디스크 이미지(%1)를 열어 exFAT Image Builder를 Applications로 끌어다 놓아 이전 사본을 교체하세요.",
+    "To update, close the app, unzip the downloaded file (%1) and replace your exFAT Image Builder folder with the one inside, keeping the app and its tools folder together.": "업데이트하려면 앱을 닫고, 다운로드한 파일(%1)의 압축을 푼 다음 기존 exFAT Image Builder 폴더를 그 안의 폴더로 교체하세요. 앱과 tools 폴더는 함께 두어야 합니다.",
     "Toggle sidebar": "사이드바 전환",
     "Tokens: %PPSA% %TITLE% %VERSION% %TYPE% %DATE%. Empty brackets left by a missing value are removed.": "토큰: %PPSA% %TITLE% %VERSION% %TYPE% %DATE%. 값이 없어 남은 빈 괄호는 제거됩니다.",
     "Tokens: %TITLE% %PPSA% %VERSION% %FIRMWARE% %SDK% %TYPE% %DATE% %FOLDER%. Empty brackets left by a missing value are removed.": "토큰: %TITLE% %PPSA% %VERSION% %FIRMWARE% %SDK% %TYPE% %DATE% %FOLDER%. 값이 없어 남은 빈 괄호는 제거됩니다.",

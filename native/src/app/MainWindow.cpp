@@ -938,8 +938,12 @@ void MainWindow::showUpdateDownloaded()
     bar->setMessage(FW_TR("To update, close the app and replace your exFAT Image Builder.exe with the downloaded file (%1).")
                         .arg(QFileInfo(m_downloadedUpdate).fileName()));
 #elif defined(Q_OS_MACOS)
-    bar->setMessage(FW_TR("To update, close the app, open the downloaded disk image (%1) and drag exFAT Image Builder into Applications, replacing the old copy.")
-                        .arg(QFileInfo(m_downloadedUpdate).fileName()));
+    if (m_downloadedUpdate.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive))
+        bar->setMessage(FW_TR("To update, close the app, unzip the downloaded file (%1) and replace your exFAT Image Builder folder with the one inside, keeping the app and its tools folder together.")
+                            .arg(QFileInfo(m_downloadedUpdate).fileName()));
+    else
+        bar->setMessage(FW_TR("To update, close the app, open the downloaded disk image (%1) and drag exFAT Image Builder into Applications, replacing the old copy.")
+                            .arg(QFileInfo(m_downloadedUpdate).fileName()));
 #else
     bar->setMessage(FW_TR("To update, close the app and replace your exFAT Image Builder AppImage with the downloaded file (%1). Keep it executable (chmod +x).")
                         .arg(QFileInfo(m_downloadedUpdate).fileName()));

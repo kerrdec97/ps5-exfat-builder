@@ -3084,6 +3084,7 @@
     "To update, close the app and replace your exFAT Image Builder AppImage with the downloaded file (%1). Keep it executable (chmod +x).": "للتحديث، أغلق التطبيق واستبدل ملف exFAT Image Builder AppImage بالملف الذي نزّلته (%1). أبقِه قابلًا للتنفيذ (chmod +x).",
     "To update, close the app and replace your exFAT Image Builder.exe with the downloaded file (%1).": "للتحديث، أغلق التطبيق واستبدل ملف exFAT Image Builder.exe بالملف المُنزَّل (%1).",
     "To update, close the app, open the downloaded disk image (%1) and drag exFAT Image Builder into Applications, replacing the old copy.": "للتحديث، أغلق التطبيق، وافتح صورة القرص التي نزّلتها (%1) واسحب exFAT Image Builder إلى Applications لاستبدال النسخة القديمة.",
+    "To update, close the app, unzip the downloaded file (%1) and replace your exFAT Image Builder folder with the one inside, keeping the app and its tools folder together.": "للتحديث، أغلق التطبيق، وفك ضغط الملف الذي نزّلته (%1)، واستبدل مجلد exFAT Image Builder لديك بالمجلد الموجود بداخله، مع إبقاء التطبيق ومجلد tools معًا.",
     "Toggle sidebar": "تبديل الشريط الجانبي",
     "Tokens: %PPSA% %TITLE% %VERSION% %TYPE% %DATE%. Empty brackets left by a missing value are removed.": "الرموز: %PPSA% %TITLE% %VERSION% %TYPE% %DATE%. تُزال الأقواس الفارغة التي تتركها قيمة مفقودة.",
     "Tokens: %TITLE% %PPSA% %VERSION% %FIRMWARE% %SDK% %TYPE% %DATE% %FOLDER%. Empty brackets left by a missing value are removed.": "الرموز: %TITLE% %PPSA% %VERSION% %FIRMWARE% %SDK% %TYPE% %DATE% %FOLDER%. تُزال الأقواس الفارغة التي تتركها قيمة مفقودة.",
