@@ -802,6 +802,12 @@ private slots:
         QString deep; // five names of 210 letters: more than the 1023 bytes the runtime allows in all
         for (int i = 0; i < 5; ++i)
             deep += u'/' + QString(210, QChar(u'a' + i));
+#ifdef Q_OS_MACOS
+        // A path is at most 1024 bytes on macOS (PATH_MAX): a game folder
+        // there cannot hold a name the runtime cannot list.
+        QVERIFY(!pfstest::writeFile(game + deep + QStringLiteral("/far.bin"), "far", 1600000006));
+        return;
+#endif
         QVERIFY(pfstest::writeFile(game + deep + QStringLiteral("/far.bin"), "far", 1600000006));
         pa.ampr = AmprMode::Auto;
         const SourcePlan added = plan(game, pa);

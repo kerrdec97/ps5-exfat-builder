@@ -25,6 +25,12 @@ Status removeDirectoryJunction(const QString& link);
 // True for junctions, symlinks and other reparse points.
 bool isLinkOrReparsePoint(const QString& path);
 
+// True for a symbolic link the system itself owns, outside Windows: one owned
+// by the administrator (root), such as /var, /tmp and /etc on macOS (they
+// lead to /private/...) or /bin on Linux. Above the user's folders such a link
+// is part of every path, not something the user made. Always false on Windows.
+bool isSystemLink(const QString& path);
+
 // Creates `link` (must not exist) as a hard link to the existing file
 // `target`: no copy, no administrator rights; both must be on the same NTFS
 // volume. Fails otherwise (callers then copy).

@@ -1254,10 +1254,17 @@ private slots:
             QVERIFY(f.open(QIODevice::ReadOnly));
             QCOMPARE(f.readAll(), QByteArray("package"));
         }
+        // A change of case only: where the drive ignores case (Windows, macOS
+        // as it comes) the name of the target is the file itself; elsewhere
+        // it is free.
+        const bool foldsCase = QFileInfo::exists(dir + QStringLiteral("/FINAL.pkg"));
 #ifdef Q_OS_WIN
-        // A change of case only: the name of the target is the file itself.
+        QVERIFY(foldsCase);
+#endif
         QVERIFY2(renameWithoutCopying(to, dir + QStringLiteral("/FINAL.pkg"), &why), qPrintable(why));
         QCOMPARE(QDir(dir).entryList(QDir::Files), QStringList{QStringLiteral("FINAL.pkg")});
+        if (!foldsCase)
+            return;
         // Another file of that name is still never replaced.
         QVERIFY(fwtest::writeTextFile(from, "other"));
         QVERIFY(!renameWithoutCopying(from, dir + QStringLiteral("/Final.pkg"), &why));
@@ -1265,7 +1272,6 @@ private slots:
         QFile kept(dir + QStringLiteral("/FINAL.pkg"));
         QVERIFY(kept.open(QIODevice::ReadOnly));
         QCOMPARE(kept.readAll(), QByteArray("package"));
-#endif
     }
 
     // replaceWithoutCopying(): one step over an existing file, never a copy.

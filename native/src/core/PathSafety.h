@@ -43,4 +43,11 @@ QString hostEntryName(const QString& name);
 // they are).
 QString hostNameKey(const QString& name);
 
+// A name read from an archive, in the Unicode form this host's disk gives
+// names back in: NFC on macOS (Qt reads every name from the disk in NFC
+// there, and libarchive's 7z and RAR readers leave the names decomposed on
+// macOS alone), unchanged elsewhere. An image streamed from the archive then
+// holds the names one built from the unpacked folder holds.
+QString hostArchiveName(QString name);
+
 } // namespace fw

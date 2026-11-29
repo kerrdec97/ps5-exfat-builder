@@ -207,6 +207,13 @@ private slots:
     // NTFS compares names one character at a time: "ß" is not "SS" there.
     void nameKeyComparesLikeTheFileSystem()
     {
+#ifdef Q_OS_MACOS
+        // APFS as macOS formats it ignores letter case and Unicode normalisation.
+        QCOMPARE(hostNameKey(QStringLiteral("Ab")), QStringLiteral("ab"));
+        QCOMPARE(hostNameKey(QString::fromUtf8("d\xc3\xa9mo")), hostNameKey(QString::fromUtf8("DE\xcc\x81MO"))); // é composed, É decomposed
+        QVERIFY(hostNameKey(QStringLiteral("a.bin")) != hostNameKey(QStringLiteral("b.bin")));
+        return;
+#endif
         if (!hostUsesWindowsNames()) {
             QCOMPARE(hostNameKey(QStringLiteral("Ab")), QStringLiteral("Ab"));
             return;
@@ -255,6 +262,31 @@ private slots:
         QVERIFY(json::parse("// c\n{\"a\": [1,2,], /* x */ \"b\": 1,}", tolerant).ok());
         QVERIFY(json::parse("\xEF\xBB\xBF{\"bom\":true}").ok());
         QVERIFY(json::parse(QByteArray(600, '[') + QByteArray(600, ']')).ok() == false); // depth limit
+    }
+
+    // The links the system owns above the user's folders (/var on macOS,
+    // /bin on Linux) are told from a link the user made; Windows has none.
+    void systemLinksAreToldFromTheUsersOwn()
+    {
+        const QString target = m_root.filePath(QStringLiteral("system-link-target"));
+        QVERIFY(QDir().mkpath(target));
+        const QString link = m_root.filePath(QStringLiteral("users-link"));
+        auto st = createDirectoryJunction(link, target);
+        QVERIFY2(st.ok(), st.ok() ? "" : qPrintable(st.error().toLogString()));
+        JunctionGuard guard(link);
+        QVERIFY(isLinkOrReparsePoint(link));
+        QVERIFY(!isSystemLink(link)); // made by this user, not by the administrator
+        QVERIFY(!isSystemLink(target));
+        QVERIFY(!isSystemLink(m_root.filePath(QStringLiteral("no-such-entry"))));
+#if defined(Q_OS_MACOS)
+        for (const char* p : {"/var", "/tmp", "/etc"})
+            QVERIFY2(isSystemLink(QString::fromLatin1(p)), p);
+#elif defined(Q_OS_LINUX)
+        if (!QFileInfo(QStringLiteral("/bin")).isSymLink())
+            QSKIP("/bin is a folder on this system, not the link to /usr/bin.");
+        QVERIFY(isSystemLink(QStringLiteral("/bin")));
+        QVERIFY(!isSystemLink(QStringLiteral("/usr/bin"))); // a folder
+#endif
     }
 
     void junctionPointsAtTargetAndRemovesOnlyTheLink()
@@ -653,7 +685,14 @@ private slots:
         ProcessSpec spec;
         spec.program = fwtest::helperPath();
         spec.arguments = {QStringLiteral("spawn-tick"), QStringLiteral("40"), QDir::toNativeSeparators(ticks)};
-        spec.timeout = std::chrono::milliseconds(4000);
+#ifdef Q_OS_MACOS
+        // A Mac checks a program it has not run before (and what it starts):
+        // on GitHub's Apple Silicon runners the work alone took over 4 s.
+        constexpr int kTimeoutMs = 7000;
+#else
+        constexpr int kTimeoutMs = 4000;
+#endif
+        spec.timeout = std::chrono::milliseconds(kTimeoutMs);
         CancellationSource cs;
         std::atomic<int> last{0};
         std::atomic<int> before{-1}, after{-1};
@@ -667,7 +706,7 @@ private slots:
             std::this_thread::sleep_for(std::chrono::milliseconds(400)); // lines already in the pipe arrive
             before = last.load();
             grandBefore = QFileInfo(ticks).size();
-            std::this_thread::sleep_for(std::chrono::milliseconds(4500));
+            std::this_thread::sleep_for(std::chrono::milliseconds(kTimeoutMs + 500)); // longer than the timeout
             after = last.load();
             grandAfter = QFileInfo(ticks).size();
             cs.resume();

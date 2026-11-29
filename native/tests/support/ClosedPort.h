@@ -10,20 +10,51 @@
 #include <QHostAddress>
 #include <QTcpSocket>
 
+#include <memory>
+#include <vector>
+
 namespace fwtest {
 
 class ClosedPort {
 public:
-    ClosedPort() { m_bound = m_socket.bind(QHostAddress::LocalHost, 0, QAbstractSocket::DontShareAddress); }
+    ClosedPort()
+    {
+        m_bound = m_socket->bind(QHostAddress::LocalHost, 0, QAbstractSocket::DontShareAddress);
+#ifdef Q_OS_MACOS
+        // GitHub's Apple Silicon Macs connected to some ports held this way
+        // (the services tests saw a payload, a kernel log and a DPI
+        // connection succeed). A port is kept once a connection to it is
+        // refused; one that answers stays bound until another is found, so
+        // the system does not hand it out again meanwhile.
+        std::vector<std::unique_ptr<QTcpSocket>> answering;
+        for (int attempt = 0; m_bound && attempt < 8 && !refuses(port()); ++attempt) {
+            answering.push_back(std::move(m_socket));
+            m_socket = std::make_unique<QTcpSocket>();
+            m_bound = m_socket->bind(QHostAddress::LocalHost, 0, QAbstractSocket::DontShareAddress);
+        }
+#endif
+    }
     ClosedPort(const ClosedPort&) = delete;
     ClosedPort& operator=(const ClosedPort&) = delete;
 
     // False when no port could be reserved; port() is then 0.
-    bool isValid() const { return m_bound && m_socket.localPort() != 0; }
-    quint16 port() const { return m_socket.localPort(); }
+    bool isValid() const { return m_bound && m_socket->localPort() != 0; }
+    quint16 port() const { return m_socket->localPort(); }
 
 private:
-    QTcpSocket m_socket;
+#ifdef Q_OS_MACOS
+    static bool refuses(quint16 port)
+    {
+        QTcpSocket probe;
+        probe.connectToHost(QHostAddress::LocalHost, port);
+        const bool connected = probe.waitForConnected(2000);
+        const bool refused = !connected && probe.error() == QAbstractSocket::ConnectionRefusedError;
+        probe.abort();
+        return refused;
+    }
+#endif
+
+    std::unique_ptr<QTcpSocket> m_socket = std::make_unique<QTcpSocket>();
     bool m_bound = false;
 };
 

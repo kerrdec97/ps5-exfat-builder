@@ -111,4 +111,13 @@ QString hostNameKey(const QString& name)
     return key;
 }
 
+QString hostArchiveName(QString name)
+{
+#ifdef Q_OS_MACOS
+    if (!name.isNormalized(QString::NormalizationForm_C))
+        name = name.normalized(QString::NormalizationForm_C);
+#endif
+    return name;
+}
+
 } // namespace fw

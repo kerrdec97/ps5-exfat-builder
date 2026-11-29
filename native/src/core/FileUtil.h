@@ -98,7 +98,7 @@ private:
 // for a file) answer a rename to another drive, or of a file held open, by
 // copying it: uninterruptibly, straight under the new name, and as much space
 // again. Never replaces `to`; a change of case only ("game.exfat" →
-// "Game.exfat") renames the file itself on Windows. False when the rename is
+// "Game.exfat") renames the file itself on Windows and macOS. False when the rename is
 // not possible; `why` (optional) then holds the system's reason, for the log.
 // `attempts` (Windows) is how often a held file is tried, 100 ms apart: about
 // 1 s by default; fewer where the user waits for each refusal (the UI thread).

@@ -588,7 +588,9 @@ Status Reader::open(const QString& path)
         if (pos + 46 + nameLen + extraLen + commentLen > cd.size())
             return corrupt(QStringLiteral("truncated central directory entry"));
         const QByteArray rawName = cd.mid(pos + 46, nameLen);
-        e.name = decodeName(rawName, flags & kFlagUtf8);
+        // A ZIP made by the Mac's Finder stores its names decomposed (NFD):
+        // on macOS they take the form the disk gives back (hostArchiveName).
+        e.name = hostArchiveName(decodeName(rawName, flags & kFlagUtf8));
         e.encrypted = flags & kFlagEncrypted;
         // Some writers (Compress-Archive of Windows PowerShell 5, old .NET)
         // store '\' as the separator; everything here expects '/'.

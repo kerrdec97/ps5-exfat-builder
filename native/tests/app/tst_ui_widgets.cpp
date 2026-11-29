@@ -1650,13 +1650,22 @@ private slots:
         QSignalSpy finished(s, &Sheet::finished);
         s->open();
         QCoreApplication::processEvents();
+#ifndef Q_OS_MACOS
+        // macOS gives a button the keyboard only with Full Keyboard Access
+        // on (off as it comes, and on the test machines): there Close is
+        // checked below as the button Enter presses.
         QTRY_VERIFY(close->hasFocus());
+#endif
         QVERIFY(close->property("variant").toString() != QLatin1String("primary"));
         QVERIFY(more->mapTo(s, QPoint(0, 0)).x() < close->mapTo(s, QPoint(0, 0)).x());
         more->click();
         QVERIFY(s->isOpen());
         QCOMPARE(finished.count(), 0);
+#ifdef Q_OS_MACOS
+        QTest::keyClick(s, Qt::Key_Return);
+#else
         QTest::keyClick(close, Qt::Key_Escape);
+#endif
         QTRY_COMPARE(finished.count(), 1);
         QCOMPARE(finished.first().first().toInt(), 1);
     }
