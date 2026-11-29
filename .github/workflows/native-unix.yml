@@ -143,6 +143,17 @@ jobs:
             ctest --test-dir build --timeout 900 --rerun-failed --output-on-failure 2>&1 | tee ci-out/ctest-failed.txt
             grep -E '^FAIL!|^   Loc:|^   Actual|^   Expected|\*\*\*(Failed|Timeout|Exception)|Segmentation|QFATAL' ci-out/ctest-failed.txt | head -60 \
               | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+            # GitHub shows ten annotations per step: the job summary (on the
+            # run's page, no sign-in needed) gets every failing test and line.
+            {
+              echo "### Failing tests (${{ matrix.name }})"
+              echo '```'
+              grep -E '\*\*\*(Failed|Timeout|Exception|Not Run)' ci-out/ctest.txt | sed -E 's/^ *[0-9]+\/[0-9]+ //'
+              echo '```'
+              echo '```'
+              grep -E '^FAIL!|^XPASS|^   Loc:|^   Actual|^   Expected|^QFATAL|Segmentation|Subprocess aborted' ci-out/ctest-failed.txt | cut -c1-400 | head -400
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           exit $code
 

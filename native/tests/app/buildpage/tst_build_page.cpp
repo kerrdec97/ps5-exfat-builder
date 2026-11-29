@@ -250,7 +250,7 @@ private slots:
         qunsetenv("SCE_PROSPERO_PUBTOOLS");
         const QString sysTemp = path(QStringLiteral("sys-temp")), programData = path(QStringLiteral("program-data"));
         QVERIFY(QDir().mkpath(sysTemp) && QDir().mkpath(programData));
-        for (const char* name : {"TMP", "TEMP"})
+        for (const char* name : {"TMP", "TEMP", "TMPDIR"}) // TMPDIR: Linux and macOS
             qputenv(name, QDir::toNativeSeparators(sysTemp).toLocal8Bit());
         qputenv("ProgramData", QDir::toNativeSeparators(programData).toLocal8Bit());
         QCOMPARE(QFileInfo(QDir::tempPath()), QFileInfo(sysTemp));
