@@ -35,7 +35,7 @@ verify and send them to your console — from one app, in one download.**
 | **DLC** | Turn DLC lists (`dlc_emu.ini` and other DLC INIs) and DLC `.pkg` files into installable PS5 DLC packages, retarget them to another region's game, and save updated INIs (needs your own fpkg-cli). |
 | **Image tools** | Open an image to **extract** it (packed games come out as plain files; an image inside an .ffpfsc is read straight through), **verify** it (or compare it with a folder), **convert** between exFAT, FFPKG, FFPFSC and FFPFS, or **edit** it (add, replace, rename, delete files). |
 | **PS5 connect** | A real FTP file manager with a transfer queue, payload sender, kernel log and crash-dump capture, **ShadowMount+ 1.7** configuration (new format, safe-to-unplug), Fakelib manager, autoloader, AMPR index, Y2JB tools (firmware → YouTube version table, one-click install from your own YouTube packages) and package install. |
-| **Library** | Your dumps and images in a cover-art grid: formats at a glance, bulk build, backport, rename. |
+| **Library** | Your dumps and images in a cover-art grid: formats at a glance, bulk build, backport, rename. **Check dump** says what is missing, damaged or left over; **Repair…** then cleans it in one go after one confirmation: junk to the Recycle Bin, the originals put back from the app's own backup, a backport for your firmware, and the dump checked again, ready to build. |
 | **Queue** | Everything runs in a queue you can pause, reorder, cancel and retry while you keep working. The page you start a job from turns into its monitor: every stage with its time, a live progress bar, speed and time left, and the job's log as it is written. |
 
 <p align="center">
