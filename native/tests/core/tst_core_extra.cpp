@@ -257,6 +257,31 @@ private slots:
         QVERIFY(json::parse(QByteArray(600, '[') + QByteArray(600, ']')).ok() == false); // depth limit
     }
 
+    // The links the system owns above the user's folders (/var on macOS,
+    // /bin on Linux) are told from a link the user made; Windows has none.
+    void systemLinksAreToldFromTheUsersOwn()
+    {
+        const QString target = m_root.filePath(QStringLiteral("system-link-target"));
+        QVERIFY(QDir().mkpath(target));
+        const QString link = m_root.filePath(QStringLiteral("users-link"));
+        auto st = createDirectoryJunction(link, target);
+        QVERIFY2(st.ok(), st.ok() ? "" : qPrintable(st.error().toLogString()));
+        JunctionGuard guard(link);
+        QVERIFY(isLinkOrReparsePoint(link));
+        QVERIFY(!isSystemLink(link)); // made by this user, not by the administrator
+        QVERIFY(!isSystemLink(target));
+        QVERIFY(!isSystemLink(m_root.filePath(QStringLiteral("no-such-entry"))));
+#if defined(Q_OS_MACOS)
+        for (const char* p : {"/var", "/tmp", "/etc"})
+            QVERIFY2(isSystemLink(QString::fromLatin1(p)), p);
+#elif defined(Q_OS_LINUX)
+        if (!QFileInfo(QStringLiteral("/bin")).isSymLink())
+            QSKIP("/bin is a folder on this system, not the link to /usr/bin.");
+        QVERIFY(isSystemLink(QStringLiteral("/bin")));
+        QVERIFY(!isSystemLink(QStringLiteral("/usr/bin"))); // a folder
+#endif
+    }
+
     void junctionPointsAtTargetAndRemovesOnlyTheLink()
     {
         const QString target = m_root.filePath(QStringLiteral("Trò chơi ÄÖ/sub"));

@@ -16,7 +16,9 @@ namespace fw::gameinfo {
 
 namespace {
 
-#ifdef Q_OS_WIN
+// NTFS, and APFS / HFS+ as macOS formats them, ignore letter case: a
+// proposal that differs only so is the folder itself (already named).
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
 #else
 constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;

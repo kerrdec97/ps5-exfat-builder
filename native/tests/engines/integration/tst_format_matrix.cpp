@@ -89,7 +89,12 @@ const Known kKnown[] = {
     // libarchive's 7z reader turns names into Unicode NFC (archive_string.c
     // setup_converter: SCONV_NORMALIZATION_C for UTF-16 names on every system
     // but macOS): a file whose name has a combining mark comes out renamed.
+    // On macOS the app does the same (hostArchiveName), and there the disk
+    // gives every name back in NFC: the game folder already reads so, and
+    // the row passes.
+#ifndef Q_OS_MACOS
     {"roundTrip:[^:]+/7z/unicode:compare", "F-MX-01 7z names are normalised to NFC"},
+#endif
     // image.convert (repack) extracts to this drive first: names it cannot
     // store are renamed ("LEVEL1.BIN (2)") and the new image is "Verified"
     // with names the source image does not have; only a warning says so.

@@ -9,6 +9,7 @@
 #include "core/ArchiveReader.h"
 #include "core/ArchiveSource.h"
 #include "core/FileUtil.h"
+#include "core/PathSafety.h"
 #include "core/Zip.h"
 #include "support/TestSupport.h"
 
@@ -1468,6 +1469,62 @@ private slots:
                 if (e.type == fwa::ArchiveEntry::Type::File)
                     QVERIFY2(QFileInfo(out + u'/' + e.name).isFile(), qPrintable(e.name));
         }
+    }
+
+    // A name with a combining mark (decomposed, NFD) comes out of a 7z in
+    // NFC on every system (libarchive does it on Windows and Linux, the app on
+    // macOS, F-MX-01 in tst_format_matrix), and out of a ZIP in NFC on macOS,
+    // whose disk gives every name back so, and as stored elsewhere. An image
+    // streamed from the archive then has the names of the unpacked folder.
+    void decomposedNamesTakeTheHostsForm()
+    {
+        // "café デ.bin" with the accent and the dakuten as combining marks
+        const QString nfd = QString::fromUtf8("data/cafe\xcc\x81 \xe3\x83\x86\xe3\x82\x99.bin");
+        const QString nfc = nfd.normalized(QString::NormalizationForm_C);
+        QVERIFY(nfc != nfd);
+        QCOMPARE(hostArchiveName(QStringLiteral("plain/ascii.bin")), QStringLiteral("plain/ascii.bin"));
+#ifdef Q_OS_MACOS
+        QCOMPARE(hostArchiveName(nfd), nfc);
+        const QString fromZip = nfc;
+#else
+        QCOMPARE(hostArchiveName(nfd), nfd);
+        const QString fromZip = nfd;
+#endif
+        const auto namesIn = [](const QString& archive) {
+            QStringList names;
+            auto listing = fwa::listArchive(archive);
+            if (listing.ok())
+                for (const fwa::ArchiveEntry& e : listing->entries)
+                    names << e.name;
+            return names;
+        };
+        const QString seven = fresh(QStringLiteral("nfd.7z"));
+        QVERIFY(write7z(seven, {file(QStringLiteral("eboot.bin"), "e"), file(nfd, "x")}, "store"));
+        QVERIFY2(namesIn(seven).contains(nfc), qPrintable(namesIn(seven).join(u'|')));
+        const QString z = fresh(QStringLiteral("nfd.zip"));
+        {
+            zip::Writer w;
+            QVERIFY(w.open(z).ok());
+            QVERIFY(w.addData(QStringLiteral("eboot.bin"), "e").ok());
+            QVERIFY(w.addData(nfd, "x").ok());
+            QVERIFY(w.finish().ok());
+        }
+        zip::Reader r;
+        QVERIFY(r.open(z).ok());
+        QStringList zipNames;
+        for (const zip::Entry& e : r.entries())
+            zipNames << e.name;
+        QVERIFY2(zipNames.contains(fromZip), qPrintable(zipNames.join(u'|')));
+        // Read back by the name it is listed under.
+        const zip::Entry* entry = r.find(fromZip);
+        QVERIFY(entry);
+        auto data = r.readAll(*entry);
+        QVERIFY2(data.ok(), data.ok() ? "" : qPrintable(data.error().toLogString()));
+        QCOMPARE(data.value(), QByteArray("x"));
+        bool within = false;
+        auto seventh = fwa::readArchiveFile(fwa::listArchive(seven).value(), nfc, 1024, fwa::ReadBudget{}, &within);
+        QVERIFY2(seventh.ok() && within, seventh.ok() ? "" : qPrintable(seventh.error().toLogString()));
+        QCOMPARE(seventh.value(), QByteArray("x"));
     }
 
     // A multi-part RAR is read from its first part; any other part says

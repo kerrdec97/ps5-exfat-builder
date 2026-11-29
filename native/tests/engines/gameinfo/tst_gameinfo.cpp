@@ -900,7 +900,7 @@ private slots:
         QCOMPARE(byName(*plan, QStringLiteral("ppsa05555")).proposedName, QStringLiteral("PPSA05555"));
         QCOMPARE(byName(*plan, QStringLiteral("ppsa05555")).confidence, QStringLiteral("yellow"));
         // Only the case differs: where paths ignore case that is the folder itself, not a taken name.
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         QCOMPARE(byName(*plan, QStringLiteral("ppsa05555")).status, RenameStatus::AlreadyNamed);
 #else
         QCOMPARE(byName(*plan, QStringLiteral("ppsa05555")).status, RenameStatus::Ready);
@@ -950,7 +950,7 @@ private slots:
     }
 
     // A proposal that differs from the folder's name in case only. Where paths
-    // ignore case (Windows) the folder counts as named already and keeps its
+    // ignore case (Windows, macOS) the folder counts as named already and keeps its
     // spelling; elsewhere it is an ordinary rename. Either way nothing is lost
     // and the result says what happened.
     void renameWithACaseOnlyDifference()
@@ -968,7 +968,7 @@ private slots:
         QVERIFY(run.ok());
         QCOMPARE(run->failed, 0);
         QCOMPARE(int(run->items.size()), 1);
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
         QCOMPARE(plan->front().status, RenameStatus::AlreadyNamed);
         QCOMPARE(run->items.front().status, RenameStatus::AlreadyNamed);
         QCOMPARE(run->renamed, 0);

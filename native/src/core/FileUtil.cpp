@@ -1,6 +1,7 @@
 #include "core/FileUtil.h"
 
 #include "core/Log.h"
+#include "core/PathSafety.h"
 #include "core/Paths.h"
 #include "core/Tr.h"
 
@@ -27,6 +28,7 @@
 #endif
 #ifdef Q_OS_MACOS
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #endif
@@ -245,6 +247,22 @@ bool existsOrLink(const QString& path)
     const QFileInfo fi(path);
     return fi.exists() || fi.isSymLink();
 }
+
+#ifdef Q_OS_MACOS
+// True when `to` names the very file (or folder) `from` names under another
+// spelling: the paths differ only in letter case or Unicode normalisation,
+// and both lead to one entry of one drive (not two hard links of a file,
+// which rename() would leave as they are).
+bool isSameFileSpelledOtherwise(const QString& from, const QString& to)
+{
+    const QString a = QDir::cleanPath(QFileInfo(from).absoluteFilePath()), b = QDir::cleanPath(QFileInfo(to).absoluteFilePath());
+    if (a == b || hostNameKey(a) != hostNameKey(b))
+        return false;
+    struct stat sa {}, sb {};
+    return ::lstat(QFile::encodeName(a).constData(), &sa) == 0 && ::lstat(QFile::encodeName(b).constData(), &sb) == 0
+        && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
+}
+#endif
 } // namespace
 
 QString PartFile::partPathFor(const QString& finalPath)
@@ -378,6 +396,20 @@ bool renameWithoutCopying(const QString& from, const QString& to, QString* why, 
     const bool caseOnly = a != b && a.compare(b, Qt::CaseInsensitive) == 0;
 #else
     const bool caseOnly = false;
+#endif
+#ifdef Q_OS_MACOS
+    // The same on a Mac drive, which ignores letter case (and Unicode
+    // normalisation) as macOS formats it: `to` is then `from` itself, the
+    // same file under another spelling, and rename() changes only the
+    // spelling. A case-sensitive drive has another file there (or none),
+    // which is never replaced.
+    if (isSameFileSpelledOtherwise(from, to)) {
+        const bool renamed = ::rename(QFile::encodeName(from).constData(), QFile::encodeName(to).constData()) == 0;
+        if (why)
+            *why = renamed ? QString()
+                           : QStringLiteral("rename failed: %1 -> %2 (%3)").arg(from, to, QString::fromLocal8Bit(std::strerror(errno)));
+        return renamed;
+    }
 #endif
     const bool ok = (caseOnly || !existsOrLink(to)) && renameWithoutCopy(from, to, reason, attempts);
     if (why)

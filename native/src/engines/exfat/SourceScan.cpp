@@ -58,6 +58,21 @@ bool ExcludeMatcher::excludesDir(const QString& name, const QString& rel) const
     return anyMatch(m_dirName, name) || anyMatch(m_dirPath, rel);
 }
 
+// Whether the listed entry `fi` (called `name`) is a hidden file. Outside
+// Windows a leading dot hides it. Qt on macOS answers isHidden() from the
+// UF_HIDDEN flag alone once the entry's other details have been read (the
+// stat() marks the attribute known and the leading dot is no longer looked
+// at), so the dot is checked here.
+static bool isHiddenEntry(const QFileInfo& fi, const QString& name)
+{
+#ifdef Q_OS_WIN
+    Q_UNUSED(name);
+    return fi.isHidden();
+#else
+    return name.startsWith(u'.') || fi.isHidden();
+#endif
+}
+
 #ifdef Q_OS_WIN
 namespace {
 
@@ -341,7 +356,7 @@ Result<SourceTree> scanSource(const QString& rootPath, const ScanRules& rules, c
                         continue;
                     }
                 }
-            } else if (excludedFile(name, rel, fi.isHidden())) {
+            } else if (excludedFile(name, rel, isHiddenEntry(fi, name))) {
                 continue;
             }
 

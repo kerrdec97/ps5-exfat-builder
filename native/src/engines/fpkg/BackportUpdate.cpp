@@ -62,11 +62,13 @@ bool within(const QString& a, const QString& b)
 bool overlaps(const QString& a, const QString& b) { return within(a, b) || within(b, a); }
 
 // "A junction or symbolic link is unsupported here: <element>" for the path or any parent.
+// The system's own links above the user's folders are not refused (macOS
+// leads /var, /tmp and /etc to /private/..., isSystemLink).
 Status ensureNoLinks(const QString& path)
 {
     QString p = full(path);
     while (!p.isEmpty()) {
-        if (QFileInfo::exists(p) && isLinkOrReparsePoint(p))
+        if (QFileInfo::exists(p) && isLinkOrReparsePoint(p) && !isSystemLink(p))
             return Error(ErrorCode::Unsupported,
                          QStringLiteral("A junction or symbolic link is unsupported here: %1").arg(native(p)));
         const QString parent = QFileInfo(p).path();

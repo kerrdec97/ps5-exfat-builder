@@ -106,7 +106,8 @@ Error nameTooLong(const QString& archive, const QString& name)
 }
 
 // "./a\b/" -> "a/b". Archives written on Windows may use '\'; the ZIP reader
-// treats it as a separator on every host as well.
+// treats it as a separator on every host as well. On macOS the name also
+// takes Unicode NFC (hostArchiveName), as the Mac's disk gives names back.
 QString normalisedName(QString n)
 {
     n.replace(u'\\', u'/');
@@ -114,7 +115,7 @@ QString normalisedName(QString n)
         n.remove(0, 2);
     while (n.endsWith(u'/'))
         n.chop(1);
-    return n;
+    return hostArchiveName(std::move(n));
 }
 
 bool decodeUtf8(const char* bytes, qsizetype len, QString& out)

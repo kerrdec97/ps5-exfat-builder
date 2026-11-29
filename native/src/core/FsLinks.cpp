@@ -10,6 +10,7 @@
 #include <cstring>
 
 #ifndef Q_OS_WIN
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #ifdef Q_OS_WIN
@@ -57,6 +58,18 @@ bool isLinkOrReparsePoint(const QString& path)
     return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT);
 #else
     return QFileInfo(path).isSymLink();
+#endif
+}
+
+bool isSystemLink(const QString& path)
+{
+#ifdef Q_OS_WIN
+    Q_UNUSED(path);
+    return false;
+#else
+    struct stat st;
+    const QByteArray p = QFile::encodeName(QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
+    return ::lstat(p.constData(), &st) == 0 && S_ISLNK(st.st_mode) && st.st_uid == 0;
 #endif
 }
 
