@@ -22,7 +22,8 @@ formats (GP5, scenario and `param.json`) are checked against goldens written by 
 | `ContentNaming.h/.cpp` | Content ID rules, `ContentVersion` (parse, compare, next, name component), package and companion names, `name (n).pkg` |
 | `ParamJson.h/.cpp` | tolerant `param.json` reading, the patch (DRM, versionFileUri, attribute3, required firmware, version, title), package size class, Python-style serialisation |
 | `DumpRules.h/.cpp` | OS junk, SDK-generated files, AMPR / DLC-emulator / dump leftovers, the Publishing Tools path rule, `dlc_emu.ini` parser |
-| `SourceScanner.h/.cpp` | the walk (case-folded order, exclusions with reasons, empty folders, path-rule list, links rejected), update overlay (source over base) |
+| `SourceScanner.h/.cpp` | the walk (case-folded order, exclusions with reasons, empty folders, path-rule list, links rejected), update overlay (source over base), mounts (another folder walked in place as a root folder: DLC folders, #95) |
+| `DlcInclude.h/.cpp` | DLC folders packed with an App build (#95): reading their `param.json`, the checks, the `addcont<N>` numbering, the packaged `dlc_emu.ini` |
 | `PlayGo.h/.cpp` | 31 PlayGo languages, scenario-file rules and default object, layouts A/B/C, language payloads and fillers, `playgo-chunk.dat` / FICM / FLT parsing, the PS5 flat-path hash |
 | `InputRepair.h/.cpp` | PNG colour types, DDS → PNG plan, PS4 → PS5 SELF signature copy, UCP digest check and repair |
 | `Gp5.h/.cpp` | ElementTree-compatible XML writer, the GP5 model and writer, reader for `.gp5` sources |
@@ -43,7 +44,7 @@ formats (GP5, scenario and `param.json`) are checked against goldens written by 
 
 | Kind | JSON parameters | Phases (weight) |
 |---|---|---|
-| `fpkg.build` | `source` (folder, `.gp5`, an image with a registered stager, or an archived dump `.zip` / `.7z` / `.rar`, unpacked into the job's temporary folder first, #37), `output`?, `titleAllLanguages`? (bool, default true, #94), `basePackage`?, `baseFolder`?, `exactSource`? (bool), `updateOutput`? (`both` \| `update` \| `full`, default `both`), `contentId`? (must equal `param.json`), `contentVersion`?, `title`? | Preparing the source 8 · Planning 0.5 · Writing project files 0.5 · Pre-reading files 3 · Packing 90 · Checking the package 1 · Verifying with img_verify 8 · Computing SHA-256 6; a stage the build skips takes no share (pre-scan off, img_verify off, no SHA-256) |
+| `fpkg.build` | `source` (folder, `.gp5`, an image with a registered stager, or an archived dump `.zip` / `.7z` / `.rar`, unpacked into the job's temporary folder first, #37), `output`?, `titleAllLanguages`? (bool, default true, #94), `basePackage`?, `baseFolder`?, `exactSource`? (bool), `updateOutput`? (`both` \| `update` \| `full`, default `both`), `contentId`? (must equal `param.json`), `contentVersion`?, `title`?, `dlcFolders`? (list of folders, App builds only, #95) | Preparing the source 8 · Planning 0.5 · Writing project files 0.5 · Pre-reading files 3 · Packing 90 · Checking the package 1 · Verifying with img_verify 8 · Computing SHA-256 6; a stage the build skips takes no share (pre-scan off, img_verify off, no SHA-256) |
 | `fpkg.addon` | `payloadFolder`, `output`?, `contentId`?, `entitlementKey` (32 hex), `volumeType`? (`prospero_ac`; `prospero_al` is refused) | as `fpkg.build` (no Preparing the source, no Pre-reading files) |
 | `fpkg.backport` | `package`? (the base; empty with `buildBase`), `game`? (the base's game folder; required with `buildBase`), `backport4xx`?, `backport5xx`? (folder or `.zip`, at least one), `version`? (default: base + 1 in the last group), `output`?, `buildBase`? (bool) | Checking the inputs 2 · [Building the base package 40] · Checking the base package 10 · Building the 4.xx update 40 · Building the 5.xx+ update 40 |
 | `fpkg.verify` | `package`, `passcode`? (default `fpkg.passcode`), `integrity`? (default true) | Checking the header 1 · Verifying with img_verify 99 |
@@ -52,8 +53,8 @@ formats (GP5, scenario and `param.json`) are checked against goldens written by 
 `output` defaults to `storage.defaultOutputFolder`, else `<source>-pkg` next to the source (for a `.gp5`, next to its
 folder). A job's `fpkg.*` settings come from its snapshot, so the UI passes the user's answer to the conflict dialog as
 the per-job override `fpkg.outputConflict` (a queue job cannot ask). `busyPaths()` of a build names the source, the
-base package and folder, and the output (the named one, else `<source>-pkg`), so the queue never runs two jobs on
-the same files.
+base package and folder, the DLC folders, and the output (the named one, else `<source>-pkg`), so the queue never
+runs two jobs on the same files.
 
 **Pause.** The tools cannot reach a checkpoint, so while the job's token is paused `runPubTool` suspends the tool and
 every process it started (Windows: a nested job object lists the tree, the processes are suspended and later resumed
@@ -187,6 +188,26 @@ control on the running job).
   into every `localizedParameters.<lang>.titleName`, not only the default language's. Only a real rename counts:
   the default language must have had a title of its own that differs (a fallback the page shows is no rename). Off:
   the default language only, as the reference toolkit does, and the log names the languages that keep their own title.
+* DLC folders (GitHub #95, Build page › Package › **DLC to include**, App builds): `dlcFolders` names folders that
+  each hold one DLC's extracted content with its own `sce_sys/param.json` (as Image tools extracts a DLC `.pkg`).
+  Each is packed as the next free `addcont<N>` after every `addcont<N>` the game has (a root folder or file of that
+  name, or a `mount_point` of its `dlc_emu.ini`; at most `addcont99`, dlc_emu's 15-character limit), read in place
+  (`ScanOptions::mounts`: the folder is walked with the rules a folder of that name inside the game gets, so the
+  result equals copying it into the game; nothing is copied or linked). The packaged `dlc_emu.ini` is a generated
+  input in `.gp5-assets/<stem>/dlc_emu.ini`: the game's own bytes unchanged, then one entry per DLC in the DLC
+  emulator editor's format (`[PSAC]`, `content_id`, `download_status=INSTALLED`, `mount_point=/app0/addcont<N>`,
+  a blank line between entries, the game file's line ending, CRLF for a new file); at most 32 KiB. The game folder
+  and the DLC folders are never written. `validate()` refuses (a game folder fully; an image or archive once it is
+  staged): a folder without `sce_sys/param.json` or without a valid Content ID, a folder twice or two nested, two
+  folders with one Content ID, the game's own Content ID, a Content ID the game's `dlc_emu.ini` already lists, a DLC
+  folder inside the game folder (it is packed with the game already) or containing it, the output inside a DLC folder,
+  no `libSceAppContent.sprx`/`.prx` in `fakelib`/`fakelib2` (the message points to the Backport tab's Add DLC, which
+  adds the dlc_emu libraries, or the dump's own files), `fpkg.keepDlcEmulator` off for the job (a conflict that is
+  reported, never overridden), updates and `.gp5` projects. A DLC whose title ID is not the game's is a warning. The
+  `01-create-gp5.log` has a `dlc=` line and a `dlc folder:` line per DLC, and the existing `dlc_emu.ini: <id> mounts
+  addcont<N> (<files>, <size>); packaged with the game` line names them; the job log says where each DLC went, and
+  the outcome's `details.dlc` lists them. The free-space checks count the DLC bytes (they are in the plan's data).
+  Images (exFAT, FFPKG, PFS) do not take DLC folders: their builders have no such staging step.
 * Add-ons: `prospero_ac` project with the entitlement key and no `chunk_info`; the add-on's own `param.json` is packaged
   unchanged; `prospero_al` refused. `addonsFromDlcEmu(gameFolder)` lists `dlc_emu.ini` entries for the dialog.
 * Two builds of the same Content ID into the same folder never pack at the same time (the second waits).
@@ -227,7 +248,8 @@ control on the running job).
   from LibProsperoPkg (`ProsperoPs5FlatPathTable.HashBytes`, Copyright (C) 2026 SvenGDK, GPL-3.0-or-later,
   github.com/drakmor/LibProsperoPKG) and checked against a second port in `make_goldens.py`.
 * UCP layout and digest coverage (format facts from LibProsperoPkg `ProsperoUcp`, GPL-3.0-or-later).
-* Console results of every PlayGo, empty-folder and DLC-mount rule; `prospero_ac` add-ons.
+* Console results of every PlayGo, empty-folder and DLC-mount rule; `prospero_ac` add-ons; whether a game sees a DLC
+  packed from a DLC folder (#95) through dlc_emu.
 
 ## Tests
 
@@ -238,8 +260,11 @@ control on the running job).
   vectors, GP5 escaping, goldens for layouts A/B/C + scenario + `param.json`, planning errors, PNG/DDS/SELF/UCP,
   output parser across random chunk splits, header check, conflict policies, all-or-nothing placement of several
   outputs (a rename that fails while setting aside, while placing the second output, or always), case-only name
-  clashes in the scanner, settings and legacy keys, toolchain lookup and probes, stagers.
+  clashes in the scanner, settings and legacy keys, toolchain lookup and probes, stagers, scanner mounts and the
+  `dlc_emu.ini` entries DLC folders add (#95).
 * `tst_fpkg_build` — jobs end to end against the stand-in: full build (argv, TEMP/TMP, cwd, logs, cleanup, progress),
+  DLC folders (#95: packed as `addcont<N>` from their own folders, the packaged `dlc_emu.ini`, the user's folders
+  unchanged byte for byte, numbering after the game's `addcont`, every refusal in `validate()`, an image source),
   project contents and compression level, stock/`[Error]`/crash/no-output failures (the `0xC0000135`/`0xC000007B`
   rows exist only on Windows, where the stand-in can return such exit codes), bar
   variants, `img_verify` failure, conflict policies, a placement failure keeps the new package(s) and the old ones
