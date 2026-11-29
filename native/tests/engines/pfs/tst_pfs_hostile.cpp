@@ -212,7 +212,11 @@ private slots:
         QCOMPARE(hostEntryName(QStringLiteral("a:b")), QStringLiteral("a_b"));
         QCOMPARE(hostEntryName(QStringLiteral("CON")), win ? QStringLiteral("_CON") : QStringLiteral("CON"));
         QCOMPARE(hostEntryName(QStringLiteral("end.")), win ? QStringLiteral("end") : QStringLiteral("end."));
+#ifdef Q_OS_MACOS
+        QCOMPARE(hostNameKey(QStringLiteral("Ab")), QStringLiteral("ab")); // case and normalisation folded
+#else
         QCOMPARE(hostNameKey(QStringLiteral("Ab")), win ? QStringLiteral("AB") : QStringLiteral("Ab"));
+#endif
         for (const char* n : {"", ".", "..", " . ", "a/b", "a\\b", "x:y", "\x1f", "CON", "com1.txt", "end. "})
             QVERIFY2(isSafeEntryName(hostEntryName(QString::fromLatin1(n))), n);
     }
@@ -539,15 +543,20 @@ private slots:
         const QString out = tmp.filePath(QStringLiteral("x"));
         auto er = extractImage(image, out, ExtractOptions{true, false, 0}, CancellationToken());
         QVERIFY2(er.ok(), er.ok() ? "" : qPrintable(er.error().toLogString()));
-        const bool windows = hostUsesWindowsNames();
+        // Windows, and macOS as it comes, ignore letter case (hostNameKey).
+#ifdef Q_OS_MACOS
+        const bool foldsCase = true;
+#else
+        const bool foldsCase = hostUsesWindowsNames();
+#endif
         QCOMPARE(pfstest::readAll(out + QStringLiteral("/data/A.BIN.FW.PART")), QByteArray("named like a working file"));
-        QCOMPARE(pfstest::readAll(out + (windows ? QStringLiteral("/data/a.bin (2)") : QStringLiteral("/data/a.bin"))),
+        QCOMPARE(pfstest::readAll(out + (foldsCase ? QStringLiteral("/data/a.bin (2)") : QStringLiteral("/data/a.bin"))),
                  QByteArray("level data"));
         QCOMPARE(pfstest::readAll(out + QStringLiteral("/data/b.bin")), QByteArray("more data"));
         QCOMPARE(pfstest::readAll(out + QStringLiteral("/data/b.bin.fw.part")), QByteArray("named like one too"));
         QCOMPARE(er->files, qint64(5));
         QCOMPARE(listTree(out).size(), 6); // data and the five files
-        QCOMPARE(er->renamed.join(u'\n').contains(QStringLiteral("data/a.bin → a.bin (2)")), windows);
+        QCOMPARE(er->renamed.join(u'\n').contains(QStringLiteral("data/a.bin → a.bin (2)")), foldsCase);
     }
 
     // A folder of the image called like a file's working name is never taken

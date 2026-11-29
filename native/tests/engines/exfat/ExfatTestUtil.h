@@ -188,6 +188,23 @@ inline QMap<QString, qint64> listing(const QString& root)
     return out;
 }
 
+// Copies the file `from` to the new file `to`, with its permissions. Not
+// QFile::copy(): on macOS (no O_TMPFILE) that writes "<to>.XXXXXX" first,
+// which a 255-byte name such as makeSampleTree()'s has no room for.
+inline bool copyFile(const QString& from, const QString& to)
+{
+    QFile in(from), out(to);
+    if (QFileInfo::exists(to) || !in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return false;
+    QByteArray block;
+    while (!in.atEnd()) {
+        block = in.read(1 << 20);
+        if (block.isEmpty() || out.write(block) != block.size())
+            return false;
+    }
+    return in.error() == QFileDevice::NoError && out.setPermissions(in.permissions());
+}
+
 // Copies the folder `from` (files and sub-folders) to the new folder `to`.
 inline bool copyTree(const QString& from, const QString& to)
 {
@@ -202,7 +219,7 @@ inline bool copyTree(const QString& from, const QString& to)
         if (it.fileInfo().isDir()) {
             if (!QDir().mkpath(dst))
                 return false;
-        } else if (!QDir().mkpath(QFileInfo(dst).absolutePath()) || !QFile::copy(it.filePath(), dst)) {
+        } else if (!QDir().mkpath(QFileInfo(dst).absolutePath()) || !copyFile(it.filePath(), dst)) {
             return false;
         }
     }
@@ -224,7 +241,7 @@ inline QString keepForCrossCheck(const char* variable, const QString& name, cons
     const QString dir = QDir(base).filePath(name);
     if (QFileInfo::exists(dir) && !(QFileInfo(dir).isDir() && QDir(dir).isEmpty()))
         return QStringLiteral("%1: %2 already exists; remove it or name another folder").arg(QLatin1String(variable), dir);
-    if (!QDir().mkpath(dir) || !QFile::copy(image, dir + u'/' + imageName) || !copyTree(tree, dir + u'/' + treeName))
+    if (!QDir().mkpath(dir) || !copyFile(image, dir + u'/' + imageName) || !copyTree(tree, dir + u'/' + treeName))
         return QStringLiteral("%1: could not copy the sample to %2").arg(QLatin1String(variable), dir);
     return {};
 }

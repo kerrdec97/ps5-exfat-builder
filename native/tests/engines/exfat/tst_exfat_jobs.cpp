@@ -1076,9 +1076,12 @@ private slots:
     }
 
     // A buffer that cannot be allocated inside a worker thread used to end
-    // the whole app (an exception leaving a std::thread).
+    // the whole app (an exception leaving a std::thread). 4 EiB, more than
+    // any address space: 64 TiB was granted on Intel Macs, which reserve it
+    // without memory behind it, and the zero fill then ran for minutes.
     void workerThreadsReportAllocationFailureAsAnError()
     {
+        constexpr qint64 kUnallocatable = qint64(1) << 62;
         const QString src = makeGame(QStringLiteral("oom"), 5);
         const QString img = path(QStringLiteral("oom.exfat"));
         QVERIFY(m_env.run(kJobBuild, buildParams(src, img)).ok());
@@ -1086,7 +1089,7 @@ private slots:
         VerifyOptions vo;
         vo.full = true;
         vo.threads = 4;
-        vo.bufferBytes = qint64(1) << 46;
+        vo.bufferBytes = kUnallocatable;
         auto v = verifyImageAgainstFolder(img, src, {}, vo, token, nullptr);
         QVERIFY(!v.ok());
         FWTEST_COMPARE_ERROR(v, ErrorCode::Internal);
@@ -1101,7 +1104,7 @@ private slots:
         ExtractOptions eo;
         eo.parallel = true;
         eo.threads = 4;
-        eo.bufferBytes = qint64(1) << 46;
+        eo.bufferBytes = kUnallocatable;
         auto x = extractTree(*reader.value(), tree.value(), dest, eo, token, nullptr);
         QVERIFY(!x.ok());
         FWTEST_COMPARE_ERROR(x, ErrorCode::Internal);

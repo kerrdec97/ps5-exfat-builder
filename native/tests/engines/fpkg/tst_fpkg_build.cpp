@@ -1048,8 +1048,14 @@ private slots:
         QVERIFY(!invocations().isEmpty());
         const QJsonArray samples = invocations().first().value(QStringLiteral("cpuSamples")).toArray();
         QVERIFY(samples.size() >= 3);
+#ifdef Q_OS_MACOS
+        // macOS cannot bind a process to cores: the limit is asked for (the
+        // calls above) and reported as not applied, and the tool keeps every core.
+        QVERIFY(!setProcessCpuLimit(qint64(QCoreApplication::applicationPid()), 1));
+#else
         QVERIFY(std::any_of(samples.begin(), samples.end(), [](const QJsonValue& v) { return v.toInt() == 1; }));
         QCOMPARE(samples.last().toInt(), 2);
+#endif
     }
 
     // Performance mode, the core limit, a live limit and the private TEMP

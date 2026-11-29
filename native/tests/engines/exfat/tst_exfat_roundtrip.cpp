@@ -288,10 +288,16 @@ private slots:
         QVERIFY(writeBytes(src + QStringLiteral("/eboot.bin"), "x"));
         QVERIFY(writeBytes(src + QStringLiteral("/Data.bin"), "1"));
         QVERIFY(writeBytes(src + QStringLiteral("/DATA.BIN"), "2"));
-        auto r = build(src, path(QStringLiteral("bad-names.exfat")));
-        QVERIFY(!r.ok());
-        FWTEST_COMPARE_ERROR(r, ErrorCode::InvalidArgument);
-        QVERIFY2(r.error().message.contains(QStringLiteral("differ only in upper/lower case")), qPrintable(r.error().message));
+        // A drive that ignores letter case (macOS as it comes) keeps one file
+        // of the two: there is nothing to refuse there.
+        if (QDir(src).entryList(QDir::Files).size() == 3) {
+            auto r = build(src, path(QStringLiteral("bad-names.exfat")));
+            QVERIFY(!r.ok());
+            FWTEST_COMPARE_ERROR(r, ErrorCode::InvalidArgument);
+            QVERIFY2(r.error().message.contains(QStringLiteral("differ only in upper/lower case")), qPrintable(r.error().message));
+        } else {
+            QCOMPARE(QDir(src).entryList(QDir::Files).size(), 2);
+        }
 
         const QString src2 = path(QStringLiteral("bad-names2"));
         QVERIFY(writeBytes(src2 + QStringLiteral("/what?.txt"), "1"));

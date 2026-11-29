@@ -207,6 +207,13 @@ private slots:
     // NTFS compares names one character at a time: "ß" is not "SS" there.
     void nameKeyComparesLikeTheFileSystem()
     {
+#ifdef Q_OS_MACOS
+        // APFS as macOS formats it ignores letter case and Unicode normalisation.
+        QCOMPARE(hostNameKey(QStringLiteral("Ab")), QStringLiteral("ab"));
+        QCOMPARE(hostNameKey(QString::fromUtf8("d\xc3\xa9mo")), hostNameKey(QString::fromUtf8("DE\xcc\x81MO"))); // é composed, É decomposed
+        QVERIFY(hostNameKey(QStringLiteral("a.bin")) != hostNameKey(QStringLiteral("b.bin")));
+        return;
+#endif
         if (!hostUsesWindowsNames()) {
             QCOMPARE(hostNameKey(QStringLiteral("Ab")), QStringLiteral("Ab"));
             return;
@@ -678,7 +685,14 @@ private slots:
         ProcessSpec spec;
         spec.program = fwtest::helperPath();
         spec.arguments = {QStringLiteral("spawn-tick"), QStringLiteral("40"), QDir::toNativeSeparators(ticks)};
-        spec.timeout = std::chrono::milliseconds(4000);
+#ifdef Q_OS_MACOS
+        // A Mac checks a program it has not run before (and what it starts):
+        // on GitHub's Apple Silicon runners the work alone took over 4 s.
+        constexpr int kTimeoutMs = 7000;
+#else
+        constexpr int kTimeoutMs = 4000;
+#endif
+        spec.timeout = std::chrono::milliseconds(kTimeoutMs);
         CancellationSource cs;
         std::atomic<int> last{0};
         std::atomic<int> before{-1}, after{-1};
@@ -692,7 +706,7 @@ private slots:
             std::this_thread::sleep_for(std::chrono::milliseconds(400)); // lines already in the pipe arrive
             before = last.load();
             grandBefore = QFileInfo(ticks).size();
-            std::this_thread::sleep_for(std::chrono::milliseconds(4500));
+            std::this_thread::sleep_for(std::chrono::milliseconds(kTimeoutMs + 500)); // longer than the timeout
             after = last.load();
             grandAfter = QFileInfo(ticks).size();
             cs.resume();

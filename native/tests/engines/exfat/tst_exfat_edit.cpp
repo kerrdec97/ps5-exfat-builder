@@ -161,21 +161,15 @@ private:
         QVERIFY2(problem.isEmpty(), qPrintable(problem));
     }
 
-    // A copy of the source tree to model the expected result of an edit.
+    // A copy of the source tree to model the expected result of an edit. A
+    // copy that could not be made fails the test here (a file left out would
+    // show up later as "a file that should not be in the image").
     QString mirror(const QString& name)
     {
         const QString dst = path(name);
         QDir(dst).removeRecursively();
-        QDirIterator it(m_src, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDirIterator::Subdirectories);
-        QDir().mkpath(dst);
-        while (it.hasNext()) {
-            it.next();
-            const QString rel = QDir(m_src).relativeFilePath(it.filePath());
-            if (it.fileInfo().isDir())
-                QDir().mkpath(dst + u'/' + rel);
-            else
-                QFile::copy(it.filePath(), dst + u'/' + rel);
-        }
+        if (!copyTree(m_src, dst))
+            QTest::qFail(qPrintable(QStringLiteral("could not copy the source to ") + dst), __FILE__, __LINE__);
         return dst;
     }
 

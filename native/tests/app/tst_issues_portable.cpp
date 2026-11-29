@@ -356,7 +356,11 @@ private slots:
         auto* why = card->findChild<QLabel*>(QStringLiteral("portable-note"));
         QVERIFY(why);
         QTRY_VERIFY(why->isVisible()); // a new card is shown once the event loop has run
+#ifdef Q_OS_MACOS
+        QVERIFY2(why->text().contains(QStringLiteral("no portable mode")), qPrintable(why->text()));
+#else
         QVERIFY2(why->text().contains(QStringLiteral("developer run")), qPrintable(why->text()));
+#endif
     }
 
     // GitHub #90/#91: the Backport tab's own folders are listed too, with the
@@ -430,6 +434,12 @@ private slots:
         auto* card = page.findChild<QWidget*>(QStringLiteral("locations-card"));
         QVERIFY(card);
         auto* make = card->findChild<QPushButton*>(QStringLiteral("make-portable"));
+#ifdef Q_OS_MACOS
+        // The macOS app has no portable mode (its files stay in the Library
+        // folder), started from a launcher or not: nothing to make portable.
+        QVERIFY(make && !make->isEnabled());
+        return;
+#endif
         QVERIFY(make && make->isEnabled());
         QString errorText;
         std::shared_ptr<bool> second;
@@ -475,6 +485,12 @@ private slots:
         QVERIFY(exeRow);
         QCOMPARE(exeRow->findChild<ui::ElideLabel*>(QStringLiteral("locationPath"))->fullText(), QDir::toNativeSeparators(s.exe));
         auto* make = card->findChild<QPushButton*>(QStringLiteral("make-portable"));
+#ifdef Q_OS_MACOS
+        // The macOS app has no portable mode (its files stay in the Library
+        // folder), started from a launcher or not: nothing to make portable.
+        QVERIFY(make && !make->isEnabled());
+        return;
+#endif
         QVERIFY(make && make->isEnabled());
         const QString marker = s.exeDir + QStringLiteral("/portable.txt");
 
@@ -573,6 +589,12 @@ private slots:
         auto* card = page.findChild<QWidget*>(QStringLiteral("locations-card"));
         QVERIFY(card);
         auto* make = card->findChild<QPushButton*>(QStringLiteral("make-portable"));
+#ifdef Q_OS_MACOS
+        // The macOS app has no portable mode (its files stay in the Library
+        // folder), started from a launcher or not: nothing to make portable.
+        QVERIFY(make && !make->isEnabled());
+        return;
+#endif
         QVERIFY(make && make->isEnabled());
         bool warned = false;
         std::shared_ptr<bool> second;
