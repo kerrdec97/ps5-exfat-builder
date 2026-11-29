@@ -101,8 +101,37 @@ On the owner's PC, Linux is built and tested in WSL (Ubuntu 22.04, tools in
   `SHA256SUMS-<platform>-<arch>.txt`, whose lines go into the release's one
   `SHA256SUMS.txt` (the update check reads that file).
 
-Private builds (Sony tools, fpkg-cli, YouTube packages) are Windows-only and
-made with `make-release.ps1`, as before.
+### Private editions
+
+Like `make-release.ps1 -PrivateToolkit/-PrivateDlcEngine/-PrivateYoutube` on
+Windows, and never a public download or part of the repository:
+
+* **Linux**: `make-release-unix.sh … --private-tools <dir>` (output in
+  `dist-private-unix/`). `<dir>` holds `fpkg-toolkit/` (the owner's Sony
+  Publishing Tools, the same folder as the Windows private build: Windows
+  programs, run through Wine), `fpkg-cli/` (PSVIETHOA FPKG Builder's Linux
+  build: a small launcher in a self-contained .NET folder) and optionally
+  `youtube/` and `wine/`. They go into the program as `tools/`. Wine itself is
+  not bundled on Linux: users install their distribution's `wine` for FPKG
+  builds (the DLC page needs nothing).
+* **macOS**: `make-private-macos.sh --app-zip exFAT-Image-Builder-macos-<arch>.app.zip
+  --private-tools <dir>` (runs on Linux/WSL or a Mac). The app zip is what
+  `make-release-unix.sh` leaves next to the `.dmg` on a Mac (in CI: the
+  `native-macos-<arch>-packages` artefact). `<dir>` adds `wine/`, the x86-64
+  Wine from PSVIETHOA's macOS app (Rosetta 2 on Apple Silicon), and the macOS
+  `fpkg-cli/` for that processor. The app is not changed, so its signature
+  stays valid: the result is `exFAT-Image-Builder-macos-<arch>-private.zip`
+  holding a folder with the app and `tools/` next to it.
+  `Paths::bundledToolsDir()` finds that folder, and the app clears the
+  quarantine flag from it at start (a zip unpacked by Archive Utility marks
+  every file, and Gatekeeper would refuse to start Wine or fpkg-cli from it).
+* The private notices (`private-notices.py`) leave out the public-edition
+  parts and list what the edition carries, as on Windows.
+
+On the owner's PC the staged tool folders are in WSL under
+`/root/fwprivate/tools-{linux-x86_64,macos-arm64,macos-x86_64}` (from
+PSVIETHOA FPKG Builder 3.2.0, checked against its published SHA-256, and the
+Windows private build's `fpkg-toolkit`).
 
 ## CI
 

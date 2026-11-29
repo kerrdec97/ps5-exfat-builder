@@ -418,6 +418,20 @@ private slots:
         QCOMPARE(small.problems.size(), 1);
         QVERIFY(small.problems.first().endsWith(QStringLiteral("is too small to be the self-contained fpkg-cli program.")));
         QCOMPARE(small.shownProblems, QStringList{QStringLiteral("%1 ist zu klein.").arg(QDir::toNativeSeparators(QFileInfo(stub).absoluteFilePath()))});
+        // PSVIETHOA's Linux and macOS builds: a small launcher in a self-contained
+        // .NET folder is the program, not a stub.
+        {
+            const QString folder = QDir(tools).filePath(QStringLiteral("dotnet-folder"));
+            const QString launcher = QDir(folder).filePath(kFpkgCliExeName);
+            QVERIFY(fwtest::writeTextFile(launcher, "launcher"));
+            QFile::setPermissions(launcher, QFile::permissions(launcher) | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+            QVERIFY(fwtest::writeTextFile(QDir(folder).filePath(QStringLiteral("fpkg-cli.dll")), "managed"));
+            QVERIFY(fwtest::writeTextFile(QDir(folder).filePath(QStringLiteral("libhostfxr.so")), "runtime"));
+            const FpkgCli dotnet = locateFpkgCli(folder, QString());
+            QVERIFY2(std::none_of(dotnet.problems.cbegin(), dotnet.problems.cend(),
+                                  [](const QString& p) { return p.contains(QStringLiteral("too small")); }),
+                     qPrintable(dotnet.problems.join(u'|')));
+        }
         // Nothing chosen and none next to the app.
         if (!QFileInfo::exists(QDir(bundledFpkgCliDir()).filePath(kFpkgCliExeName))) {
             const FpkgCli unset = locateFpkgCli(QString(), QString());

@@ -57,6 +57,20 @@ void problem(FpkgCli& c, const QString& text, const Args&... args)
     c.shownProblems << i18n::translate(text).arg(args...);
 }
 
+// PSVIETHOA's Linux and macOS builds of fpkg-cli are a small launcher in a
+// self-contained .NET folder (fpkg-cli.dll and the runtime next to it); the
+// Windows build is one large file.
+bool isSelfContainedFolder(const QFileInfo& launcher)
+{
+    const QDir dir = launcher.absoluteDir();
+    if (!dir.exists(QStringLiteral("fpkg-cli.dll")))
+        return false;
+    for (const char* runtime : {"libhostfxr.so", "libhostfxr.dylib", "hostfxr.dll"})
+        if (dir.exists(QString::fromLatin1(runtime)))
+            return true;
+    return false;
+}
+
 FpkgCli validate(const QString& exe)
 {
     FpkgCli c;
@@ -64,7 +78,7 @@ FpkgCli validate(const QString& exe)
     c.exe = fi.absoluteFilePath();
     if (fi.fileName().compare(kFpkgCliExeName, Qt::CaseInsensitive) != 0)
         problem(c, FW_TR_NOOP("Expected %1, but %2 was chosen."), kFpkgCliExeName, fi.fileName());
-    else if (fi.size() < 1024 * 1024)
+    else if (fi.size() < 1024 * 1024 && !isSelfContainedFolder(fi))
         problem(c, FW_TR_NOOP("%1 is too small to be the self-contained fpkg-cli program."), QDir::toNativeSeparators(c.exe));
 #ifndef Q_OS_WIN
     else if (!fi.isExecutable())
@@ -86,7 +100,7 @@ QString bundledFpkgCliDir()
     if (!QCoreApplication::instance())
         return {};
     // The program folder (Contents/Resources inside a macOS app bundle).
-    return QDir(Paths::resourceDir()).filePath(QStringLiteral("tools/fpkg-cli"));
+    return QDir(Paths::bundledToolsDir()).filePath(QStringLiteral("fpkg-cli"));
 }
 
 FpkgCli locateFpkgCli(const QString& configured, const QString& envValue)

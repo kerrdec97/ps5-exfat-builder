@@ -15,6 +15,8 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QProcess>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -93,6 +95,19 @@ int main(int argc, char* argv[])
 
     fw::Paths::initialize();
     fw::AppContext::usePortableWindowState();
+#ifdef Q_OS_MACOS
+    {
+        // A private edition's "tools" folder next to the app (Paths::toolsDir):
+        // unpacked from a downloaded zip, every file in it carries the
+        // quarantine flag, and Gatekeeper refuses to start Wine or fpkg-cli
+        // from it with no way to allow them. The user allowed this app; its
+        // own tools folder is cleared the same way (only that folder, and only
+        // when it is not inside the signed app).
+        const QString tools = fw::Paths::bundledToolsDir();
+        if (!tools.startsWith(fw::Paths::resourceDir() + u'/') && QFileInfo(tools).isDir())
+            QProcess::startDetached(QStringLiteral("/usr/bin/xattr"), {QStringLiteral("-dr"), QStringLiteral("com.apple.quarantine"), tools});
+    }
+#endif
 
     // The interface language, once and before anything is shown: FW_LANG
     // (tests, screenshots, "qps" to see what is translated at all), else the

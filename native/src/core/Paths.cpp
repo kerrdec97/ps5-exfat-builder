@@ -131,6 +131,21 @@ QString resourceDir()
     return program;
 }
 
+QString bundledToolsDir()
+{
+    const QString inside = QDir(resourceDir()).filePath(QStringLiteral("tools"));
+#ifdef Q_OS_MACOS
+    // .../Folder/Name.app/Contents/Resources → .../Folder/tools
+    if (!QFileInfo(inside).isDir()) {
+        QDir dir(resourceDir());
+        if (dir.dirName() == QLatin1String("Resources") && dir.cdUp() && dir.dirName() == QLatin1String("Contents") && dir.cdUp()
+            && dir.dirName().endsWith(QLatin1String(".app")) && dir.cdUp() && dir.exists(QStringLiteral("tools")))
+            return QDir::cleanPath(dir.filePath(QStringLiteral("tools")));
+    }
+#endif
+    return inside;
+}
+
 QString portableMarkerFile()
 {
     const QString dir = appDir();

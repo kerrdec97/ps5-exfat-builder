@@ -167,7 +167,7 @@ QStringList bundledWineCandidates(const QString& toolBinDir)
         }
     }
     if (QCoreApplication::instance())
-        c << QDir(Paths::resourceDir()).filePath(QStringLiteral("wine/bin/wine"));
+        c << QDir(Paths::bundledToolsDir()).filePath(QStringLiteral("wine/bin/wine")) << QDir(Paths::resourceDir()).filePath(QStringLiteral("wine/bin/wine"));
     return unique(c);
 }
 

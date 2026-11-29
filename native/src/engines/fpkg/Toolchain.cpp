@@ -141,7 +141,7 @@ QString bundledToolkitDir()
     if (!QCoreApplication::instance())
         return {};
     // The program folder (Contents/Resources inside a macOS app bundle).
-    return QDir(Paths::resourceDir()).filePath(QStringLiteral("tools/fpkg-toolkit"));
+    return QDir(Paths::bundledToolsDir()).filePath(QStringLiteral("fpkg-toolkit"));
 }
 
 PubToolchain locatePubTools(const QString& configured, const QString& envValue)

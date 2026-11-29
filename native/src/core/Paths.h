@@ -38,6 +38,12 @@ QString programDir();
 // the executable in Contents/MacOS). Outside a bundle (a developer build, a
 // test) programDir() on macOS too.
 QString resourceDir();
+// The tools a private edition carries (fpkg-toolkit, fpkg-cli, youtube, and
+// off Windows wine): <resourceDir>/tools. On macOS, where adding files inside
+// the signed app would break its signature, a private edition keeps them in a
+// "tools" folder next to the app instead; that one is used when the app has
+// none inside.
+QString bundledToolsDir();
 // `portable.txt` in appDir(): the file that turns portable mode on. It is
 // looked at once, when the locations are resolved (isPortable()).
 QString portableMarkerFile();

@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Linux and macOS release of exFAT Image Builder: the counterpart of
-# make-release.ps1 (Windows). Public edition only: a private build (Sony tools,
-# fpkg-cli, YouTube packages) is made on Windows and never here.
+# make-release.ps1 (Windows).
 #
 #   packaging/make-release-unix.sh --build-dir <configured+built tree> [--out-dir <dir>] [--tools-dir <dir>]
-#                                  [--skip-smoke]
+#                                  [--skip-smoke] [--private-tools <dir>]
+#
+# --private-tools <dir>: a PRIVATE edition (never a public download, never in
+#   the repository), like make-release.ps1 -PrivateToolkit/-PrivateDlcEngine/
+#   -PrivateYoutube. <dir> holds any of fpkg-toolkit/ (Sony's Publishing Tools,
+#   run through Wine), fpkg-cli/ (this system's native build), youtube/ and
+#   wine/ (bin/wine). Linux: they go into the program as tools/. macOS (on a
+#   Mac): the app stays as built and signed, and a zip holds it with a tools/
+#   folder next to it (make-private-macos.sh does the same from a CI build).
+#   Output in dist-private-unix/ by default.
 #
 # Linux (x86_64 / aarch64): <out>/exFAT-Image-Builder-linux-<arch>.AppImage and
 #   exFAT-Image-Builder-linux-<arch>.tar.gz (the same files as a plain folder:
@@ -23,13 +31,14 @@
 # SHA256SUMS.txt; the update check reads that file).
 set -euo pipefail
 
-BUILD_DIR=""; OUT_DIR=""; TOOLS_DIR=""; SKIP_SMOKE=0
+BUILD_DIR=""; OUT_DIR=""; TOOLS_DIR=""; SKIP_SMOKE=0; PRIVATE_TOOLS=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --build-dir) BUILD_DIR="$2"; shift 2 ;;
         --out-dir) OUT_DIR="$2"; shift 2 ;;
         --tools-dir) TOOLS_DIR="$2"; shift 2 ;;
         --skip-smoke) SKIP_SMOKE=1; shift ;;
+        --private-tools) PRIVATE_TOOLS="$2"; shift 2 ;;
         -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -39,7 +48,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 NATIVE="$(cd "$HERE/.." && pwd)"
 REPO="$(cd "$NATIVE/.." && pwd)"
 BUILD_DIR="$(cd "$BUILD_DIR" && pwd)"
-OUT_DIR="${OUT_DIR:-$REPO/dist-unix}"
+if [ -n "$PRIVATE_TOOLS" ]; then
+    PRIVATE_TOOLS="$(cd "$PRIVATE_TOOLS" && pwd)"
+    OUT_DIR="${OUT_DIR:-$REPO/dist-private-unix}"
+else
+    OUT_DIR="${OUT_DIR:-$REPO/dist-unix}"
+fi
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 step() { echo "== $*"; }
@@ -83,13 +97,24 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -
 put_notices() {
     local dest="$1"
     mkdir -p "$dest/LICENSES"
-    cp "$NATIVE/packaging/LICENCE.txt" "$dest/LICENCE.txt"
     grep -q '<!-- public-edition' "$NATIVE/packaging/THIRD_PARTY_NOTICES-native.md" \
         || die "THIRD_PARTY_NOTICES-native.md has no <!-- public-edition --> part"
-    grep -v -E '^<!-- /?public-edition[^>]*-->[[:space:]]*$' "$NATIVE/packaging/THIRD_PARTY_NOTICES-native.md" \
-        | tr -d '\r' | cat -s > "$dest/THIRD_PARTY_NOTICES.md"
+    if [ -z "$PRIVATE_TOOLS" ]; then
+        cp "$NATIVE/packaging/LICENCE.txt" "$dest/LICENCE.txt"
+        grep -v -E '^<!-- /?public-edition[^>]*-->[[:space:]]*$' "$NATIVE/packaging/THIRD_PARTY_NOTICES-native.md" \
+            | tr -d '\r' | cat -s > "$dest/THIRD_PARTY_NOTICES.md"
+    else
+        private_notices "$dest"
+    fi
     cp -R "$REPO/LICENSES/." "$dest/LICENSES/"
     cp -R "$NATIVE/packaging/licenses/." "$dest/LICENSES/"
+}
+
+# A private edition's LICENCE.txt and THIRD_PARTY_NOTICES.md (as make-release.ps1
+# writes them for the Windows private build): the public-edition parts left
+# out, and a list of the tools this edition carries.
+private_notices() {
+    python3 "$HERE/private-notices.py" "$NATIVE/packaging" "$1" "$PRIVATE_TOOLS" || die "Could not write the private notices"
 }
 
 pinned_hash() { # <cmake file> <variable>: the first pin of that name
@@ -174,6 +199,14 @@ if [ "$PLATFORM" = linux ]; then
     eval "fetch \"\$APPIMAGETOOL_URL\" appimagetool-$ARCH.AppImage \"\${APPIMAGETOOL_SHA256_$ARCH:-}\""
     eval "fetch \"\$RUNTIME_URL\" runtime-$ARCH \"\${RUNTIME_SHA256_$ARCH:-}\""
     export APPIMAGE_EXTRACT_AND_RUN=1 # the tools are AppImages too; no FUSE needed on the build machine
+    # linuxdeploy stops on a PATH entry it cannot read (an unplugged drive,
+    # WSL's mounts of Windows drives): only folders that can be listed stay.
+    clean_path=""
+    IFS=: read -r -a path_parts <<< "$PATH"
+    for part in "${path_parts[@]}"; do
+        if [ -n "$part" ] && ls "$part" >/dev/null 2>&1; then clean_path="${clean_path:+$clean_path:}$part"; fi
+    done
+    export PATH="$clean_path"
 
     QMAKE="$(sed -n 's/^QT_QMAKE_EXECUTABLE:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt")"
     if [ -z "$QMAKE" ]; then
@@ -235,7 +268,15 @@ HOOK
         --desktop-file "$APPDIR/usr/share/applications/exfat-image-builder.desktop" \
         --icon-file "$APPDIR/usr/share/icons/hicolor/256x256/apps/exfat-image-builder.png" \
         --plugin qt
-    guard_private "$APPDIR"
+    if [ -n "$PRIVATE_TOOLS" ]; then
+        # After linuxdeploy, so it does not take the tools' own libraries for the app's.
+        step "Private edition: tools from $PRIVATE_TOOLS"
+        mkdir -p "$APPDIR/usr/bin/tools"
+        cp -a "$PRIVATE_TOOLS/." "$APPDIR/usr/bin/tools/"
+        if [ -f "$APPDIR/usr/bin/tools/fpkg-cli/fpkg-cli" ]; then chmod +x "$APPDIR/usr/bin/tools/fpkg-cli/fpkg-cli"; fi
+    else
+        guard_private "$APPDIR"
+    fi
 
     step "AppImage"
     rm -f "$OUT_DIR/$NAME.AppImage"
@@ -283,7 +324,7 @@ else
     ditto "$BUILD_DIR/bin/engines" "$RES/engines" # keeps the engine .app's links and modes
     put_notices "$RES"
     "$MACDEPLOYQT" "$APP" -always-overwrite
-    guard_private "$APP"
+    [ -n "$PRIVATE_TOOLS" ] || guard_private "$APP"
     # Ad-hoc signature: required to run on Apple Silicon at all. It is not a
     # Developer ID: macOS asks the user to allow the app once (README).
     codesign --force --deep --sign - --timestamp=none "$APP"
@@ -292,6 +333,16 @@ else
         step "Smoke test"
         smoke "$APP/Contents/MacOS/exFAT Image Builder" "app bundle"
     fi
+    # The signed app as a zip as well: make-private-macos.sh builds the private
+    # edition from it on another computer (unzip keeps links and modes).
+    rm -f "$OUT_DIR/$NAME.app.zip"
+    ditto -c -k --keepParent "$APP" "$OUT_DIR/$NAME.app.zip"
+    if [ -n "$PRIVATE_TOOLS" ]; then
+        step "Private edition (zip with tools/ next to the app)"
+        bash "$HERE/make-private-macos.sh" --app-zip "$OUT_DIR/$NAME.app.zip" --private-tools "$PRIVATE_TOOLS" --out-dir "$OUT_DIR"
+        rm -rf "$STAGE"
+        ASSETS=("$NAME-private.zip")
+    else
     step "Disk image"
     ln -s /Applications "$STAGE/Applications"
     cp "$NATIVE/packaging/macos/README-macOS.txt" "$STAGE/README.txt"
@@ -299,6 +350,7 @@ else
     hdiutil create -volname "exFAT Image Builder" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$OUT_DIR/$NAME.dmg" >/dev/null
     rm -rf "$STAGE"
     ASSETS=("$NAME.dmg")
+    fi
 fi
 
 step "Checksums"
