@@ -1,15 +1,84 @@
-# exFAT Image Builder 5.1.0 · release notes
+# exFAT Image Builder 5.2.0 · release notes
 
-**Download `exFAT Image Builder.exe`** (GitHub lists it as
+5.2.0 runs on **Windows, Linux and macOS**. Pick the download for your
+system and check it against `SHA256SUMS.txt`.
+
+**Windows 10 / 11:** download `exFAT Image Builder.exe` (GitHub lists it as
 `exFAT.Image.Builder.exe`) and run it: one file, nothing to unzip or install,
 no administrator rights, no OSFMount, no .NET, no Python, no VC++
 Redistributable. The first start unpacks the program once to
 `%LOCALAPPDATA%\kerrdec97\exFAT Image Builder\runtime` (with `portable.txt`
-next to the exe: beside the exe instead). Check it against `SHA256SUMS.txt`.
+next to the exe: beside the exe instead). Antivirus removes the exe? Download
+the **folder edition** (`exFAT-Image-Builder-5.2.0-win64-folder.zip`) instead:
+the same program, already unpacked. Extract it anywhere and run the exe
+inside.
 
-Antivirus removes the exe? Download the **folder edition**
-(`exFAT-Image-Builder-5.1.0-win64-folder.zip`) instead: the same program,
-already unpacked. Extract it anywhere and run the exe inside.
+**Linux (64-bit x86, Ubuntu 22.04 or a distribution of the same age or
+newer):** download `exFAT-Image-Builder-linux-x86_64.AppImage`, make it
+executable (`chmod +x`, or Properties › Allow executing) and run it. Or take
+the folder edition `exFAT-Image-Builder-linux-x86_64.tar.gz`: extract it and
+run `exfat-image-builder` inside. FPKG packages run Sony's Publishing Tools
+through Wine, so install your distribution's `wine` package for those.
+
+**macOS 13.3 or later:** `exFAT-Image-Builder-macos-arm64.zip` for Apple
+Silicon (M1 and later), `exFAT-Image-Builder-macos-x86_64.zip` for Intel
+Macs. Unzip it and move the whole **exFAT Image Builder** folder where you
+like (for example into Applications): keep the app and the `tools` folder next
+to each other. The first time, macOS says it cannot check the app: open it
+once, then System Settings › Privacy & Security › **Open Anyway**. On Apple
+Silicon, FPKG builds need Rosetta 2 (macOS offers to install it).
+
+## What's new in 5.2.0
+
+The big one: the app now runs on Linux and macOS as well, built from the same
+code as the Windows version, with the same pages, formats and checks. And
+three of your reports are fixed.
+
+* **Linux and macOS.** Everything you know from Windows: exFAT, FFPKG, PFS and
+  packed-folder builds (also straight from a ZIP, 7z or RAR), Image tools, the
+  Library with Check dump and Repair, the Queue and its monitor, PS5 connect,
+  and the Backport tab with the engine's own Linux and macOS builds. FPKG
+  packages and backport updates use Sony's Publishing Tools through Wine; DLC
+  packages use fpkg-cli's own Linux and macOS builds. The download carries
+  them, so there is nothing to set up (on Linux, Wine comes from your
+  distribution). Settings and logs live in `~/.config/exfat-image-builder` and
+  `~/.local/share/exfat-image-builder` on Linux and in
+  `~/Library/Application Support/exFAT Image Builder` on macOS. On Linux a
+  `portable.txt` next to the AppImage, or in the folder edition, keeps
+  everything beside it, as on Windows. Sleep or shut down after the queue,
+  keeping the computer awake while a job runs, Low impact priority and Show in
+  folder work the way each system does them. On a Mac, names that differ only
+  in letter case or accents are one file, as the Mac's disk sees them, so
+  extracting renames such a file instead of writing over it. The Linux and
+  macOS versions are new: if something behaves differently from Windows,
+  please open an issue.
+* **PS5 Backport engine 0.3.5-test5**, bundled for Windows, Linux and macOS:
+  **Add DLC…** on the Backport tab finds a game's DLC (in its own files and,
+  if you allow it, online) and adds the DLC emulator with a `dlc_emu.ini` for
+  the DLC you tick to the backport; the PS5 Pro option is now **PS5 Pro
+  console (Pro FW 9.00+)**; and the engine's own fixes.
+* **Backport updates check the base package first (#100).** An update can only
+  be built against a base package made by Sony's Publishing Tools. A base built
+  by another engine (LibProsperoPkg, as in PSVIETHOA's built-in mode or
+  fpkg-gui) made the Publishing Tools stop with "NAPS metadata missing" at the
+  very end. Now such a base is refused the moment you press Build, with the
+  two ways out: rebuild the base with the Publishing Tools, or build a full
+  package with the backport files.
+* **DLC folders in an FPKG build (#95).** Build image › FPKG › App has **DLC to
+  include**: add each DLC's extracted folder (the one with its own
+  `sce_sys/param.json`) and it goes into the package as the next free
+  `addcont` folder, with its entry in the packaged `dlc_emu.ini`. Your game
+  and DLC folders are not changed. The game needs the DLC emulator in
+  `fakelib`, which the app checks before it starts.
+* **Repair a dump (#26).** When Library › Games › **Check dump…** finds
+  something it can fix, **Repair…** shows the plan and then does it in one go:
+  junk and leftover files to the Recycle Bin (the Trash on Linux and macOS),
+  the originals put back from the app's backup when the dump was backported
+  before, a backport for your console's firmware, and the dump checked again,
+  with **Build image…** one click away. What it cannot fix (a missing
+  `eboot.bin` or `param.json`, still-encrypted executables) is listed, and a
+  broken dump is not backported.
+* **Languages:** the new texts are in all 42 languages.
 
 ## What's new in 5.1.0
 
@@ -679,8 +748,11 @@ Fixed or made obsolete by the rewrite: #86, #85, #84, #82, #81, #80, #79,
 #33, #27, #21, #20, #19, #67 (ZIP dumps; #37 asked to stream without
 unpacking: ZIPs are unpacked to a temporary folder) and PR #57 superseded.
 Since then: 7z and RAR archives and building straight from an archive (#37,
-5.1.0), interface translations (#35, 5.0.2), a dump checker (#26). Still
-open: antivirus false positives until the exe is code-signed (#78).
+5.1.0), interface translations (#35, 5.0.2), a dump checker (#26, 5.0.2)
+and its one-click repair (#26, 5.2.0), DLC folders in FPKG builds (#95,
+5.2.0), backport updates against a base the Publishing Tools did not build
+(#100, 5.2.0), a single-file zstd image and its extraction (#98, 5.1.0).
+Antivirus false positives on the single exe (#78): use the folder edition.
 
 ## How it was tested
 * **Automated tests** (63 test programs) on Windows (MSVC 2022, Qt 6.10):
@@ -794,7 +866,11 @@ interface before this release. What changed:
    the same way.
 
 ## Requirements
-Windows 10 1809+ or 11, 64-bit.
+* Windows 10 1809+ or 11, 64-bit.
+* Linux, 64-bit x86: Ubuntu 22.04 or a distribution of the same age or newer
+  (X11 or Wayland). Wine from the distribution for FPKG packages.
+* macOS 13.3 or later, Apple Silicon or Intel. Rosetta 2 for FPKG packages on
+  Apple Silicon.
 
 ## Licence
 Proprietary from this release: Copyright © 2026 Deckerr97 (kerrdec97), all

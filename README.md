@@ -3,7 +3,7 @@
 **Turn your PS5 game dumps into images that mount — and backport, convert,
 verify and send them to your console — from one app, in one download.**
 
-![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-3d7bff)
+![Platform](https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-x64%20%2F%20Apple%20Silicon-3d7bff)
 ![Release](https://img.shields.io/github/v/release/kerrdec97/ps5-exfat-builder?include_prereleases&color=8b5cf6)
 ![Downloads](https://img.shields.io/github/downloads/kerrdec97/ps5-exfat-builder/total?color=3d7bff)
 ![Licence](https://img.shields.io/badge/licence-proprietary-8b5cf6)
@@ -12,11 +12,16 @@ verify and send them to your console — from one app, in one download.**
 
 > **Version 5 is a complete rewrite.** The app is now native C++/Qt: it
 > writes exFAT, UFS2 and PFS images itself, so it needs **no administrator
-> rights, no OSFMount, no .NET and no Python**, and it ships as **one .exe**.
+> rights, no OSFMount, no .NET and no Python**, and it ships as **one
+> download**.
 >
-> ⬇️ **Download 5.1.0** from the
+> 🐧🍎 **New in 5.2.0: Linux and macOS.** The same app, the same pages and
+> formats, on Windows, Linux and Mac (Apple Silicon and Intel).
+>
+> ⬇️ **Download 5.2.0** from the
 > [Releases page](https://github.com/kerrdec97/ps5-exfat-builder/releases):
-> one exe, nothing to install.
+> one exe on Windows, an AppImage on Linux, an app on macOS. Nothing to
+> install.
 
 > ⚠️ For games and content **you legally own and dumped yourself**. The app
 > does not download games, decrypt retail packages or bypass DRM, and it is
@@ -30,12 +35,12 @@ verify and send them to your console — from one app, in one download.**
 |---|---|
 | **Build image** | Drop a dump folder, or a ZIP, 7z or RAR of one (built straight from the archive, without unpacking it first), pick a format, done. **exFAT**, **FFPKG** (UFS2), **PFS** (compressed `.ffpfsc` or plain `.ffpfs`), installable **FPKG** `.pkg` (with your own Sony Publishing Tools; from a folder, any image or a packed game), or a **Packed folder** (no image: the game folder with its files in zstd packs, for a USB drive or FTP). Each output shows only its own options; experts get the rest under *Advanced options*. **Performance mode** (Low impact / Balanced / Maximum) on every format. Every image is read back and verified before it gets its final name, unless you turn verification off or cancel it (the job then says the image is not verified). |
 | **zstd packs** | *Compress game files*: the game's files go into zstd packs inside the image, served on the console by the bundled **ampr-emu-ng 0.5.0** runtime. Packed games (zstd or LZ4) are read through their packs everywhere: extract, convert, FPKG. Or skip the image: **Packed folder** packs the game folder itself. |
-| **Backport** | Make games run on older firmware with the built-in **PS5 Backport engine 0.3.5-test4 by Deckerr97** — the same engine as the standalone PS5 Backport GUI, so results are identical. Target SDK 4–13, PS5 Pro fix, PS5 Pro build, AMPR / PlayGo switch, and optional apply to the game folder with a verified originals backup and one-click restore. |
+| **Backport** | Make games run on older firmware with the built-in **PS5 Backport engine 0.3.5-test5 by Deckerr97** — the same engine as the standalone PS5 Backport GUI, so results are identical. Target SDK 4–13, PS5 Pro fix, PS5 Pro console, AMPR / PlayGo switch, **Add DLC** (the DLC emulator and a `dlc_emu.ini` for the game's DLC), and optional apply to the game folder with a verified originals backup and one-click restore. |
 | **Backport updates** | Ship a backport as its own small **update package** that installs over the game's base package, so the base stays the original game: Build image › FPKG › **Backport** (4.xx and/or 5.xx+ backport files, folder or ZIP). Each update is checked against the base before it gets its name. |
 | **DLC** | Turn DLC lists (`dlc_emu.ini` and other DLC INIs) and DLC `.pkg` files into installable PS5 DLC packages, retarget them to another region's game, and save updated INIs (needs your own fpkg-cli). |
 | **Image tools** | Open an image to **extract** it (packed games come out as plain files; an image inside an .ffpfsc is read straight through), **verify** it (or compare it with a folder), **convert** between exFAT, FFPKG, FFPFSC and FFPFS, or **edit** it (add, replace, rename, delete files). |
 | **PS5 connect** | A real FTP file manager with a transfer queue, payload sender, kernel log and crash-dump capture, **ShadowMount+ 1.7** configuration (new format, safe-to-unplug), Fakelib manager, autoloader, AMPR index, Y2JB tools (firmware → YouTube version table, one-click install from your own YouTube packages) and package install. |
-| **Library** | Your dumps and images in a cover-art grid: formats at a glance, bulk build, backport, rename. **Check dump** says what is missing, damaged or left over; **Repair…** then cleans it in one go after one confirmation: junk to the Recycle Bin, the originals put back from the app's own backup, a backport for your firmware, and the dump checked again, ready to build. |
+| **Library** | Your dumps and images in a cover-art grid: formats at a glance, bulk build, backport, rename. **Check dump** says what is missing, damaged or left over; **Repair…** then cleans it in one go after one confirmation: junk to the Recycle Bin (the Trash on Linux and macOS), the originals put back from the app's own backup, a backport for your firmware, and the dump checked again, ready to build. |
 | **Queue** | Everything runs in a queue you can pause, reorder, cancel and retry while you keep working. The page you start a job from turns into its monitor: every stage with its time, a live progress bar, speed and time left, and the job's log as it is written. |
 
 <p align="center">
@@ -50,16 +55,22 @@ verify and send them to your console — from one app, in one download.**
 
 ## ⚡ Quick start
 
-1. Download **`exFAT Image Builder.exe`** from the
+1. Download the file for your system from the
    [Releases page](https://github.com/kerrdec97/ps5-exfat-builder/releases)
-   and check its SHA-256 (below).
-2. Run it. The first start unpacks the app once (a second or two); later
-   starts are instant.
-3. **Build image** → drop your game folder (the one with `eboot.bin`) →
+   and check its SHA-256 (below):
+
+   | System | Download | Then |
+   |---|---|---|
+   | **Windows** 10 / 11 | `exFAT Image Builder.exe` | Run it. The first start unpacks the app once (a second or two); later starts are instant. |
+   | **Linux** (64-bit) | `exFAT-Image-Builder-linux-x86_64.AppImage` | Make it executable (`chmod +x`, or Properties › Allow executing) and run it. Or extract the folder edition `…-linux-x86_64.tar.gz` and run `exfat-image-builder` inside. |
+   | **macOS** 13.3+ | `exFAT-Image-Builder-macos-arm64.zip` (Apple Silicon) or `…-macos-x86_64.zip` (Intel) | Unzip it and keep the app and its `tools` folder together. The first time, open it once, then System Settings › Privacy & Security › **Open Anyway**. |
+
+2. **Build image** → drop your game folder (the one with `eboot.bin`) →
    pick a format → **Build image**.
 
-Portable use: put an empty `portable.txt` next to the exe and the app keeps
-its settings, logs and unpacked files in that folder.
+Portable use (Windows and Linux): put an empty `portable.txt` next to the exe
+or the AppImage, or into the folder edition, and the app keeps its settings,
+logs and unpacked files in that folder.
 
 Antivirus removes the exe? Download the **folder edition**
 (`exFAT-Image-Builder-<version>-win64-folder.zip`) from the same release
@@ -78,9 +89,12 @@ The download arrives as `exFAT.Image.Builder.exe`: GitHub replaces the spaces
 in the file name with dots. Compare the hash with the line in
 `SHA256SUMS.txt`; capital and small letters make no difference.
 
+On Linux: `sha256sum exFAT-Image-Builder-linux-x86_64.AppImage`. On macOS:
+`shasum -a 256 exFAT-Image-Builder-macos-arm64.zip`.
+
 ## 🛡 Antivirus warnings
 
-The exe is not code-signed and it is a self-extracting program (it unpacks
+The Windows exe is not code-signed and it is a self-extracting program (it unpacks
 the app and the backport engine to your user folder on first start), which
 some antivirus engines flag by heuristics (`Wacatac`, `!ml`). These are
 guesses, not matches. You can check the hash or scan it on VirusTotal.
@@ -92,7 +106,11 @@ Found a security problem? Please report it privately ([SECURITY.md](SECURITY.md)
 
 ## 🧰 Requirements
 
-* Windows 10 1809+ or Windows 11, 64-bit.
+* **Windows** 10 1809+ or 11, 64-bit.
+* **Linux**, 64-bit x86: Ubuntu 22.04 or a distribution of the same age or
+  newer, X11 or Wayland. FPKG packages need your distribution's `wine`.
+* **macOS** 13.3 or later, Apple Silicon or Intel. On Apple Silicon, FPKG
+  packages need Rosetta 2 (macOS offers to install it).
 * Optional: your own **Sony Publishing Tools** (`prospero-pub-cmd.exe`) for
   FPKG packages (backport updates need a verified SDK Fix release). Nothing
   from Sony is included or downloaded.
@@ -123,7 +141,7 @@ This app stands on the work of these people and projects — thank you.
 
 | What | By | Where |
 |---|---|---|
-| PS5 Backport engine 0.3.5-test4 (Backport tab), bundled unchanged | Deckerr97 | [kerrdec97/PS5-Backport-GUI](https://github.com/kerrdec97/PS5-Backport-GUI) |
+| PS5 Backport engine 0.3.5-test5 for Windows, Linux and macOS (Backport tab), bundled unchanged | Deckerr97 | [kerrdec97/PS5-Backport-GUI](https://github.com/kerrdec97/PS5-Backport-GUI) |
 | ampr-emu-ng 0.5.0 runtime (zstd packs), bundled unchanged | quer3q | [quer3q/ampr-emu-ng](https://github.com/quer3q/ampr-emu-ng) |
 | zstd compression library | Meta (Yann Collet and contributors) | [facebook/zstd](https://github.com/facebook/zstd) |
 | LZ4 library (reading LZ4 packs) | Yann Collet | [lz4/lz4](https://github.com/lz4/lz4) |

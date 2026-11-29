@@ -2,6 +2,26 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
+## [5.2.0] - 2026-11-29
+
+The app runs on Linux and macOS as well as Windows, from the same code: an
+AppImage and a folder edition for 64-bit Linux, and builds for Apple Silicon
+and Intel Macs (macOS 13.3 or later). Every page works there; FPKG packages
+and backport updates run Sony's Publishing Tools through Wine, DLC packages
+use fpkg-cli's Linux and macOS builds, and the Backport tab runs the engine's
+own build for each system. Data folders follow each system (XDG on Linux,
+Application Support on macOS); power actions, keep-awake, Low impact priority
+and Show in folder use the system's own tools; on macOS names that differ only
+in case or Unicode form are treated as one file.
+
+The bundled PS5 Backport engine is 0.3.5-test5 (one pin per platform), with
+Add DLC on the Backport tab and the "PS5 Pro console (Pro FW 9.00+)" option.
+Backport updates refuse a base package that the Publishing Tools did not build
+at once, before any packing (#100); FPKG App builds take "DLC to include"
+folders as `addcont` folders with their `dlc_emu.ini` entries (#95); Check dump
+has a one-click Repair (#26): junk to the system's trash, originals restored,
+a backport for your firmware and a fresh check. New texts in the 42 languages.
+
 ## [5.1.0] - 2026-11-23
 
 Images and packed folders are built straight from a ZIP, 7z or RAR: exFAT,
