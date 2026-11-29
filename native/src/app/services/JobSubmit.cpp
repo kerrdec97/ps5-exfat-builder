@@ -292,12 +292,22 @@ Result<QString> submitLanguageScan(AppContext& ctx, const QString& folder, bool 
                    QJsonObject{{QStringLiteral("folder"), folder}, {QStringLiteral("batch"), batch}}, {});
 }
 
-Result<QString> submitDumpCheck(AppContext& ctx, const QString& folder, const QString& title)
+Result<QString> submitDumpCheck(AppContext& ctx, const QString& folder, const QString& title, const QJsonObject& repair)
 {
     QJsonObject p{{QStringLiteral("folder"), folder}};
     if (!title.trimmed().isEmpty())
         p.insert(QStringLiteral("title"), title.trimmed());
+    if (!repair.isEmpty())
+        p.insert(QStringLiteral("repair"), repair);
     return enqueue(ctx, QStringLiteral("tools.dump.check"), p, {});
+}
+
+Result<QString> submitDumpTidy(AppContext& ctx, const QString& folder, const QStringList& paths, const QString& title)
+{
+    QJsonObject p{{QStringLiteral("folder"), folder}, {QStringLiteral("paths"), QJsonArray::fromStringList(paths)}};
+    if (!title.trimmed().isEmpty())
+        p.insert(QStringLiteral("title"), title.trimmed());
+    return enqueue(ctx, QStringLiteral("tools.dump.tidy"), p, {});
 }
 
 Result<QString> submitLanguageStrip(AppContext& ctx, const QString& gameRoot, const QStringList& remove,

@@ -47,6 +47,7 @@ class Sheet;
 namespace fw::pages {
 
 class DumpCheckSheet;
+class DumpRepairSheet;
 
 // The library after a scan of `scanFolders` listed `scanned`. Games that were
 // already known keep what is not read from disk (when they were first seen,
@@ -107,6 +108,13 @@ public:
     bool hasDumpCheck(const QString& folder) const { return m_dumpChecks.contains(folder); }
     // Opens its details sheet (nullptr when the folder was not checked).
     DumpCheckSheet* showDumpCheck(const QString& folder);
+    // Dump repair (#26): the confirmation for the last check of `folder`
+    // (nullptr when there is none, or a repair of it is under way). Repair
+    // starts it: tools.dump.tidy, then the Backport tab, then the check again,
+    // whose result opens by itself (app/services/DumpRepair.h).
+    DumpRepairSheet* openRepair(const QString& folder);
+    // A repair of this folder is in its junk step.
+    bool isRepairing(const QString& folder) const { return m_repairing.contains(folder); }
 
 private:
     // Games
@@ -148,6 +156,9 @@ private:
     void restoreLanguages();
     void updateLanguageSummary();
     void onJobFinished(const QString& id);
+    // Dump repair steps run from here.
+    void startRepair(QJsonObject state);
+    void repairAfterJunk(QJsonObject state);
 
     ui::LibraryStore& m_library;
     ui::GameInfoReader* m_reader;
@@ -178,6 +189,8 @@ private:
         QDateTime checkedAt;
     };
     QHash<QString, DumpCheck> m_dumpChecks; // game folder -> its last check (this session)
+    QHash<QString, QJsonObject> m_repairJobs; // tools.dump.tidy job id -> the repair's account
+    QSet<QString> m_repairing;                // checked folders whose repair is in its junk step
     ui::LibraryGrid* m_gamesGrid;
     ui::DropZone* m_gamesDrop;
     ui::EmptyState* m_gamesNoMatch;

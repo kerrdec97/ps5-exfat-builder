@@ -16,6 +16,14 @@
 // black-screen tip and Backups & support on the right; Start Backport /
 // Cancel, "Switch AMPR / PlayGo…" and (0.3.5-test5) "Add DLC…" in the page
 // header.
+//
+// A dump repair (GitHub #26, app/services/DumpRepair.h) hands its restore and
+// backport steps to this page (navigation argument "repair"): the game is
+// listed and selected, its originals restored from the app's backup (no
+// second question: the repair's sheet asked), then it is backported with the
+// repair's Target SDK, applied to the game folder, through the usual run (its
+// destination check and its questions about them still apply). The user sees
+// and can cancel it here. At the end the dump is checked again.
 
 #include "app/backport/BackportCore.h"
 #include "app/backport/BackportHost.h"
@@ -143,6 +151,8 @@ public:
     bool isBusy() const { return isPreflight() || isRunning() || (m_worker && m_worker->isRunning()); }
     // A restore cannot be cancelled: closing has to wait for it.
     bool isRestoring() const { return isBusy() && m_kind == Kind::Restore; }
+    // A dump repair's restore or backport is under way here.
+    bool isRepairing() const { return m_repairStage != RepairStage::None; }
     // Cancels (a restore is only waited for; a run still checking its
     // destinations will not start), then pumps events until the current
     // worker exits (at most `ms`).
@@ -270,6 +280,19 @@ private:
     void reportProblem();
     void openPath(const QString& path);
     void saveDestinations();
+    // The options a dump repair starts from (LibraryStore::backportOptions()).
+    void publishOptions();
+
+    // dump repair (#26)
+    enum class RepairStage { None, Selecting, Restoring, Rescanning, Backporting };
+    void repairSelected();   // the game is listed: restore, or straight to the backport
+    void repairBackport();   // the backport step, or the end when the plan has none
+    // Ends the repair here: adds the step (when `step` is not empty), then
+    // checks the dump again (not after a cancel).
+    void endRepair(const QString& step, const QString& status, const QString& tr, const QStringList& args = {});
+    RepairStage m_repairStage = RepairStage::None;
+    QJsonObject m_repair;   // its account
+    QString m_repairKey;    // normKey of its game folder
 
     // activity log
     void log(const QString& level, const QString& message, bool toBox = true);

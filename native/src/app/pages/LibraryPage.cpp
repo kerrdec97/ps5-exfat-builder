@@ -3,6 +3,8 @@
 #include "app/AppContext.h"
 #include "app/pages/BuildImagePage.h"
 #include "app/pages/DumpCheckSheet.h"
+#include "app/pages/DumpRepairSheet.h"
+#include "app/services/DumpRepair.h"
 #include "app/services/JobSubmit.h"
 #include "app/ui/Components.h"
 #include "app/ui/Icons.h"
@@ -790,8 +792,97 @@ DumpCheckSheet* LibraryPage::showDumpCheck(const QString& folder)
             [this, folder] { emit navigateRequested({QStringLiteral("backport"), DumpCheckSheet::backportArgs(folder, false)}); });
     connect(s, &DumpCheckSheet::restoreRequested, this,
             [this, folder] { emit navigateRequested({QStringLiteral("backport"), DumpCheckSheet::backportArgs(folder, true)}); });
+    // Repair (#26): its own confirmation, in place of this sheet.
+    connect(s, &DumpCheckSheet::repairRequested, this, [this, s, folder] {
+        s->close(-1);
+        openRepair(folder);
+    });
+    // After a repair: the game on the Build image page.
+    const QString game = tools::planDumpRepair(it->details, {}).gameFolder;
+    connect(s, &DumpCheckSheet::buildRequested, this, [this, s, folder, game] {
+        s->close(-1);
+        emit navigateRequested({QStringLiteral("build"), {{QStringLiteral("source"), game.isEmpty() ? folder : QDir::toNativeSeparators(game)}}});
+    });
     s->open();
     return s;
+}
+
+DumpRepairSheet* LibraryPage::openRepair(const QString& folder)
+{
+    const auto it = m_dumpChecks.constFind(folder);
+    if (it == m_dumpChecks.constEnd())
+        return nullptr;
+    if (m_repairing.contains(folder)) {
+        emit toastRequested(Tone::Info, FW_TR("This dump is being repaired"), FW_TR("Its junk is being moved; the rest follows by itself."));
+        return nullptr;
+    }
+    const QJsonObject details = it->details;
+    const QString game = tools::planDumpRepair(details, {}).gameFolder;
+    // The Backport tab's options as they stand: its Target SDK is the firmware the sheet starts from.
+    const QJsonObject options = m_library.backportOptions();
+    const int firmware = options.value(QStringLiteral("targetSdk")).toInt(tools::kRepairMinSdk);
+    // The ledger is read once: the firmware and the switch change only the plan.
+    const tools::RepairContext known = repair::contextFor(game, firmware, true);
+    auto planner = [details, known](int fw, bool backport) {
+        tools::RepairContext c = known;
+        c.firmware = fw;
+        c.backport = backport;
+        tools::DumpRepairPlan p = tools::planDumpRepair(details, c);
+        return p;
+    };
+    auto* s = new DumpRepairSheet(window(), planner, firmware, options);
+    connect(s, &Sheet::finished, this, [this, s, options, folder](int result) {
+        if (result != 1 || m_demo)
+            return;
+        const tools::DumpRepairPlan plan = s->plan();
+        if (!plan.hasWork())
+            return;
+        startRepair(repair::newState(plan,
+                                     QJsonObject{{QStringLiteral("proFix"), options.value(QStringLiteral("proFix")).toBool()},
+                                                 {QStringLiteral("proBuild"), options.value(QStringLiteral("proBuild")).toBool()},
+                                                 {QStringLiteral("offline"), options.value(QStringLiteral("offline")).toBool()}},
+                                     folder));
+    });
+    s->open();
+    return s;
+}
+
+// Step 1: the junk to the trash (a job in the queue), or straight on.
+void LibraryPage::startRepair(QJsonObject state)
+{
+    const tools::DumpRepairPlan plan = repair::planOf(state);
+    Log(QStringLiteral("repair"))
+        .info(QStringLiteral("Repair of %1 started: %2 junk item(s)%3%4")
+                  .arg(QDir::toNativeSeparators(plan.gameFolder))
+                  .arg(plan.junk.size())
+                  .arg(plan.restore ? QStringLiteral(", restore the originals from %1").arg(plan.backupRun) : QString(),
+                       plan.backport ? QStringLiteral(", backport for firmware %1.xx (SDK %2)").arg(plan.firmware).arg(plan.targetSdk) : QString()));
+    if (plan.junk.isEmpty()) {
+        repairAfterJunk(state);
+        return;
+    }
+    auto id = jobs::submitDumpTidy(m_ctx, plan.folder, plan.junk, plan.title);
+    if (!id.ok()) {
+        emit toastRequested(Tone::Err, FW_TR("The repair did not start"), id.error().message);
+        return;
+    }
+    m_repairJobs.insert(id.value(), state);
+    m_repairing.insert(repair::checkFolderOf(state));
+    m_ctx.queue().startNow(id.value()); // this job only; a paused queue stays paused
+}
+
+// Step 2: the Backport tab restores and backports; with nothing for it, the check again.
+void LibraryPage::repairAfterJunk(QJsonObject state)
+{
+    const tools::DumpRepairPlan plan = repair::planOf(state);
+    if (plan.restore || plan.backport) {
+        const QString game = QDir::toNativeSeparators(plan.gameFolder);
+        emit navigateRequested({QStringLiteral("backport"),
+                                {{QStringLiteral("folder"), game}, {QStringLiteral("select"), game}, {QStringLiteral("repair"), state.toVariantMap()}}});
+        return;
+    }
+    if (auto r = repair::checkAgain(m_ctx, state); !r.ok())
+        emit toastRequested(Tone::Err, FW_TR("The dump was not checked again"), r.error().message);
 }
 
 void LibraryPage::buildSelected()
@@ -1640,11 +1731,52 @@ void LibraryPage::onJobFinished(const QString& id)
     // A dump check, whoever started it (this page, a retry from the queue):
     // its result is kept for "Show last check" and said in a toast that opens
     // the details. A failed check has the window's own "failed" toast.
+    // A repair's junk step: on to the Backport tab, or the repair ends here.
+    if (const auto rep = m_repairJobs.constFind(id); rep != m_repairJobs.constEnd() && isTerminal(rec->state)) {
+        QJsonObject state = rep.value();
+        m_repairJobs.remove(id);
+        const tools::DumpRepairPlan plan = repair::planOf(state);
+        m_repairing.remove(repair::checkFolderOf(state));
+        if (rec->state == JobState::Succeeded && rec->outcome) {
+            const QJsonObject d = rec->outcome->details;
+            const QJsonArray left = d.value(QStringLiteral("left")).toArray();
+            const qsizetype moved = d.value(QStringLiteral("moved")).toArray().size();
+#ifdef Q_OS_WIN
+            repair::addStep(state, QStringLiteral("junk"), left.isEmpty() ? QStringLiteral("done") : QStringLiteral("partial"),
+                            FW_TR_NOOP("%1 of %2 junk items moved to the Recycle Bin."), {QString::number(moved), QString::number(plan.junk.size())});
+#else
+            repair::addStep(state, QStringLiteral("junk"), left.isEmpty() ? QStringLiteral("done") : QStringLiteral("partial"),
+                            FW_TR_NOOP("%1 of %2 junk items moved to the Trash."), {QString::number(moved), QString::number(plan.junk.size())});
+#endif
+            if (!left.isEmpty())
+                repair::addStep(state, QStringLiteral("junk"), QStringLiteral("partial"),
+                                FW_TR_NOOP("%1 left where they are, they could not be moved (%2): for example %3. Delete them by hand if "
+                                           "you do not want them."),
+                                {QString::number(left.size()), left.first().toObject().value(QStringLiteral("why")).toString(),
+                                 left.first().toObject().value(QStringLiteral("path")).toString()});
+            repairAfterJunk(state); // a junk file that stayed does not stop the rest
+        } else if (rec->state == JobState::Cancelled) {
+            repair::addStep(state, QStringLiteral("junk"), QStringLiteral("cancelled"),
+                            FW_TR_NOOP("Cancelled while the junk was moved; nothing else was started."));
+            toastWithAction(Tone::Warn, FW_TR("Repair cancelled"),
+                            FW_TR("It stopped while the junk was moved; the rest of the dump is unchanged."), FW_TR("Check again"),
+                            [this, state] { (void)repair::checkAgain(m_ctx, state); });
+        } else {
+            repair::addStep(state, QStringLiteral("junk"), QStringLiteral("failed"), FW_TR_NOOP("The junk was not moved: %1"),
+                            {rec->error ? rec->error->message : QStringLiteral("see the job's log")});
+            (void)repair::checkAgain(m_ctx, state);
+        }
+    }
     if (rec->kind == tools::jobkinds::kDumpCheck && rec->state == JobState::Succeeded && rec->outcome && !m_demo) {
         const QString folder = rec->parameters.value(QStringLiteral("folder")).toString();
         const QString given = rec->parameters.value(QStringLiteral("title")).toString();
         const QString name = given.isEmpty() ? gameTitle(folder) : given;
         m_dumpChecks.insert(folder, DumpCheck{rec->outcome->details, rec->outcome->summary, name, QDateTime::currentDateTime()});
+        // The check that ends a repair: its result opens by itself.
+        if (rec->parameters.contains(QStringLiteral("repair"))) {
+            showDumpCheck(folder);
+            return;
+        }
         const QJsonObject counts = rec->outcome->details.value(QStringLiteral("counts")).toObject();
         const qint64 errors = counts.value(QStringLiteral("errors")).toInteger();
         const qint64 warnings = counts.value(QStringLiteral("warnings")).toInteger();
@@ -1976,7 +2108,7 @@ QString LibraryPage::statusContext() const
 
 QStringList LibraryPage::demoStates() const
 {
-    return {QStringLiteral("games"), QStringLiteral("games-list"), QStringLiteral("games-check"), QStringLiteral("images"), QStringLiteral("images-rename"),
+    return {QStringLiteral("games"), QStringLiteral("games-list"), QStringLiteral("games-check"), QStringLiteral("games-repair"), QStringLiteral("images"), QStringLiteral("images-rename"),
             QStringLiteral("languages"), QStringLiteral("dlc")};
 }
 
@@ -2008,6 +2140,21 @@ void LibraryPage::applyDemoState(const QString& name)
         setTab(GamesTab);
         auto* s = new DumpCheckSheet(window(), DumpCheckSheet::demoDetails(), QStringLiteral("2 problems and 3 warnings in 18,442 files"),
                                      QStringLiteral("Astro Bot"), QString(), QDateTime(QDate(2026, 11, 4), QTime(14, 36)));
+        s->open();
+        m_demoSheet = s;
+    } else if (name == QLatin1String("games-repair")) {
+        // The confirmation of a repair: junk, restore and backport, a file to take again.
+        setTab(GamesTab);
+        const QJsonObject d = DumpRepairSheet::demoDetails();
+        tools::RepairContext c;
+        c.backupRun = QStringLiteral("D:\\Backport\\Originals\\_backport_details\\PPSA01325");
+        c.ledgerState = QStringLiteral("APPLIED");
+        auto* s = new DumpRepairSheet(window(), [d, c](int fw, bool backport) {
+            tools::RepairContext x = c;
+            x.firmware = fw;
+            x.backport = backport;
+            return tools::planDumpRepair(d, x);
+        }, 7, QJsonObject{{QStringLiteral("backupDir"), QStringLiteral("D:\\Backport\\Originals")}, {QStringLiteral("outputDir"), QStringLiteral("D:\\Backport\\ZIPs")}});
         s->open();
         m_demoSheet = s;
     } else if (name == QLatin1String("images")) {
