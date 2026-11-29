@@ -169,7 +169,16 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Release files (make-release-unix.sh)
-        run: bash native/packaging/make-release-unix.sh --build-dir build --out-dir ci-out/release --tools-dir build/_appimage-tools
+        run: |
+          set +e
+          bash native/packaging/make-release-unix.sh --build-dir build --out-dir ci-out/release --tools-dir build/_appimage-tools 2>&1 \
+            | tee ci-out/release.txt
+          code=${PIPESTATUS[0]}
+          if [ $code -ne 0 ]; then
+            grep -E 'ERROR|error|Error' ci-out/release.txt | tail -10 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+            { echo "### Release script failed (${{ matrix.name }})"; echo '```'; tail -60 ci-out/release.txt | cut -c1-300; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $code
 
       - name: Screenshot every page with the packaged program
         env:
