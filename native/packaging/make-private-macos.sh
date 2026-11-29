@@ -11,7 +11,7 @@
 #   optionally youtube/.
 # Runs on macOS or Linux (WSL): the app is not changed, so its signature stays
 # valid. The private files go into a "tools" folder next to it, where the app
-# looks for them (Paths::toolsDir) and clears their quarantine flag at start.
+# looks for them (Paths::bundledToolsDir) and clears their quarantine flag at start.
 # Output: <out>/exFAT-Image-Builder-macos-<arch>-private.zip holding the
 # folder "exFAT Image Builder" (the app, tools/, LICENCE.txt,
 # THIRD_PARTY_NOTICES.md, README.txt), and its line in
