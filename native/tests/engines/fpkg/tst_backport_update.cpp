@@ -14,6 +14,8 @@
 #include "engines/fpkg/ContentNaming.h"
 #include "engines/fpkg/FpkgSettings.h"
 #include "engines/fpkg/PackageInspect.h"
+#include "engines/fpkg/PackageSupplement.h"
+#include "core/Zip.h"
 #include "engines/fpkg/Toolchain.h"
 
 #include "FpkgTestUtil.h"
@@ -169,6 +171,80 @@ private slots:
         QCOMPARE(firmwareGroupFromName(QStringLiteral("FW 5xx+ PPSA31544 X backport files.zip")), QStringLiteral("5xxplus"));
         QCOMPARE(firmwareGroupFromName(QStringLiteral("SDK 7 Game.zip")), QStringLiteral("5xxplus"));
         QCOMPARE(firmwareGroupFromName(QStringLiteral("Game.zip")), QString());
+    }
+
+    // GitHub #100: a base package the Publishing Tools did not build is
+    // refused when the job is checked, from the install metadata at the end
+    // of the file, not after hours of verifying and packing ("NAPS metadata
+    // missing"). The fingerprints are the measured ones (PackageSupplement.h).
+    void baseBuiltByAnotherEngineIsRefusedAtOnce()
+    {
+        const QString base = dir(QStringLiteral("naps"));
+        // A package: anything, then the stored install-metadata ZIP.
+        const auto makePackage = [&](const QString& name, const QList<std::pair<QString, QByteArray>>& members) {
+            const QString zipPath = QDir(base).filePath(name + QStringLiteral(".si.zip"));
+            zip::Writer w;
+            if (!w.open(zipPath).ok())
+                return QString();
+            for (const auto& [n, d] : members)
+                if (!w.addData(n, d, zip::Method::Store).ok())
+                    return QString();
+            if (!w.finish().ok())
+                return QString();
+            QFile z(zipPath);
+            if (!z.open(QIODevice::ReadOnly))
+                return QString();
+            const QString pkg = QDir(base).filePath(name);
+            put(base, name, QByteArray("\x7F" "FIH", 4) + QByteArray(300000, 'p') + z.readAll());
+            return pkg;
+        };
+        const QByteArray meta18(4096, 'm');
+        QList<std::pair<QString, QByteArray>> lib{{QStringLiteral("common/etc/naps_meta_18.dat"), meta18}};
+        QList<std::pair<QString, QByteArray>> sony{{QStringLiteral("common/etc/naps_meta_18.dat"), meta18}};
+        for (const char* id : {"300", "301", "302", "308"}) {
+            lib.append({QStringLiteral("common/etc/naps_meta_%1.dat").arg(QLatin1String(id)), QByteArray(48, 'n')});
+            sony.append({QStringLiteral("common/etc/naps_meta_%1.dat").arg(QLatin1String(id)), QByteArray(72, 'n')});
+        }
+        for (auto* list : {&lib, &sony}) {
+            list->append({QStringLiteral("common/etc/pfsimage.xml"), "<pfsimage/>"});
+            list->append({QStringLiteral("common/etc/playgo-chunk.dat"), QByteArray(416, 'c')});
+            list->append({QStringLiteral("config/UP0000-PPSA00000_00-0000000000000000/playgo-chunk.crc"), QByteArray(64, 'r')});
+        }
+        sony.append({QStringLiteral("common/etc/playgo-scenario.json"), "{}"});
+        const QString libPkg = makePackage(QStringLiteral("lib.pkg"), lib);
+        const QString sonyPkg = makePackage(QStringLiteral("sony.pkg"), sony);
+        const QString strippedPkg = makePackage(QStringLiteral("stripped.pkg"), {{QStringLiteral("common/etc/pfsimage.xml"), "<x/>"}});
+        QVERIFY(!libPkg.isEmpty() && !sonyPkg.isEmpty() && !strippedPkg.isEmpty());
+        put(base, QStringLiteral("plain.pkg"), QByteArray(200000, 'x')); // no metadata archive at all
+
+        auto l = readPackageSupplement(libPkg);
+        QVERIFY(l.ok() && l->found);
+        QCOMPARE(l->members.size(), 8);
+        QCOMPARE(l->sizes.value(QStringLiteral("common/etc/naps_meta_300.dat")), qint64(48));
+        QCOMPARE(l->producer, PackageProducer::LibProsperoPkg);
+        QCOMPARE(readPackageSupplement(sonyPkg)->producer, PackageProducer::PublishingTools);
+        QCOMPARE(readPackageSupplement(strippedPkg)->producer, PackageProducer::NoNapsMetadata);
+        auto plain = readPackageSupplement(QDir(base).filePath(QStringLiteral("plain.pkg")));
+        QVERIFY(plain.ok() && !plain->found);
+        QCOMPARE(plain->producer, PackageProducer::Unknown);
+
+        // The job is refused before anything runs; the other bases pass this check.
+        const QString b4 = dir(QStringLiteral("naps/b4"));
+        put(b4, QStringLiteral("eboot.bin"), "e");
+        BackportUpdateRequest r;
+        r.backport4xx = b4;
+        FpkgSettings s;
+        r.basePackage = libPkg;
+        const QString refusal = errorOf(validateBackportRequest(r, s)).message;
+        QVERIFY2(refusal.contains(QStringLiteral("not built with Sony's Publishing Tools")) && refusal.contains(QStringLiteral("NAPS metadata missing")),
+                 qPrintable(refusal));
+        r.basePackage = strippedPkg;
+        QVERIFY(errorOf(validateBackportRequest(r, s)).message.contains(QStringLiteral("no NAPS metadata")));
+        for (const QString& ok : {sonyPkg, QDir(base).filePath(QStringLiteral("plain.pkg"))}) {
+            r.basePackage = ok;
+            const Status st = validateBackportRequest(r, s);
+            QVERIFY2(st.ok() || !st.error().message.contains(QStringLiteral("NAPS")), qPrintable(st.ok() ? QString() : st.error().message));
+        }
     }
 
     void requestChecks()

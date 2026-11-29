@@ -9,6 +9,7 @@
 #include "engines/fpkg/FpkgBuilder.h"
 #include "engines/fpkg/PackageHeader.h"
 #include "engines/fpkg/PackageInspect.h"
+#include "engines/fpkg/PackageSupplement.h"
 #include "engines/fpkg/PlayGo.h"
 #include "engines/fpkg/ParamJson.h"
 #include "engines/fpkg/PubCmd.h"
@@ -591,6 +592,13 @@ Status validateBackportRequest(const BackportUpdateRequest& r, const FpkgSetting
     } else {
         if (r.basePackage.isEmpty() || !QFileInfo(r.basePackage).isFile())
             return Error(ErrorCode::NotFound, QStringLiteral("Choose the base package (.pkg)."));
+        // GitHub #100: a base the Publishing Tools did not build fails with
+        // "NAPS metadata missing" only after hours of verifying and packing;
+        // its install metadata (the last few KiB of the file) tells at once.
+        if (auto sup = readPackageSupplement(r.basePackage); sup.ok()) {
+            if (const QString why = updateBaseProblem(sup->producer, r.basePackage); !why.isEmpty())
+                return Error(ErrorCode::InvalidArgument, why);
+        }
         if (!r.gameFolder.isEmpty() && !QFileInfo(r.gameFolder).isDir())
             return Error(ErrorCode::NotFound, QStringLiteral("The game folder does not exist."));
     }
