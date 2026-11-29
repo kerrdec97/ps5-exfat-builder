@@ -141,8 +141,8 @@ jobs:
           if [ $code -ne 0 ]; then
             # Every failing test's own output, run again by CTest with the same environment.
             ctest --test-dir build --timeout 900 --rerun-failed --output-on-failure 2>&1 | tee ci-out/ctest-failed.txt
-            grep -E '^FAIL!|^   Loc:|^   Actual|^   Expected|\*\*\*(Failed|Timeout|Exception)|Segmentation|QFATAL' ci-out/ctest-failed.txt | head -60 \
-              | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+            # Every failing test and its lines, in a few public annotations.
+            python3 .github/scripts/annotate-failures.py ci-out/ctest.txt ci-out/ctest-failed.txt
             # GitHub shows ten annotations per step: the job summary (on the
             # run's page, no sign-in needed) gets every failing test and line.
             {
