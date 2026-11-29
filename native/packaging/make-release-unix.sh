@@ -172,6 +172,10 @@ check_engines
 if [ "$PLATFORM" = linux ]; then
     # ---- Linux: AppDir → AppImage + tar.gz -------------------------------------------
     TOOLS_DIR="${TOOLS_DIR:-$BUILD_DIR/_appimage-tools}"
+    # Absolute: linuxdeploy runs its Qt plug-in from another folder, and a
+    # relative $QMAKE (the wrapper below) is then not found.
+    mkdir -p "$TOOLS_DIR"
+    TOOLS_DIR="$(cd "$TOOLS_DIR" && pwd)"
     # Pinned tools (x86_64; an aarch64 build pins its own the same way).
     LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$ARCH.AppImage"
     LINUXDEPLOY_SHA256_x86_64="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d"

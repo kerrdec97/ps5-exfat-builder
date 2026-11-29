@@ -249,8 +249,12 @@ private slots:
     {
         auto refused = sendPayloadData(QStringLiteral("127.0.0.1"), closedPort(), "x");
         QVERIFY(!refused.ok());
-        QVERIFY(refused.error().message.contains(QStringLiteral("refused")));
-        QVERIFY(refused.error().message.contains(QStringLiteral("payload loader")));
+        if (m_closed.refusesConnections()) { // (see ClosedPort::refusesConnections)
+            QVERIFY2(refused.error().message.contains(QStringLiteral("refused")), qPrintable(refused.error().message));
+            QVERIFY(refused.error().message.contains(QStringLiteral("payload loader")));
+        } else {
+            qWarning("This machine never refuses a loopback connection: the \"refused\" wording is not checked.");
+        }
         COMPARE_ERROR_CODE(sendPayloadFile(QStringLiteral("127.0.0.1"), closedPort(), m_tmp.filePath(QStringLiteral("none.elf"))),
                            ErrorCode::NotFound);
         COMPARE_ERROR_CODE(sendPayloadData(QString(), 9090, "x"), ErrorCode::InvalidArgument);
@@ -433,6 +437,8 @@ private slots:
 
     void klogClientWithoutReconnectStops()
     {
+        if (!m_closed.refusesConnections())
+            QSKIP("This machine accepts and drops every loopback connection, so no port refuses one.");
         KlogClient::Options o;
         o.host = QStringLiteral("127.0.0.1");
         o.port = closedPort();
@@ -1307,7 +1313,9 @@ private slots:
         QVERIFY(!f->accepted);
         auto refused = installPackage(QStringLiteral("127.0.0.1"), closedPort(), pkg);
         QVERIFY(!refused.ok());
-        QVERIFY(refused.error().message.contains(QStringLiteral("Direct Package Installer")));
+        if (m_closed.refusesConnections()) // (see ClosedPort::refusesConnections)
+            QVERIFY2(refused.error().message.contains(QStringLiteral("Direct Package Installer")),
+                     qPrintable(refused.error().message));
         COMPARE_ERROR_CODE(installPackage(QStringLiteral("127.0.0.1"), closedPort(), m_tmp.filePath(QStringLiteral("none.pkg"))),
                            ErrorCode::NotFound);
     }

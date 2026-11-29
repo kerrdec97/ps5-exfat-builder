@@ -27,11 +27,17 @@ public:
         // refused; one that answers stays bound until another is found, so
         // the system does not hand it out again meanwhile.
         std::vector<std::unique_ptr<QTcpSocket>> answering;
-        for (int attempt = 0; m_bound && attempt < 8 && !refuses(port()); ++attempt) {
+        m_refuses = false;
+        for (int attempt = 0; m_bound && attempt < 8; ++attempt) {
+            if ((m_refuses = refuses(port())))
+                break;
             answering.push_back(std::move(m_socket));
             m_socket = std::make_unique<QTcpSocket>();
             m_bound = m_socket->bind(QHostAddress::LocalHost, 0, QAbstractSocket::DontShareAddress);
         }
+        // Some machines (GitHub's Apple Silicon runners) accept every loopback
+        // connection and drop it at once: no port refuses there, and a test
+        // of the "refused" wording can only be skipped (refusesConnections()).
 #endif
     }
     ClosedPort(const ClosedPort&) = delete;
@@ -40,6 +46,9 @@ public:
     // False when no port could be reserved; port() is then 0.
     bool isValid() const { return m_bound && m_socket->localPort() != 0; }
     quint16 port() const { return m_socket->localPort(); }
+    // False on a machine where a connection to an unused port is accepted
+    // and then dropped instead of refused; "nothing answers" still holds.
+    bool refusesConnections() const { return m_refuses; }
 
 private:
 #ifdef Q_OS_MACOS
@@ -56,6 +65,7 @@ private:
 
     std::unique_ptr<QTcpSocket> m_socket = std::make_unique<QTcpSocket>();
     bool m_bound = false;
+    bool m_refuses = true;
 };
 
 // One such port for the whole run of a test program, for the many places that
