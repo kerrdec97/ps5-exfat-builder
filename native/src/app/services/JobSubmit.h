@@ -25,7 +25,8 @@
 //                  .ffpfs/.ffpfsc → pfs.
 //   Game extract   game.extract {source (folder | image), output, unpackPacks}
 //   FPKG build     fpkg.build   {source (folder | .gp5 | image), output?, contentId?, contentVersion?,
-//                               title?, basePackage?, baseFolder?, exactSource?, updateOutput?}
+//                               title?, titleAllLanguages?, basePackage?, baseFolder?, exactSource?, updateOutput?,
+//                               dlcFolders? [folders], App builds only (#95)}
 //   FPKG add-on    fpkg.addon   {payloadFolder, output?, contentId?, entitlementKey, volumeType?}
 //   FPKG verify    fpkg.verify  {package, integrity: bool}
 //   FPKG extract   fpkg.extract {package, destination}

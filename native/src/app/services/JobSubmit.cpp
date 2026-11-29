@@ -244,6 +244,9 @@ Result<QString> submitFpkgBuild(AppContext& ctx, const QString& sourceType, cons
     for (const char* k : {"contentId", "contentVersion", "title", "basePackage", "baseFolder", "exactSource", "updateOutput"})
         if (details.contains(QLatin1String(k)) && !details.value(QLatin1String(k)).toVariant().toString().isEmpty())
             p.insert(QLatin1String(k), details.value(QLatin1String(k)));
+    // "DLC to include" (GitHub #95): App builds only.
+    if (details.value(QStringLiteral("dlcFolders")).isArray() && !details.value(QStringLiteral("dlcFolders")).toArray().isEmpty())
+        p.insert(QStringLiteral("dlcFolders"), details.value(QStringLiteral("dlcFolders")));
     // "Title for all languages" (GitHub #94): the engine's default is on.
     if (details.contains(QStringLiteral("titleAllLanguages")))
         p.insert(QStringLiteral("titleAllLanguages"), details.value(QStringLiteral("titleAllLanguages")).toBool(true));

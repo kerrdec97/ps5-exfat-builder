@@ -103,6 +103,12 @@ public:
     ui::Segmented* exfatKind() const { return m_exfatKind; } // exFAT: Standard / Compressed
     // FPKG: "Title for all languages" (GitHub #94, default on).
     ui::Switch* titleAllLanguagesSwitch() const { return m_titleAll; }
+    // FPKG App builds: "DLC to include" (GitHub #95), DLC folders packed with
+    // the game as addcont<N>, each with a dlc_emu.ini entry. As if chosen with
+    // "Add DLC folder…" (one entry per folder, kept in order, no repeats).
+    void setDlcFolders(const QStringList& folders);
+    QStringList dlcFolders() const { return m_dlcFolders; }
+    QWidget* dlcField() const { return m_dlcField; }
     // A fresh answer from the output drive, waited for at most this long
     // before a job starts (A16; tests shorten it).
     void setSpaceWaitForTests(int ms) { m_spaceWaitMs = ms; }
@@ -151,6 +157,10 @@ private:
     void updateToolsStatus();
     void applyLiveCpuLimit();
     void pickFromDlcEmu();
+    void addDlcFolder();
+    void renderDlcFolders();
+    void measureDlcFolders(); // their size, on a worker, for the free-space check
+    bool includesDlc() const;  // FPKG App build with DLC folders
     void onPackageTypeChanged();
     void updateDlcEmuNote();
     void updateStartHint();
@@ -219,6 +229,12 @@ private:
     QWidget* m_titleAllRow = nullptr;    // "Title for all languages" (#94)
     ui::Switch* m_titleAll = nullptr;
     QWidget* m_dlcEmuRow = nullptr;      // App builds of a game with dlc_emu.ini: its DLC data goes along
+    QWidget* m_dlcField = nullptr;       // "DLC to include" (App builds, #95)
+    QWidget* m_dlcRows = nullptr;
+    QVBoxLayout* m_dlcRowsLayout = nullptr;
+    QStringList m_dlcFolders;
+    qint64 m_dlcBytes = 0;               // their size (measured on a worker)
+    quint64 m_dlcGen = 0;
     QWidget* m_backportField = nullptr;  // the two backport pickers + note
     ui::PathField* m_backport4 = nullptr;
     ui::PathField* m_backport5 = nullptr;

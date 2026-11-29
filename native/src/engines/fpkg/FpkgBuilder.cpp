@@ -154,6 +154,7 @@ QJsonObject BuildRequest::toJson() const
     if (!contentVersion.isEmpty()) o.insert(QStringLiteral("contentVersion"), contentVersion);
     if (!title.isEmpty()) o.insert(QStringLiteral("title"), title);
     if (!titleAllLanguages) o.insert(QStringLiteral("titleAllLanguages"), false);
+    if (!dlcFolders.isEmpty()) o.insert(QStringLiteral("dlcFolders"), QJsonArray::fromStringList(dlcFolders));
     return o;
 }
 
@@ -174,6 +175,15 @@ Result<BuildRequest> BuildRequest::fromJson(const QJsonObject& o)
     r.contentVersion = o.value(QStringLiteral("contentVersion")).toString().trimmed();
     r.title = o.value(QStringLiteral("title")).toString();
     r.titleAllLanguages = o.value(QStringLiteral("titleAllLanguages")).toBool(true);
+    const QJsonValue dlc = o.value(QStringLiteral("dlcFolders"));
+    if (!dlc.isUndefined() && !dlc.isNull() && !dlc.isArray())
+        return Error(ErrorCode::InvalidArgument, QStringLiteral("dlcFolders must be a list of folders."));
+    for (const QJsonValue& v : dlc.toArray()) {
+        if (!v.isString())
+            return Error(ErrorCode::InvalidArgument, QStringLiteral("dlcFolders must be a list of folders."));
+        if (!v.toString().trimmed().isEmpty())
+            r.dlcFolders << v.toString().trimmed();
+    }
     if (r.source.isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Choose a game folder, image or .gp5 project to package."));
     return r;
@@ -528,7 +538,10 @@ QStringList planEmptyDirs(BuildPlan& p, const FpkgSettings& s)
         return rel;
     };
     if (s.keepDlcEmulator) {
-        if (const auto ini = readSmallFile(p.roots, QStringLiteral("dlc_emu.ini"), kDlcEmuIniMaxBytes * 4)) {
+        // With DLC folders added (#95) the packaged dlc_emu.ini is the generated one.
+        const auto ini = p.dlcEmuIni.isEmpty() ? readSmallFile(p.roots, QStringLiteral("dlc_emu.ini"), kDlcEmuIniMaxBytes * 4)
+                                               : std::optional<QByteArray>(p.dlcEmuIni);
+        if (ini) {
             const DlcEmuIni parsed = parseDlcEmuIni(*ini);
             for (const QString& w : parsed.warnings)
                 p.warnings << w;
@@ -669,6 +682,18 @@ Result<BuildPlan> planBuild(const PlanOptions& o, const FpkgSettings& s, const C
     so.leftovers.keepDlcEmulator = s.keepDlcEmulator;
     so.leftovers.removeAmprLeftovers = s.removeAmprLeftovers;
     so.leftovers.removeDumpLeftovers = s.removeDumpLeftovers;
+    // DLC folders (#95): each is read in place as the game's addcont<N>.
+    if (!o.dlcFolders.isEmpty()) {
+        if (o.isUpdate)
+            return Error(ErrorCode::InvalidArgument, QStringLiteral("DLC folders can be added to an App build only, not to an update."));
+        FW_TRY_ASSIGN(const std::vector<DlcFolder> folders, readDlcFolders(o.dlcFolders));
+        FW_TRY_ASSIGN(DlcPlan dlc, planDlcMounts(o.roots.first(), p.contentId, folders, s.keepDlcEmulator));
+        p.warnings << dlc.warnings;
+        p.dlcMounts = std::move(dlc.mounts);
+        p.dlcEmuIni = std::move(dlc.dlcEmuIni);
+        for (const DlcMount& m : p.dlcMounts)
+            so.mounts.emplace_back(m.mountFolder, m.folder);
+    }
     {
         auto scan = scanSource(o.roots, so, token);
         if (!scan.ok())
@@ -695,6 +720,22 @@ Result<BuildPlan> planBuild(const PlanOptions& o, const FpkgSettings& s, const C
 
     for (const ExcludedEntry& e : p.scan.excluded)
         p.log << QStringLiteral("excluded: %1%2 (%3)").arg(e.rel, e.isDir ? QStringLiteral("/") : QString(), e.reason);
+    for (const DlcMount& m : p.dlcMounts) {
+        const QString prefix = m.mountFolder.toLower() + u'/';
+        qint64 files = 0, bytes = 0;
+        for (const ScannedFile& f : p.scan.files)
+            if (f.rel.toLower().startsWith(prefix)) {
+                ++files;
+                bytes += f.size;
+            }
+        p.log << QStringLiteral("dlc folder: %1 (%2) packed as %3 (%4 file(s), %5), dlc_emu.ini entry added")
+                     .arg(QDir::toNativeSeparators(m.folder), m.contentId, m.mountFolder)
+                     .arg(files)
+                     .arg(formatBytes(bytes));
+        if (files == 0)
+            p.warnings << QStringLiteral("The DLC folder %1 (%2) has no files to pack; %3 is packed empty.")
+                              .arg(QDir::toNativeSeparators(m.folder), m.contentId, m.mountFolder);
+    }
 
     if (const ScannedFile* eboot = p.scan.findFile(QStringLiteral("eboot.bin"))) {
         QFile f(toLongPath(eboot->absPath));
@@ -864,9 +905,13 @@ Result<BuildPlan> planBuild(const PlanOptions& o, const FpkgSettings& s, const C
     }
     for (const auto& u : udsAdd)
         in.files.emplace_back(u.first, u.second.size());
+    // DLC folders added (#95): the packaged dlc_emu.ini is generated, in place of the game's own or new.
+    const ScannedFile* gameIni = p.dlcEmuIni.isEmpty() ? nullptr : p.scan.findFile(QStringLiteral("dlc_emu.ini"));
+    if (!p.dlcEmuIni.isEmpty() && !gameIni)
+        in.files.emplace_back(QStringLiteral("dlc_emu.ini"), p.dlcEmuIni.size());
     for (const ScannedFile& f : p.scan.files)
         if (!replaced.contains(f.rel.toLower()))
-            in.files.emplace_back(f.rel, f.size);
+            in.files.emplace_back(f.rel, &f == gameIni ? qint64(p.dlcEmuIni.size()) : f.size);
     {
         auto pg = planPlayGo(in);
         if (!pg.ok())
@@ -907,6 +952,16 @@ Result<BuildPlan> planBuild(const PlanOptions& o, const FpkgSettings& s, const C
         e.data = u.second;
         p.entries.push_back(e);
     }
+    if (!p.dlcEmuIni.isEmpty() && !gameIni) {
+        PlannedEntry e;
+        e.dst = QStringLiteral("dlc_emu.ini");
+        e.src = relUnder(p.assetsDir, QStringLiteral("dlc_emu.ini"));
+        e.size = p.dlcEmuIni.size();
+        e.chunk = p.playgo.fileChunk(e.dst);
+        e.kind = EntryKind::GeneratedFile;
+        e.data = p.dlcEmuIni;
+        p.entries.push_back(e);
+    }
     for (const PlannedPayload& pl : p.playgo.payloads) {
         PlannedEntry e;
         e.dst = pl.dst;
@@ -935,6 +990,13 @@ Result<BuildPlan> planBuild(const PlanOptions& o, const FpkgSettings& s, const C
             e.origin = f.absPath;
             e.selfPlan = *fix;
             e.size = f.size + fix->padding;
+        } else if (&f == gameIni) {
+            // The game's dlc_emu.ini with the added DLC's entries; the dump keeps its own.
+            e.kind = EntryKind::GeneratedFile;
+            e.src = relUnder(p.assetsDir, QStringLiteral("dlc_emu.ini"));
+            e.origin = f.absPath;
+            e.data = p.dlcEmuIni;
+            e.size = p.dlcEmuIni.size();
         } else if (const auto stub = udsReplace.constFind(low); stub != udsReplace.cend()) {
             e.kind = EntryKind::GeneratedFile;
             e.src = relUnder(p.assetsDir, f.rel);
@@ -1091,6 +1153,31 @@ Status validateBuildRequest(const BuildRequest& r, const FpkgSettings& s)
         }
     } else if (!r.baseFolder.isEmpty() || r.exactSource) {
         return Error(ErrorCode::InvalidArgument, QStringLiteral("An original game folder only applies to update builds."));
+    }
+    // DLC folders packed with the game (#95). A game folder is checked here
+    // in full; an image or an archive is checked again once it is staged.
+    if (!r.dlcFolders.isEmpty()) {
+        if (r.isUpdate())
+            return Error(ErrorCode::InvalidArgument, QStringLiteral("DLC folders can be added to an App build only, not to an update."));
+        if (src.isFile() && src.suffix().compare(QStringLiteral("gp5"), Qt::CaseInsensitive) == 0)
+            return Error(ErrorCode::InvalidArgument,
+                         QStringLiteral("DLC folders cannot be added to a .gp5 project, which is built as it is. Build from "
+                                        "the game folder instead."));
+        FW_TRY_ASSIGN(const std::vector<DlcFolder> dlc, readDlcFolders(r.dlcFolders));
+        for (const DlcFolder& d : dlc)
+            if (isSameOrInside(output, d.folder))
+                return Error(ErrorCode::InvalidArgument,
+                             QStringLiteral("The output folder is inside the DLC folder %1. Choose a folder outside it.").arg(native(d.folder)));
+        if (src.isDir()) {
+            QString gameCid;
+            const QString pj = findPathCaseInsensitive(src.absoluteFilePath(), QStringLiteral("sce_sys/param.json"), false);
+            if (!pj.isEmpty())
+                if (auto prm = readParamJson(pj); prm.ok())
+                    gameCid = prm->value(QStringLiteral("contentId")).toString().trimmed();
+            FW_TRY(planDlcMounts(src.absoluteFilePath(), gameCid, dlc, s.keepDlcEmulator));
+        } else if (!s.keepDlcEmulator) {
+            FW_TRY(planDlcMounts(QString(), QString(), dlc, false)); // the same refusal as for a folder
+        }
     }
     const PubToolchain tc = locatePublisher(s.pubToolsPath, s.wineExecutable);
     if (!tc.ok())
@@ -1970,6 +2057,8 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
         forbidden << sourceRoot;
     if (gp5Source)
         forbidden << srcInfo.absolutePath();
+    for (const QString& d : req.dlcFolders)
+        forbidden << QFileInfo(d).absoluteFilePath();
     AsciiAliases aliases(aliasBases(ctx.tempDir, output), forbidden, log);
 
     // ---- a user's .gp5 project, passed to img_create as it is ------------------------------
@@ -2142,6 +2231,7 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
     po.contentVersion = req.contentVersion;
     po.title = req.title;
     po.titleAllLanguages = req.titleAllLanguages;
+    po.dlcFolders = req.dlcFolders;
     po.haveDds2png = !dds2png.isEmpty();
     auto planned = planBuild(po, s, ctx.token);
     if (!planned.ok())
@@ -2156,6 +2246,17 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
                  .arg(plan.emptyDirs.size()));
     for (const QString& w : std::as_const(plan.warnings))
         log.warn(w);
+    if (!plan.dlcMounts.empty()) {
+        QJsonArray dlcList;
+        for (const DlcMount& m : plan.dlcMounts) {
+            log.info(QStringLiteral("DLC %1 from %2 is packed as %3, with its dlc_emu.ini entry (mount point %4).")
+                         .arg(m.contentId, native(m.folder), m.mountFolder, m.mountPoint()));
+            dlcList.append(QJsonObject{{QStringLiteral("folder"), m.folder},
+                                       {QStringLiteral("contentId"), m.contentId},
+                                       {QStringLiteral("mountPoint"), m.mountPoint()}});
+        }
+        outcome.details.insert(QStringLiteral("dlc"), dlcList);
+    }
 
     QStringList finals;
     if (!plan.isUpdate) {
@@ -2194,6 +2295,8 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
     pr->beginPhase(PhGenerate, generated);
     for (const QString& r : roots)
         FW_TRY(mapDir(aliases, r, plan.isUpdate && r == roots.first() ? QStringLiteral("upd") : QStringLiteral("src")));
+    for (const DlcMount& m : plan.dlcMounts)
+        FW_TRY(mapDir(aliases, m.folder, QStringLiteral("dlc")));
     FW_TRY(mapDir(aliases, output, QStringLiteral("out")));
     if (plan.isUpdate)
         FW_TRY(mapDir(aliases, QFileInfo(req.basePackage).absolutePath(), QStringLiteral("ref")));
@@ -2297,6 +2400,8 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
               << QStringLiteral("source=%1").arg(native(roots.first()));
     if (roots.size() > 1)
         createLog << QStringLiteral("base=%1").arg(native(roots[1]));
+    for (const DlcMount& m : plan.dlcMounts)
+        createLog << QStringLiteral("dlc=%1 -> %2 (%3)").arg(native(m.folder), m.mountFolder, m.contentId);
     createLog << QStringLiteral("content_id=%1").arg(plan.contentId)
               << QStringLiteral("content_version=%1").arg(plan.version.text())
               << QStringLiteral("files=%1").arg(plan.fileEntries)

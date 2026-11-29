@@ -9,6 +9,7 @@
 #include "core/Tr.h"
 #include "engines/fpkg/AsciiAliases.h"
 #include "engines/fpkg/ContentNaming.h"
+#include "engines/fpkg/DlcInclude.h"
 #include "engines/fpkg/DumpRules.h"
 #include "engines/fpkg/FpkgBuilder.h"
 #include "engines/fpkg/Gp5.h"
@@ -2210,6 +2211,61 @@ private slots:
         QCOMPARE(defaultOutputFolder(QDir(g).filePath(QStringLiteral("Game")), QString()), QDir(g).filePath(QStringLiteral("Game-pkg")));
         QCOMPARE(defaultOutputFolder(QDir(g).filePath(QStringLiteral("img.exfat")), QString()), QDir(g).filePath(QStringLiteral("img-pkg")));
         QCOMPARE(defaultOutputFolder(QDir(g).filePath(QStringLiteral("Game")), d), QFileInfo(d).absoluteFilePath());
+    }
+    // GitHub #95: a DLC folder is walked in place as a root folder of the game.
+    void scannerMountsAFolderAsARootFolder()
+    {
+        const QString game = dir(QStringLiteral("mount/game"));
+        const QString dlc = dir(QStringLiteral("mount/dlc"));
+        QVERIFY(put(game, QStringLiteral("sce_sys/param.json"), "{}"));
+        QVERIFY(put(game, QStringLiteral("zzz.bin"), "z"));
+        QVERIFY(put(dlc, QStringLiteral("sce_sys/param.json"), "{}"));
+        QVERIFY(put(dlc, QStringLiteral("sce_sys/about/x.sprx"), "x")); // only the game's own sce_sys/about is the SDK's
+        QVERIFY(put(dlc, QStringLiteral("Thumbs.db"), "junk"));
+        QVERIFY(put(dlc, QStringLiteral("data/a.pak"), "a"));
+        ScanOptions so;
+        so.mounts.emplace_back(QStringLiteral("addcont3"), dlc);
+        auto r = scanSource({game}, so, {});
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : r.error().message));
+        QStringList rels;
+        for (const ScannedFile& f : r->files)
+            rels << f.rel;
+        // In walk order, as if the folder were the game's addcont3.
+        QCOMPARE(rels, (QStringList{QStringLiteral("addcont3/data/a.pak"), QStringLiteral("addcont3/sce_sys/about/x.sprx"),
+                                    QStringLiteral("addcont3/sce_sys/param.json"), QStringLiteral("sce_sys/param.json"),
+                                    QStringLiteral("zzz.bin")}));
+        QCOMPARE(QDir::cleanPath(r->findFile(QStringLiteral("addcont3/data/a.pak"))->absPath),
+                 QDir::cleanPath(QDir(dlc).filePath(QStringLiteral("data/a.pak"))));
+        QVERIFY(r->hasFileUnder(QStringLiteral("addcont3")));
+        QVERIFY(std::any_of(r->excluded.begin(), r->excluded.end(),
+                            [](const ExcludedEntry& e) { return e.rel == u"addcont3/Thumbs.db"; }));
+        // A name the game already has (any letter case) is refused; a missing folder too.
+        QVERIFY(QDir().mkpath(QDir(game).filePath(QStringLiteral("AddCont3"))));
+        QCOMPARE(errorOf(scanSource({game}, so, {})).code, ErrorCode::AlreadyExists);
+        so.mounts = {{QStringLiteral("addcont4"), QDir(dlc).filePath(QStringLiteral("nope"))}};
+        QCOMPARE(errorOf(scanSource({game}, so, {})).code, ErrorCode::NotFound);
+    }
+
+    void dlcEmuIniEntriesAreAppended()
+    {
+        DlcMount m;
+        m.contentId = QStringLiteral("UP0000-PPSA01234_00-DLCALPHA00000001");
+        m.mountFolder = QStringLiteral("addcont0");
+        const QByteArray entry = "[PSAC]\r\ncontent_id=UP0000-PPSA01234_00-DLCALPHA00000001\r\ndownload_status=INSTALLED\r\n"
+                                 "mount_point=/app0/addcont0\r\n";
+        QCOMPARE(dlcEmuIniWith({}, {m}), entry);
+        QCOMPARE(dlcEmuIniWith("\r\n", {m}), QByteArray("\r\n") + entry); // only blank space before
+        // The game's bytes are kept (comments too); a missing last line end is added.
+        QCOMPARE(dlcEmuIniWith("# mine\r\n[PSAC]\r\ncontent_id=X", {m}),
+                 QByteArray("# mine\r\n[PSAC]\r\ncontent_id=X\r\n\r\n") + entry);
+        QCOMPARE(dlcEmuIniWith("[PSAC]\r\ncontent_id=X\r\n\r\n", {m}), QByteArray("[PSAC]\r\ncontent_id=X\r\n\r\n") + entry);
+        QCOMPARE(dlcEmuIniWith("[PSAC]\r\ncontent_id=X\r\n", {}), QByteArray("[PSAC]\r\ncontent_id=X\r\n"));
+        // What the app's DLC emulator parser reads back.
+        const DlcEmuIni back = parseDlcEmuIni(dlcEmuIniWith("[PSAC]\ncontent_id=UP0000-PPSA01234_00-GAMEOWNENTRY0001\n", {m}));
+        QCOMPARE(back.entries.size(), size_t(2));
+        QCOMPARE(back.entries[1].contentId, m.contentId);
+        QCOMPARE(back.entries[1].mountFolder(), QStringLiteral("addcont0"));
+        QCOMPARE(back.entries[1].downloadStatus, QStringLiteral("INSTALLED"));
     }
 };
 

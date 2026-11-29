@@ -48,8 +48,31 @@ builds the base package and the backport updates in one go.
 #### DLC in the game package
 
 A DLC `.pkg` cannot be added to an App build. DLC data can travel inside the
-game package through a DLC emulator that the dump already has (`dlc_emu.ini`
-in the game folder and its modules in `fakelib`):
+game package through a DLC emulator in the game (`dlc_emu.ini` and its modules
+in `fakelib`).
+
+**DLC to include** (under **Package**, App type) does it for you:
+
+1. Unpack each DLC `.pkg` into a folder of its own (**Image tools** extracts
+   one). The folder must hold the DLC's `sce_sys\param.json`, which names its
+   Content ID.
+2. Click **Add DLC folder…** for each of them.
+3. Build. Each DLC goes into the package as the next free `addcont` folder
+   (`addcont0`, `addcont1` … after any the game already has), and the packaged
+   `dlc_emu.ini` gets one entry per DLC (its Content ID,
+   `mount_point=/app0/addcontN`, `download_status=INSTALLED`) after the
+   game's own entries.
+
+Your game folder and the DLC folders are not changed: the files are read
+where they are. The build stops before it starts when a folder has no
+Content ID, two folders are the same DLC, the game's `dlc_emu.ini` already
+lists one of them, **Keep the DLC emulator** is off, or the game has no DLC
+emulator modules in `fakelib` (`libSceAppContent.sprx`). The Backport tab's
+**Add DLC…** adds those modules (the dlc_emu libraries), or use the files of
+the dump you have. DLC folders cannot be combined with backport updates, a
+`.gp5` project or an Update; exFAT, FFPKG and PFS images do not take them.
+
+You can also do it by hand:
 
 1. Put the files of each DLC into its own folder in the game folder, for
    example `addcont0`.

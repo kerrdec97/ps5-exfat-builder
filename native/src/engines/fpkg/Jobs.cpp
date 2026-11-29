@@ -61,7 +61,7 @@ QString FpkgBuildJob::subtitle() const
 
 QStringList FpkgBuildJob::busyPaths() const
 {
-    return busyList(m_request.source, m_request.output, {m_request.basePackage, m_request.baseFolder});
+    return busyList(m_request.source, m_request.output, QStringList{m_request.basePackage, m_request.baseFolder} + m_request.dlcFolders);
 }
 
 Status FpkgBuildJob::validate(const SettingsValues& settings) const

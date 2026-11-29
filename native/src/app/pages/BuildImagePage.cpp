@@ -30,11 +30,13 @@
 #include <QApplication>
 #include <QCursor>
 #include <QDir>
+#include <QDirIterator>
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHash>
+#include <QJsonArray>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
@@ -912,6 +914,33 @@ void BuildImagePage::buildPackageCard()
     }
     m_dlcEmuRow->hide();
     details->body()->addWidget(m_dlcEmuRow);
+    // DLC to include (GitHub #95): DLC folders packed with the game. The
+    // engine reads them in place as addcont<N> and adds their dlc_emu.ini
+    // entries to the package; the game folder is not changed.
+    {
+        auto* box = new QWidget(details);
+        auto* bl = vbox(box, space::sm);
+        m_dlcRows = new QWidget(box);
+        m_dlcRowsLayout = vbox(m_dlcRows, space::xs);
+        m_dlcRows->hide();
+        bl->addWidget(m_dlcRows);
+        auto* row = new QWidget(box);
+        auto* rh = hbox(row, space::sm);
+        auto* add = button(FW_TR("Add DLC folder…"), ButtonVariant::Secondary, QStringLiteral("folder_plus"), row);
+        add->setObjectName(QStringLiteral("add-dlc-folder"));
+        connect(add, &QPushButton::clicked, this, &BuildImagePage::addDlcFolder);
+        rh->addWidget(add);
+        rh->addStretch(1);
+        bl->addWidget(row);
+        auto* note = caption(FW_TR("Optional. Each folder is one DLC's extracted content, with its own sce_sys/param.json. It is packed "
+                                   "as the next free addcont folder with a dlc_emu.ini entry; your folders are not changed. The game "
+                                   "needs the DLC emulator in fakelib."), box);
+        note->setWordWrap(true);
+        bl->addWidget(note);
+        m_dlcField = field(FW_TR("DLC to include"), box, {}, details);
+        m_dlcField->setObjectName(QStringLiteral("dlc-to-include"));
+        details->body()->addWidget(m_dlcField);
+    }
     connect(m_version, &QLineEdit::textEdited, this, [this] { m_autoVersion.clear(); });
     connect(m_contentId, &QLineEdit::textEdited, this, [this] { m_addonIdFor.clear(); });
     connect(m_contentId, &QLineEdit::textChanged, this, [this] { renderFileName(); });
@@ -1873,6 +1902,7 @@ void BuildImagePage::onPackageTypeChanged()
                                                    "cannot be changed here."));
     m_titleRow->setVisible(!backport);
     m_titleAllRow->setVisible(!backport && t != QLatin1String("addon"));
+    m_dlcField->setVisible(t == QLatin1String("app"));
     if (backport) {
         m_backportNote->setText(QStringLiteral(
             "Each backport becomes its own small update that installs over the base package, so the base stays the original "
@@ -1922,6 +1952,95 @@ void BuildImagePage::updateDlcEmuNote()
     const JobOptionsPanel* fpkgOptions = optionsPanel(kFormatFpkg);
     const bool kept = !fpkgOptions || fpkgOptions->effectiveValue(fpkg::keys::kKeepDlcEmulator).toBool();
     m_dlcEmuRow->setVisible(app && folder && kept && QFileInfo(QDir(m_sourcePath).filePath(QStringLiteral("dlc_emu.ini"))).isFile());
+}
+
+bool BuildImagePage::includesDlc() const
+{
+    return isFpkg() && m_packageType && packageTypeKind() == PackageType::App && !m_dlcFolders.isEmpty();
+}
+
+void BuildImagePage::setDlcFolders(const QStringList& folders)
+{
+    QStringList list;
+    for (const QString& f : folders) {
+        const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(f.trimmed()));
+        if (clean.isEmpty() || clean == QLatin1String("."))
+            continue;
+        const bool seen = std::any_of(list.begin(), list.end(), [&](const QString& o) {
+            return isSameOrInside(o, clean) && isSameOrInside(clean, o);
+        });
+        if (!seen)
+            list << clean;
+    }
+    if (list == m_dlcFolders)
+        return;
+    m_dlcFolders = list;
+    renderDlcFolders();
+    measureDlcFolders();
+}
+
+void BuildImagePage::addDlcFolder()
+{
+    const QString start = m_dlcFolders.isEmpty() ? QString() : QFileInfo(m_dlcFolders.last()).absolutePath();
+    const QString d = QFileDialog::getExistingDirectory(window(), FW_TR("Choose a DLC's folder (it holds sce_sys/param.json)"), start);
+    if (d.isEmpty())
+        return;
+    setDlcFolders(m_dlcFolders + QStringList{d});
+}
+
+void BuildImagePage::renderDlcFolders()
+{
+    while (QLayoutItem* item = m_dlcRowsLayout->takeAt(0)) {
+        if (QWidget* w = item->widget())
+            w->deleteLater();
+        delete item;
+    }
+    for (const QString& f : std::as_const(m_dlcFolders)) {
+        auto* row = new QWidget(m_dlcRows);
+        auto* h = hbox(row, space::sm);
+        auto* path = new ElideLabel(nativePath(f), Qt::ElideMiddle, row);
+        path->setFont(font::monoSmall());
+        keepLeftToRight(path);
+        setTextColor(path, color::fg_1);
+        h->addWidget(path, 1);
+        auto* remove = new IconButton(QStringLiteral("close"), FW_TR("Remove this DLC folder"), IconButton::Size::Small, row);
+        connect(remove, &QToolButton::clicked, this, [this, f] {
+            QStringList rest = m_dlcFolders;
+            rest.removeAll(f);
+            setDlcFolders(rest);
+        });
+        h->addWidget(remove);
+        m_dlcRowsLayout->addWidget(row);
+    }
+    m_dlcRows->setVisible(!m_dlcFolders.isEmpty());
+}
+
+void BuildImagePage::measureDlcFolders()
+{
+    const quint64 gen = ++m_dlcGen;
+    m_dlcBytes = 0;
+    if (m_dlcFolders.isEmpty()) {
+        checkSpace();
+        return;
+    }
+    QPointer<BuildImagePage> self(this);
+    const QStringList folders = m_dlcFolders;
+    (void)QtConcurrent::run([self, folders, gen] {
+        qint64 total = 0;
+        for (const QString& f : folders) {
+            QDirIterator it(f, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                it.next();
+                total += it.fileInfo().size();
+            }
+        }
+        QMetaObject::invokeMethod(qApp, [self, gen, total] {
+            if (!self || gen != self->m_dlcGen)
+                return; // the list changed meanwhile
+            self->m_dlcBytes = total;
+            self->checkSpace();
+        }, Qt::QueuedConnection);
+    });
 }
 
 // What the form knows to be missing without reading anything, in the words
@@ -2172,6 +2291,8 @@ qint64 BuildImagePage::neededBytes() const
     if (isFpkg() && packageTypeKind() == PackageType::Backport)
         return 0;
     const QString f = format();
+    if (f == kFormatFpkg && includesDlc())
+        return m_summary.bytes + m_dlcBytes; // the DLC folders go into the package too (#95)
     if (f == jobs::kFormatFfpfsc || f == kFormatFpkg || f == kFormatZstdFolder)
         return m_summary.bytes; // compressed: never more than the source
     qint64 need = qint64(double(m_summary.bytes) * 1.006) + 64LL * 1024 * 1024;
@@ -2494,6 +2615,13 @@ QString BuildImagePage::validateForm()
             if (!hasBackports())
                 return FW_TR("Choose at least one backport (a folder or a ZIP): 4.xx or 5.xx+.");
         }
+        if (ptype == PackageType::App && !m_dlcFolders.isEmpty()) {
+            if (kind == QLatin1String("gp5"))
+                return FW_TR("DLC folders cannot be added to a .gp5 project, which is built as it is. Build from the game folder instead.");
+            if (hasBackports())
+                return FW_TR("DLC folders cannot be combined with backport updates yet. Build the package with its DLC first, then "
+                             "the backports with the Backport type against it.");
+        }
         if (ptype == PackageType::App && hasBackports()) {
             if (kind != QLatin1String("folder"))
                 return FW_TR("Backport updates require a game folder source. GP5 sources and images cannot be combined "
@@ -2575,6 +2703,8 @@ Result<QString> BuildImagePage::submit(bool)
             return jobs::submitFpkgBackport(m_ctx, p, overrides);
         }
         details.insert(QStringLiteral("packageType"), type);
+        if (ptype == PackageType::App && !m_dlcFolders.isEmpty())
+            details.insert(QStringLiteral("dlcFolders"), QJsonArray::fromStringList(m_dlcFolders));
         if (ptype == PackageType::Update)
             details.insert(QStringLiteral("basePackage"), m_basePackage->path().trimmed());
         if (ptype == PackageType::Addon) {
@@ -2619,7 +2749,7 @@ QStringList BuildImagePage::demoStates() const
 {
     return {QStringLiteral("space-error"), QStringLiteral("format-exfat"), QStringLiteral("format-exfat-compressed"), QStringLiteral("format-ffpkg"), QStringLiteral("format-pfs"),
             QStringLiteral("format-fpkg"), QStringLiteral("format-zstd"), QStringLiteral("format-zstdimage"), QStringLiteral("advanced-exfat"), QStringLiteral("advanced-zstd"), QStringLiteral("advanced-zstdimage"), QStringLiteral("advanced-fpkg"), QStringLiteral("several-games"),
-            QStringLiteral("fpkg-backport"), QStringLiteral("building"), QStringLiteral("built"), QStringLiteral("build-failed")};
+            QStringLiteral("fpkg-backport"), QStringLiteral("fpkg-dlc"), QStringLiteral("building"), QStringLiteral("built"), QStringLiteral("build-failed")};
 }
 
 namespace {
@@ -2694,7 +2824,7 @@ void BuildImagePage::applyDemoState(const QString& name)
         s.gameRoots = {QStringLiteral("D:/PS5/Dumps/PPSA01342 Demon's Souls"), QStringLiteral("D:/PS5/Dumps/PPSA03016 Returnal"),
                        QStringLiteral("D:/PS5/Dumps/Spider-Man 2/PPSA03420-app")};
     }
-    if (name == QLatin1String("fpkg-backport"))
+    if (name == QLatin1String("fpkg-backport") || name == QLatin1String("fpkg-dlc"))
         fmt = kFormatFpkg;
     setFormat(fmt);
     m_sourcePath = s.folder;
@@ -2711,6 +2841,14 @@ void BuildImagePage::applyDemoState(const QString& name)
         m_baseInfo->show();
         m_version->setText(QStringLiteral("01.004.001"));
         renderFileName();
+        QTimer::singleShot(0, this, [this] {
+            scrollArea()->verticalScrollBar()->setValue(m_packageCard->mapTo(scrollArea()->widget(), QPoint(0, 0)).y() - space::sm); // as far under the pinned header as the first card
+        });
+    }
+    if (name == QLatin1String("fpkg-dlc")) {
+        // "DLC to include" (GitHub #95) with two DLC folders.
+        setDlcFolders({QStringLiteral("D:/PS5/DLC/PPSA01342 Demon's Souls - Digital Art Book"),
+                       QStringLiteral("D:/PS5/DLC/PPSA01342 Demon's Souls - Soundtrack")});
         QTimer::singleShot(0, this, [this] {
             scrollArea()->verticalScrollBar()->setValue(m_packageCard->mapTo(scrollArea()->widget(), QPoint(0, 0)).y() - space::sm); // as far under the pinned header as the first card
         });
@@ -2745,6 +2883,7 @@ void BuildImagePage::clearDemoState()
         m_autoVersion.clear();
         m_baseTitleId.clear();
         m_packageType->setCurrentValue(QStringLiteral("app"));
+        setDlcFolders({});
         setSource({});
         scrollArea()->verticalScrollBar()->setValue(0);
     }
