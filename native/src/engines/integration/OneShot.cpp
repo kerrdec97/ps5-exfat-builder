@@ -400,7 +400,7 @@ public:
             for (const QString& z : zips)
                 if (!built.outputs.contains(z))
                     built.outputs << z;
-        QJsonArray zipList, bpList;
+        QJsonArray bpList;
         for (const Backport& b : backports)
             bpList.append(QJsonObject{{QStringLiteral("targetSdk"), b.sdk},
                                       {QStringLiteral("group"), b.group},
