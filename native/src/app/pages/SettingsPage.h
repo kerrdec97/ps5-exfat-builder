@@ -62,6 +62,8 @@ private:
     void applyValue(const QString& key, const QVariant& value);
     void refreshRow(const QString& key);
     void refreshDependencyStates();
+    // A tool row's fixJob button (macOS: Download Wine): queued, with a toast.
+    void startFixJob(const QString& id, const QString& kind);
     void updateSectionHeader();
     void updateSectionBadges();
     void updateAdvancedSummary();

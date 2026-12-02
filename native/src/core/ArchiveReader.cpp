@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringDecoder>
 #include <QtEndian>
 
@@ -1431,6 +1432,189 @@ Status visitArchive(const ArchiveListing& listing, const QString& onlyUnder, con
         if (!it->seen)
             return mismatch(QStringLiteral("%1 is missing").arg(it.key()));
     return success();
+}
+
+namespace {
+
+#ifdef Q_OS_WIN
+constexpr bool kPosixFiles = false;
+#else
+constexpr bool kPosixFiles = true;
+#endif
+
+// The permission bits of a POSIX mode as Qt names them.
+QFileDevice::Permissions permissionsOf(int mode)
+{
+    QFileDevice::Permissions p;
+    const std::pair<int, QFileDevice::Permissions> bits[] = {
+        {0400, QFileDevice::ReadOwner | QFileDevice::ReadUser},   {0200, QFileDevice::WriteOwner | QFileDevice::WriteUser},
+        {0100, QFileDevice::ExeOwner | QFileDevice::ExeUser},     {040, QFileDevice::ReadGroup},
+        {020, QFileDevice::WriteGroup},                            {010, QFileDevice::ExeGroup},
+        {04, QFileDevice::ReadOther},                              {02, QFileDevice::WriteOther},
+        {01, QFileDevice::ExeOther}};
+    for (const auto& [bit, perm] : bits)
+        if (mode & bit)
+            p |= perm;
+    return p;
+}
+
+// A link target that stays below the link's own folder: relative, not empty,
+// no "..", no "." alone and no backslash (one name on POSIX, a separator to
+// anything that reads it as Windows paths).
+bool isDownwardLink(const QString& target)
+{
+    if (target.isEmpty() || target.startsWith(u'/') || target.contains(u'\\') || target.contains(QChar(0)))
+        return false;
+    for (const QString& part : target.split(u'/', Qt::SkipEmptyParts))
+        if (part == QLatin1String("..") || part == QLatin1String("."))
+            return false;
+    return !target.split(u'/', Qt::SkipEmptyParts).isEmpty();
+}
+
+} // namespace
+
+Result<ExtractResult> extractProgramArchive(const QString& path, const QString& destination, const CancellationToken& token,
+                                            ProgressReporter* progress)
+{
+    if (sniffArchive(path) != ArchiveKind::SevenZip)
+        return Error(ErrorCode::Unsupported, QStringLiteral("%1 is not a 7z archive.").arg(nameOf(path)));
+    FW_TRY(checkSevenZipHeader(path));
+    if (QDir(destination).exists() && !QDir(destination).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+        return Error(ErrorCode::AlreadyExists, QStringLiteral("%1 is not empty, so nothing was unpacked into it.").arg(QDir::toNativeSeparators(destination)));
+    if (!QDir().mkpath(destination))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(QDir::toNativeSeparators(destination)));
+    const QString archive = nameOf(path);
+    ArchiveListing listing;
+    listing.path = path;
+    listing.kind = ArchiveKind::SevenZip;
+    listing.volumes << path;
+    LaReader r;
+    FW_TRY(r.open(listing, token));
+    const QDir dest(destination);
+    ExtractResult result;
+    QSet<QString> links; // created so far, by their name in the archive (lower case: no write through one by another spelling)
+    const auto unsafe = [&](const QString& name) {
+        return Error(ErrorCode::CorruptData, QStringLiteral("%1 contains an unsafe path (%2); it was not unpacked.").arg(archive, name));
+    };
+    qsizetype entries = 0;
+    for (;;) {
+        struct archive_entry* e = nullptr;
+        const int rc = archive_read_next_header(r.handle(), &e);
+        if (rc == ARCHIVE_EOF)
+            break;
+        if (rc == ARCHIVE_RETRY)
+            continue;
+        if (rc < ARCHIVE_WARN)
+            return r.failure({});
+        if (!token.checkpoint())
+            return Error::cancelled();
+        if (++entries > kMaxEntries)
+            return tooManyEntries(path);
+        QString name;
+        if (!r.entryName(e, name))
+            return unreadableName(path, {});
+        if (name.size() > kMaxNameLength)
+            return nameTooLong(path, name);
+        const QString rel = zip::Reader::extractedPath(name);
+        if (rel.isEmpty()) {
+            if (isDestinationItself(name))
+                continue;
+            return unsafe(name);
+        }
+        const QString target = dest.filePath(rel);
+        if (!isSameOrInside(target, destination))
+            return unsafe(name);
+        // Never through a link this pass made: every folder above the entry is a real one.
+        {
+            const QStringList parts = rel.split(u'/');
+            QString above;
+            for (qsizetype i = 0; i + 1 < parts.size(); ++i) {
+                above += (i ? QStringLiteral("/") : QString()) + parts.at(i);
+                if (links.contains(above.toLower()))
+                    return unsafe(name);
+            }
+        }
+        if (archive_entry_hardlink_is_set(e))
+            return Error(ErrorCode::Unsupported, QStringLiteral("%1 holds a hard link (%2), which this app does not unpack.").arg(archive, name));
+        const auto type = archive_entry_filetype(e);
+        if (type == AE_IFDIR) {
+            if (QFileInfo(target).isSymLink() || !QDir().mkpath(target))
+                return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(rel));
+            continue;
+        }
+        if (type == AE_IFLNK) {
+            const char* raw = archive_entry_symlink_utf8(e);
+            QString linkTarget;
+            if (!raw || !decodeUtf8(raw, qsizetype(qstrlen(raw)), linkTarget) || !isDownwardLink(linkTarget))
+                return Error(ErrorCode::CorruptData,
+                             QStringLiteral("%1 holds a link that points outside its folder (%2); it was not unpacked.").arg(archive, name));
+            links.insert(rel.toLower());
+            if constexpr (kPosixFiles) {
+                QDir().mkpath(QFileInfo(target).absolutePath());
+                QFile link(linkTarget);
+                // QFile::link() hands the target to symlink() as it is (relative here).
+                if (QFileInfo(target).exists() || QFileInfo(target).isSymLink() || !link.link(target))
+                    return Error(ErrorCode::IoError, QStringLiteral("Could not create the link %1.").arg(rel), link.errorString());
+                ++result.files;
+                if (progress)
+                    progress->advanceFiles(1);
+            } else {
+                ++result.linksSkipped; // a Windows shortcut is no link to a program
+            }
+            continue;
+        }
+        if (type != AE_IFREG)
+            return Error(ErrorCode::Unsupported, QStringLiteral("%1 holds %2, which is neither a file, a folder nor a link.").arg(archive, name));
+        const qint64 listed = std::max<qint64>(0, archive_entry_size(e));
+        QDir().mkpath(QFileInfo(target).absolutePath());
+        PartFile part(target);
+        QFile out(toLongPath(part.partPath()));
+        if (!out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+            return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(rel), out.errorString());
+        qint64 produced = 0;
+        for (;;) {
+            const void* block = nullptr;
+            size_t size = 0;
+            la_int64_t offset = 0;
+            const int rd = archive_read_data_block(r.handle(), &block, &size, &offset);
+            if (rd == ARCHIVE_EOF)
+                break;
+            if (rd == ARCHIVE_RETRY)
+                continue;
+            if (rd != ARCHIVE_OK)
+                return r.failure(name);
+            if (size == 0)
+                continue;
+            if (offset != produced)
+                return Error(ErrorCode::CorruptData, QStringLiteral("%1 is damaged in %2.").arg(name, archive),
+                             QStringLiteral("data at %1, expected at %2").arg(offset).arg(produced));
+            if (qint64(size) > listed - produced)
+                return Error(ErrorCode::CorruptData, QStringLiteral("%1 is larger than the archive says.").arg(name));
+            if (out.write(static_cast<const char*>(block), qint64(size)) != qint64(size))
+                return Error(ErrorCode::IoError, QStringLiteral("Could not write %1.").arg(rel), out.errorString());
+            produced += qint64(size);
+            if (progress)
+                progress->advance(qint64(size));
+            if (!token.checkpoint())
+                return Error::cancelled();
+        }
+        if (produced != listed)
+            return Error(ErrorCode::CorruptData, QStringLiteral("%1 is damaged in %2.").arg(name, archive),
+                         QStringLiteral("%1 of %2 bytes").arg(produced).arg(listed));
+        FW_TRY(finishWrittenFile(out, rel, LaReader::modifiedOf(e)));
+        FW_TRY(part.commit(false));
+        if constexpr (kPosixFiles) {
+            const int mode = int(archive_entry_perm(e)) & 0777;
+            // The owner can always read and replace what the app unpacked.
+            if (mode != 0 && !QFile::setPermissions(target, permissionsOf(mode | 0600)))
+                return Error(ErrorCode::IoError, QStringLiteral("Could not set the permissions of %1.").arg(rel));
+        }
+        ++result.files;
+        result.bytes += produced;
+        if (progress)
+            progress->advanceFiles(1);
+    }
+    return result;
 }
 
 } // namespace fw::archive

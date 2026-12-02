@@ -6,6 +6,7 @@
 #include "core/Settings.h"
 #include "core/Tr.h"
 #include "engines/fpkg/FpkgSettings.h"
+#include "engines/fpkg/WineDownload.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -396,6 +397,21 @@ QString publisherTempPath(const QString& dir, bool* aliased)
     return full;
 }
 
+namespace {
+
+// The offer of tools.wine.download (macOS) on a probe that found no Wine.
+void offerWineDownload(DependencyInfo& info)
+{
+    const int mb = wineDownloadMegabytes();
+    info.fixJob = kWineDownloadJob;
+    info.fixJobLabel = FW_TR("Download Wine (about %1 MB)").arg(mb);
+    info.howToFix = FW_TR("Download Wine once (about %1 MB) from this project's GitHub release: the app checks the file "
+                          "before it uses it. Or choose your own wine program in Settings > Tools.")
+                        .arg(mb);
+}
+
+} // namespace
+
 DependencyInfo probePubCmd(const SettingsValues& settings)
 {
     DependencyInfo info;
@@ -422,11 +438,14 @@ DependencyInfo probePubCmd(const SettingsValues& settings)
     info.howToFix = t.runtimeMissing ? FW_TR("Install the Microsoft Visual C++ 2015-2022 Redistributable (x64), then check again.")
                             : FW_TR("Choose your own prospero-pub-cmd.exe in Settings > Tools. The app does not "
                                     "include or download Sony software.");
-    if (t.viaWine && !t.wine.ok())
+    if (t.viaWine && !t.wine.ok()) {
         info.howToFix = t.wine.rosettaMissing
             ? FW_TR("Install Rosetta 2 (in Terminal: softwareupdate --install-rosetta), then check again.")
             : FW_TR("Install Wine (Linux: your distribution's wine package; macOS: Wine Stable from WineHQ or "
                     "Homebrew), or choose the wine program in Settings > Tools.");
+        if (t.wine.downloadOffered)
+            offerWineDownload(info);
+    }
     return info;
 }
 
@@ -435,11 +454,12 @@ DependencyInfo probeWine(const SettingsValues& settings)
     DependencyInfo info;
     info.name = QStringLiteral("Wine");
     info.purpose = QStringLiteral("Runs Sony's Windows Publishing Tools on Linux and macOS.");
-#ifdef Q_OS_WIN
-    Q_UNUSED(settings);
-    info.status = DependencyStatus::NotApplicable;
-    return info;
-#else
+    // The rest runs on every system for the tests (winePolicy() can be set);
+    // the app registers this probe only off Windows.
+    if (winePolicy() == WinePolicy::NotNeeded) {
+        info.status = DependencyStatus::NotApplicable;
+        return info;
+    }
     info.settingKey = keys::kWineExecutable;
     const PubToolchain t = locatePubTools(settings.string(keys::kPubToolsPath));
     const WineHost h = locateWineFor(t.exe.isEmpty() ? QString() : t.binDir, settings.string(keys::kWineExecutable));
@@ -451,6 +471,8 @@ DependencyInfo probeWine(const SettingsValues& settings)
             ? FW_TR("Install Rosetta 2 (in Terminal: softwareupdate --install-rosetta), then check again.")
             : FW_TR("Install Wine (Linux: your distribution's wine package; macOS: Wine Stable from WineHQ or "
                     "Homebrew), or choose the wine program in Settings > Tools.");
+        if (h.downloadOffered)
+            offerWineDownload(info);
         return info;
     }
     ProcessSpec spec;
@@ -474,7 +496,6 @@ DependencyInfo probeWine(const SettingsValues& settings)
         : FW_TR("Found %1. The app's Wine prefix (%2) is created at the first FPKG run, which then takes about a "
                 "minute longer.").arg(h.wine, h.prefix);
     return info;
-#endif
 }
 
 DependencyInfo probeDds2png(const SettingsValues& settings)

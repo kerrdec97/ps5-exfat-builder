@@ -431,6 +431,67 @@ void setLoopbackAllowedForTests(bool allowed)
     g_loopbackAllowed.store(allowed);
 }
 
+Status downloadPinnedAsset(const PinnedAsset& asset, const QString& destination, const CancellationToken& token,
+                           ProgressReporter* progress, int downloadPhase, int verifyPhase)
+{
+    const QUrl url(asset.url);
+    if (!urlAllowed(url, UrlRole::Asset))
+        return Error(ErrorCode::InvalidArgument, QStringLiteral("The download address is not a release of this app on GitHub, so it was not used."),
+                     url.toString());
+    if (asset.size <= 0 || asset.sha256.size() != 64)
+        return Error(ErrorCode::InvalidArgument, QStringLiteral("The download has no size or checksum to check it against."));
+    QDir().mkpath(QFileInfo(destination).absolutePath());
+    FW_TRY(ensureFreeSpace(QFileInfo(destination).absolutePath(), asset.size));
+    PartFile part(destination);
+    QFile out(part.partPath());
+    if (!out.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not save the download."), out.errorString());
+    qint64 received = 0;
+    bool tooBig = false, writeFailed = false;
+    if (progress && downloadPhase >= 0)
+        progress->beginPhase(downloadPhase, asset.size);
+    auto st = httpGet(url, UrlRole::Asset, token, [&](const QByteArray& c) {
+        // Never more than the pin says, so a wrong answer cannot fill the drive.
+        if (received + c.size() > asset.size) {
+            tooBig = true;
+            return false;
+        }
+        if (out.write(c) != c.size()) {
+            writeFailed = true;
+            return false;
+        }
+        received += c.size();
+        if (progress)
+            progress->advance(c.size());
+        return true;
+    });
+    if (!out.flush() || out.error() != QFileDevice::NoError)
+        writeFailed = true;
+    const QString writeError = out.errorString();
+    out.close();
+    if (!st.ok() && st.error().isCancelled())
+        return st.takeError();
+    if (tooBig)
+        return Error(ErrorCode::VerificationFailed, QStringLiteral("The download is larger than expected, so it was deleted."));
+    if (writeFailed)
+        return Error(ErrorCode::IoError, QStringLiteral("Could not save the download."), writeError);
+    if (!st.ok())
+        return st.takeError();
+    if (st->status != 200)
+        return Error(ErrorCode::ExternalToolFailed, QStringLiteral("The download failed (HTTP %1).").arg(st->status));
+    const qint64 onDisk = QFileInfo(part.partPath()).size();
+    if (received != asset.size || onDisk != asset.size)
+        return Error(ErrorCode::VerificationFailed, QStringLiteral("The download was incomplete, so it was deleted. Try again."),
+                     QStringLiteral("expected %1 bytes, got %2 (%3 on disk)").arg(asset.size).arg(received).arg(onDisk));
+    if (progress && verifyPhase >= 0)
+        progress->beginPhase(verifyPhase, onDisk);
+    FW_TRY_ASSIGN(const QString actual, sha256File(part.partPath(), token, verifyPhase >= 0 ? progress : nullptr));
+    if (actual.compare(asset.sha256, Qt::CaseInsensitive) != 0)
+        return Error(ErrorCode::VerificationFailed, QStringLiteral("The download does not match its checksum, so it was deleted."),
+                     QStringLiteral("expected %1, got %2").arg(asset.sha256.toLower(), actual.toLower()));
+    return part.commit(false);
+}
+
 bool ReleaseInfo::canDownload() const
 {
     return !installerUrl.isEmpty() && !sumsUrl.isEmpty() && urlAllowed(QUrl(installerUrl), UrlRole::Asset)

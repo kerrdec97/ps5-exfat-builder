@@ -3,6 +3,7 @@
 #include "engines/fpkg/FpkgSettings.h"
 #include "engines/fpkg/Jobs.h"
 #include "engines/fpkg/Toolchain.h"
+#include "engines/fpkg/WineDownload.h"
 
 namespace fw::fpkg {
 
@@ -19,6 +20,9 @@ void registerModule(ModuleContext& ctx)
                          QStringLiteral("Runs Sony's Windows Publishing Tools on Linux and macOS."), probeWine);
 #endif
     registerFpkgJobs(ctx.jobs);
+    // Registered on every system (its name is translated with the rest);
+    // it accepts work only where winePolicy() is Download (macOS).
+    registerWineDownloadJob(ctx.jobs);
 }
 
 } // namespace fw::fpkg

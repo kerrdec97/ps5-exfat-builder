@@ -30,6 +30,7 @@ QJsonObject DependencyInfo::toJson() const
     if (!path.isEmpty()) o.insert(QStringLiteral("path"), path);
     if (!detail.isEmpty()) o.insert(QStringLiteral("detail"), detail);
     if (!howToFix.isEmpty()) o.insert(QStringLiteral("howToFix"), howToFix);
+    if (!fixJob.isEmpty()) o.insert(QStringLiteral("fixJob"), fixJob);
     return o;
 }
 

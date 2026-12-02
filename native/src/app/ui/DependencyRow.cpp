@@ -39,6 +39,11 @@ DependencyRow::DependencyRow(const QString& id, const QString& name, QWidget* pa
     h->addWidget(textCol, 1);
     m_badge = new Badge(FW_TR("Checking…"), Tone::Neutral, this);
     h->addWidget(m_badge);
+    m_fixJob = button({}, ButtonVariant::Secondary, QStringLiteral("download"), this);
+    setButtonSmall(m_fixJob, true);
+    m_fixJob->hide();
+    connect(m_fixJob, &QPushButton::clicked, this, [this] { emit fixJobRequested(m_id, m_info.fixJob); });
+    h->addWidget(m_fixJob);
     m_fix = new Link(FW_TR("How to fix…"), this);
     m_fix->hide();
     connect(m_fix, &Link::activated, this, [this] { emit fixRequested(m_id, i18n::translate(m_info.howToFix), m_info.settingKey); });
@@ -106,6 +111,12 @@ void DependencyRow::setInfo(const DependencyInfo& info, bool pathChosen)
     m_badge->set(word, tone);
     m_badge->setIconName(tone == Tone::Neutral ? QString() : defaultBadgeIcon(tone));
     const bool fixable = !info.howToFix.isEmpty() && info.status != DependencyStatus::Ready;
+    const bool offersJob = !info.fixJob.isEmpty() && info.status != DependencyStatus::Ready
+        && info.status != DependencyStatus::NotApplicable;
+    m_fixJob->setText(offersJob ? i18n::translate(info.fixJobLabel) : QString());
+    m_fixJob->setAccessibleName(m_fixJob->text());
+    m_fixJob->setToolTip(offersJob ? howToFix : QString());
+    m_fixJob->setVisible(offersJob);
     m_fix->setVisible(fixable);
     m_fix->setText(!info.settingKey.isEmpty() ? FW_TR("Set path…") : FW_TR("How to fix…"));
 }
@@ -142,6 +153,7 @@ DependencyList::DependencyList(AppContext& ctx, const QStringList& ids, QWidget*
         auto* row = new DependencyRow(id, last.name.isEmpty() ? id : last.name, this);
         row->setDivider(i + 1 < order.size());
         connect(row, &DependencyRow::fixRequested, this, &DependencyList::fixRequested);
+        connect(row, &DependencyRow::fixJobRequested, this, &DependencyList::fixJobRequested);
         m_rows.insert(id, row);
         m_order << id;
         l->addWidget(row);

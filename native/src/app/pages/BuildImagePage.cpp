@@ -637,6 +637,17 @@ void BuildImagePage::buildFormatCard()
     trh->addWidget(m_toolsLink);
     connect(m_toolsLink, &Link::activated, this, [this] {
         const DependencyInfo info = m_ctx.dependencies().last(QStringLiteral("sony.pubcmd"));
+        // A Mac whose toolkit is found but no Wine: the link downloads it.
+        if (info.status != DependencyStatus::Ready && info.fixJob == QLatin1String("tools.wine.download")) {
+            auto r = jobs::submitWineDownload(m_ctx);
+            if (!r.ok())
+                emit toastRequested(Tone::Err, FW_TR("Download not started"), i18n::translate(r.error().message));
+            else
+                emit toastRequested(Tone::Info, FW_TR("Downloading Wine"),
+                                    FW_TR("Once, from this project's GitHub release, and checked before use. FPKG builds can "
+                                          "start when it is done; you can keep working."));
+            return;
+        }
         emit navigateRequested({QStringLiteral("settings"), {{QStringLiteral("section"), QStringLiteral("Tools")},
                                                              {QStringLiteral("key"), fpkg::keys::kPubToolsPath},
                                                              {QStringLiteral("howToFix"), info.howToFix}}});
@@ -1472,6 +1483,13 @@ void BuildImagePage::updateToolsStatus()
         m_toolsBadge->setIconName(defaultBadgeIcon(Tone::Ok));
         m_toolsDetail->setText(info.path.isEmpty() ? FW_TR("Your own prospero-pub-cmd.exe builds the package.") : nativePath(info.path));
         m_toolsLink->setText(FW_TR("Change\u2026"));
+    } else if (info.fixJob == QLatin1String("tools.wine.download")) {
+        // macOS: the toolkit is there and Wine is one download away.
+        m_toolsBadge->set(FW_TR("Wine needed"), Tone::Warn);
+        m_toolsBadge->setIconName(defaultBadgeIcon(Tone::Warn));
+        m_toolsDetail->setText(FW_TR("Sony's tools run through Wine. The app downloads it once from this project's GitHub "
+                                     "release and checks it before use."));
+        m_toolsLink->setText(i18n::translate(info.fixJobLabel));
     } else {
         const bool notSet = info.status == DependencyStatus::Missing;
         m_toolsBadge->set(notSet ? FW_TR("Not set") : i18n::translate(dependencyStatusName(info.status)), Tone::Warn);

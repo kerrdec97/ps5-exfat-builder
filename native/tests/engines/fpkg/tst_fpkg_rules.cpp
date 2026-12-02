@@ -1954,7 +1954,7 @@ private slots:
             QCOMPARE(custom.cpuCoreLimit, 1);
         QCOMPARE(env.jobs.kinds(), (QStringList{QStringLiteral("fpkg.addon"), QStringLiteral("fpkg.backport"),
                                                 QStringLiteral("fpkg.build"), QStringLiteral("fpkg.extract"),
-                                                QStringLiteral("fpkg.verify")}));
+                                                QStringLiteral("fpkg.verify"), QStringLiteral("tools.wine.download")}));
     }
 
     // A private build ships the owner's toolkit as <app>/tools/fpkg-toolkit;

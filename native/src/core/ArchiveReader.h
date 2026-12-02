@@ -123,6 +123,19 @@ struct ArchiveVisitor {
 Status visitArchive(const ArchiveListing& listing, const QString& onlyUnder, const ArchiveVisitor& visitor,
                     const CancellationToken& token);
 
+// A 7z archive of a program folder that the caller has checked itself (a
+// download pinned by SHA-256: the Wine a Mac downloads) unpacked as that
+// program needs it: files with their permission bits (a program stays
+// executable) and modification times, and, on Linux and macOS, its symbolic
+// links. Unlike extractArchive() there is no listing first: one pass, every
+// name checked as it comes. A link must name a place below its own folder (a
+// relative path without ".."), and nothing is written through a link, so the
+// tree cannot reach outside `destination`. Hard links, devices and the like
+// are refused. `destination` must be new or empty; on Windows links are not
+// created (counted in linksSkipped). Fails on the first damaged entry.
+Result<ExtractResult> extractProgramArchive(const QString& path, const QString& destination, const CancellationToken& token,
+                                            ProgressReporter* progress = nullptr);
+
 // Tests only: how many characters the names of one list may have together
 // (listArchive, checkExtractable) and how many folders and files they may
 // make (checkExtractable); -1 puts the app's limit back (64 Mi characters,

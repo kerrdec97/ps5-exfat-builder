@@ -25,10 +25,14 @@ public:
     void setInfo(const DependencyInfo& info, bool pathChosen = false);
     void setChecking();
     Badge* badge() const { return m_badge; } // tests
+    // The probe's fixJob as a button ("Download Wine (about 64 MB)"), shown
+    // while the tool is not ready; hidden otherwise.
+    QPushButton* fixJobButton() const { return m_fixJob; }
     QString id() const { return m_id; }
     void setDivider(bool on);
 signals:
     void fixRequested(const QString& id, const QString& howToFix, const QString& settingKey);
+    void fixJobRequested(const QString& id, const QString& kind);
 
 protected:
     void paintEvent(QPaintEvent* e) override;
@@ -39,6 +43,7 @@ private:
     ElideLabel* m_name;
     ElideLabel* m_detail;
     Badge* m_badge;
+    QPushButton* m_fixJob;
     Link* m_fix;
     DependencyInfo m_info;
     bool m_divider = true;
@@ -57,9 +62,11 @@ public:
     void refresh();           // re-read the registry's last results
     void checkAgain();
     bool isEmpty() const { return m_rows.isEmpty(); }
+    DependencyRow* row(const QString& id) const { return m_rows.value(id); } // tests
 signals:
     void changed();
     void fixRequested(const QString& id, const QString& howToFix, const QString& settingKey);
+    void fixJobRequested(const QString& id, const QString& kind);
 
 private:
     AppContext& m_ctx;

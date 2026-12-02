@@ -109,6 +109,8 @@ QString publisherTempPath(const QString& dir, bool* aliased = nullptr);
 DependencyInfo probePubCmd(const SettingsValues& settings);
 DependencyInfo probeDds2png(const SettingsValues& settings);
 // Linux and macOS (registered there only): Wine, Rosetta 2 and the app's prefix.
+// On a Mac without Wine it offers tools.wine.download (fixJob); NotApplicable
+// where winePolicy() is NotNeeded.
 DependencyInfo probeWine(const SettingsValues& settings);
 
 } // namespace fw::fpkg
