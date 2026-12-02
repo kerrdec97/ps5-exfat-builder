@@ -32,9 +32,9 @@ void registerSettings(SettingsSchema& s)
         d.description = QStringLiteral(
             "A smaller image: the game's files go into zstd packs that ampr-emu-ng reads on the console. The bundled "
             "runtime goes to fakelib/libSceAmpr.sprx. Mount with ShadowMount+ with its emulator updates off "
-            "([emulators] update_enabled = off and auto_update_ampr = off), or use Kraken Mount, which brings its own "
-            "ampr-emu-ng and mounts packed folders, not images. Not every game works packed yet: keep your original "
-            "dump.");
+            "([emulators] update_enabled = off and auto_update_ampr = off), or use Kraken Mount, which runs every game "
+            "with the ampr-emu-ng in its /data/krakenmount/ampr/ folder (PS5 connect › Mounters › Kraken Mount checks "
+            "its version). Not every game works packed yet: keep your original dump.");
         d.type = SettingType::Bool;
         d.defaultValue = false;
         d.perJob = true;

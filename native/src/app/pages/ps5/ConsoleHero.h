@@ -32,6 +32,8 @@ class ServiceChip : public QAbstractButton {
 public:
     ServiceChip(const QString& key, const QString& icon, const QString& name, QWidget* parent = nullptr);
     QString key() const { return m_key; }
+    QString name() const { return m_name; }
+    void setName(const QString& name); // the mounter chip: "ShadowMount+" or "Kraken Mount"
     void setState(ui::Tone tone, const QString& detail, const QString& tooltip = {});
     ui::Tone tone() const { return m_tone; }
     QString detail() const { return m_detail; }
@@ -69,6 +71,8 @@ public:
     // Service chips by key: "ftp", "klog", "payload", "shadowmount", "installer".
     ServiceChip* chip(const QString& key) const { return m_chips.value(key); }
     void setChip(const QString& key, ui::Tone tone, const QString& detail, const QString& tooltip = {});
+    // The chip's name ("shadowmount" shows the mounter that answered).
+    void setChipName(const QString& key, const QString& name);
     void setChecking(bool on);
     QSize minimumSizeHint() const override;
 

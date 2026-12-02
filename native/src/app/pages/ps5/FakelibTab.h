@@ -7,6 +7,7 @@
 
 #include "app/pages/ps5/ConsoleToolTab.h"
 #include "connect/ps5/Fakelib.h"
+#include "connect/ps5/SmpApi.h"
 
 namespace fw::pages {
 
@@ -26,6 +27,10 @@ public:
     QTableWidget* table() { return m_table; }
     const ps5::fakelib::Listing& listing() const { return m_listing; }
     QString statusText() const { return m_status->text(); }
+    // The mounter the service check found: with Kraken Mount a note says this
+    // folder is ShadowMount+'s and where Kraken Mount's runtime is managed.
+    void setMounter(ps5::smp::Mounter mounter);
+    bool krakenNoteShown() const;
 
 private:
     void showListing(const ps5::fakelib::Listing& listing);
@@ -53,6 +58,7 @@ private:
     ui::IconButton* m_refresh;
     ps5::fakelib::Listing m_listing;
     ui::InfoBar* m_legacy = nullptr; // overlays still in the old fakelib/disabled folder
+    ui::InfoBar* m_krakenNote = nullptr; // Kraken Mount answered, not ShadowMount+
 };
 
 } // namespace fw::pages

@@ -301,9 +301,9 @@ void Ps5ManagerTab::refresh()
         folders << endpoint().gamesFolder;
     const QString local = m_localFolder->path().trimmed();
     const bool started = runOnConsole<Refreshed>(
-        [folders, local, api = endpoint().smpApiPort](ps5::FtpClient& c, const CancellationToken& t) -> Result<Refreshed> {
+        [folders, local, api = endpoint().smpApiPort, kraken = endpoint().krakenApiPort](ps5::FtpClient& c, const CancellationToken& t) -> Result<Refreshed> {
             Refreshed out;
-            FW_TRY_ASSIGN(out.console, ps5::listConsoleGames(c, folders, t, api));
+            FW_TRY_ASSIGN(out.console, ps5::listConsoleGames(c, folders, t, api, kraken));
             out.local = ps5::scanLocalImages(local);
             return out;
         },
@@ -316,7 +316,8 @@ void Ps5ManagerTab::refresh()
             }
             m_rows = ps5::mergeGames(r->console.games, r->local);
             m_folderErrors = r->console.folderErrors;
-            setStats(int(r->console.games.size()), int(r->local.size()), r->console.freeBytes, r->console.freeText, r->console.imageBytes);
+            setStats(int(r->console.games.size()), int(r->local.size()), r->console.freeBytes, r->console.freeText, r->console.imageBytes,
+                     r->console.freeFromMounter);
             showGames();
         });
     if (started) { // the result arrives later, on the UI thread
@@ -325,7 +326,8 @@ void Ps5ManagerTab::refresh()
     }
 }
 
-void Ps5ManagerTab::setStats(int remote, int local, std::optional<qint64> freeBytes, const QString& freeText, qint64 imageBytes)
+void Ps5ManagerTab::setStats(int remote, int local, std::optional<qint64> freeBytes, const QString& freeText, qint64 imageBytes,
+                             bool fromMounter)
 {
     m_statRemote->setText(formatCount(remote));
     m_statLocal->setText(formatCount(local));
@@ -335,8 +337,8 @@ void Ps5ManagerTab::setStats(int remote, int local, std::optional<qint64> freeBy
     m_statLocalCaption->setText(FW_TR("in the local images folder"));
     m_statImagesCaption->setText(FW_TR("total size of the images"));
     // ShadowMount+ 1.7 API first; SITE AVAIL is best effort (no current console server has it).
-    m_statFreeCaption->setText(freeText.isEmpty() ? FW_TR("unknown: needs the ShadowMount+ 1.7 API")
-                               : freeText.contains(QLatin1String("ShadowMount+")) ? freeText.simplified()
+    m_statFreeCaption->setText(freeText.isEmpty() ? FW_TR("unknown: needs the ShadowMount+ 1.7 API or Kraken Mount")
+                               : fromMounter || freeText.contains(QLatin1String("ShadowMount+")) ? freeText.simplified()
                                                                                  : FW_TR("reported by the console's FTP server"));
     m_statFreeCaption->setToolTip(freeText.simplified());
     setTextColor(m_statFree, freeBytes && imageBytes > 0 && *freeBytes < (*freeBytes + imageBytes) / 10 ? color::warn_hi : color::fg_0);

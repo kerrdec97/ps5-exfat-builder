@@ -31,6 +31,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutex>
@@ -1077,7 +1078,9 @@ private:
 
 // ---------------------------------------------------------------------------------------
 // ShadowMount+ 1.7 HTTP/JSON API stand-in: every POST is answered by the
-// handler (HTTP status + JSON object); requests are recorded.
+// handler (HTTP status + JSON object); requests are recorded. GET requests
+// (Kraken Mount's /api/state) reach the handler too, with an empty object;
+// methods() tells them apart. krakenHandler() answers like Kraken Mount.
 class FakeHttpApi {
 public:
     struct Reply {
@@ -1106,11 +1109,13 @@ public:
                         if (buf->size() < end + 4 + len)
                             return;
                         const QString path = head.section(u' ', 1, 1);
+                        const QString method = head.section(u' ', 0, 0);
                         const QJsonObject req = QJsonDocument::fromJson(buf->mid(end + 4, len)).object();
                         Reply r = m_handler ? m_handler(path, req) : Reply{404, {{QStringLiteral("status"), 2}}};
                         {
                             std::lock_guard l(m_mutex);
                             m_paths << path;
+                            m_methods << method;
                             m_requests << req;
                         }
                         const QByteArray body = QJsonDocument(r.body).toJson(QJsonDocument::Compact);
@@ -1128,11 +1133,32 @@ public:
         m_t.destroyChildren();
         m_server = nullptr;
     }
+    // Kraken Mount 0.4.x as its DESIGN.md describes it: /api/v1/version names
+    // it ("kraken_mount_version"), GET /api/state has its version and drives,
+    // and there is no /api/v1/storage. `v1` false: an older build without the
+    // /api/v1 routes (only its own /api/state).
+    static Handler krakenHandler(const QString& version = QStringLiteral("0.4.3"), bool v1 = true, const QJsonArray& drives = {})
+    {
+        return [version, v1, drives](const QString& path, const QJsonObject&) -> Reply {
+            if (v1 && path == u"/api/v1/version")
+                return {200, {{QStringLiteral("status"), 0}, {QStringLiteral("api_version"), 1}, {QStringLiteral("kraken_mount_version"), version},
+                              {QStringLiteral("capabilities"), QJsonArray{QStringLiteral("list_games"), QStringLiteral("fakelib"), QStringLiteral("game_info")}}}};
+            if (path == u"/api/state")
+                return {200, {{QStringLiteral("version"), version}, {QStringLiteral("busy"), false}, {QStringLiteral("games"), QJsonArray{}},
+                              {QStringLiteral("drives"), drives}}};
+            return {404, {{QStringLiteral("status"), 2}, {QStringLiteral("error"), QStringLiteral("unknown route")}}};
+        };
+    }
     quint16 port() const { return m_port; }
     QStringList paths() const
     {
         std::lock_guard l(m_mutex);
         return m_paths;
+    }
+    QStringList methods() const
+    {
+        std::lock_guard l(m_mutex);
+        return m_methods;
     }
     QList<QJsonObject> requests() const
     {
@@ -1147,6 +1173,7 @@ private:
     quint16 m_port = 0;
     mutable std::mutex m_mutex;
     QStringList m_paths;
+    QStringList m_methods;
     QList<QJsonObject> m_requests;
 };
 

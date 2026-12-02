@@ -345,7 +345,8 @@ public:
             out.warnings << QStringLiteral("A .zstd file is for Kraken Mount MOD; it is not yet confirmed on a console.");
         else
             out.warnings << QStringLiteral("Packed games need ShadowMount+ with \"Update game fakelib emulators\" turned off, or the "
-                                           "runtime is replaced and the game cannot read its packs.");
+                                           "runtime is replaced and the game cannot read its packs. With Kraken Mount, the "
+                                           "ampr-emu-ng in /data/krakenmount/ampr/ is the one the game runs with.");
         return out;
     }
 

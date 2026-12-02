@@ -150,8 +150,9 @@ QString packedGameMounterNote()
 {
     return QStringLiteral(
         "Packed games need ShadowMount+ with its emulator updates off ([emulators] update_enabled = off and "
-        "auto_update_ampr = off), or the runtime is replaced and the game cannot read its packs. Kraken Mount brings "
-        "its own ampr-emu-ng and mounts packed folders, not images.");
+        "auto_update_ampr = off), or the runtime is replaced and the game cannot read its packs. With Kraken Mount, "
+        "games run with the ampr-emu-ng in its /data/krakenmount/ampr/ folder (PS5 connect › Mounters › Kraken Mount "
+        "checks its version).");
 }
 
 } // namespace fw::ampr

@@ -1088,7 +1088,7 @@ private slots:
         QTRY_VERIFY(dock->list()->visibleIds().contains(done)); // a finished job stays listed
         build->clearDemoState();
         QTRY_VERIFY(!dock->list()->visibleIds().contains(done));
-        QCOMPARE(build->header()->caption(), QStringLiteral("Turn a game dump into an exFAT image that ShadowMount+ and PCs can mount."));
+        QCOMPARE(build->header()->caption(), QStringLiteral("Turn a game dump into an exFAT image that ShadowMount+, Kraken Mount and PCs can mount."));
 
         m_window->navigate(QStringLiteral("queue"));
         queue->applyDemoState(QStringLiteral("job-running"));
