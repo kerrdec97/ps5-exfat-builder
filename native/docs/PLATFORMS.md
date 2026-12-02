@@ -15,7 +15,7 @@ proven where.
 | PS5 Connect (FTP, payloads, kernel log, ShadowMount+, Y2JB) | yes | yes | yes | macOS asks once for "local network" access |
 | Queue, history, settings, 42 languages | yes | yes | yes | |
 | After the queue: sleep, hibernate, shut down, restart; keep awake | yes | yes (systemd: `systemctl`, `systemd-inhibit`) | yes, no hibernate (`pmset`, System Events, `caffeinate`) | `core/Power.cpp` |
-| Backport tab | yes | yes | yes | Each system bundles that system's build of the PS5 Backport engine (0.3.5-test7 by default; test5 and later have all three) |
+| Backport tab | yes | yes | yes | Each system bundles that system's build of the PS5 Backport engine (0.3.5-test8 by default; test5 and later have all three) |
 | FPKG packages (Sony Publishing Tools) | yes | through Wine | through Wine (Rosetta 2 on Apple Silicon) | The user's own tools; PSVIETHOA FPKG Builder's Linux/macOS downloads show the same approach |
 | DLC packages (fpkg-cli) | yes | yes | yes | PSVIETHOA FPKG Builder ships a native fpkg-cli for each system |
 | Update check | yes | yes | yes | Each system is offered only its own file (`connect/update`) |
