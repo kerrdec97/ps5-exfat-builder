@@ -64,7 +64,14 @@ description of code in this repository.
 | Packaging | `cmake/BackportEngine.cmake`, `cmake/BackportEngineUnpack.cmake` | Bundles this platform's engine below `engines/backport/` next to the app, pinned by SHA-256 (table above). The engine is a separate, closed-source program by the same author. |
 
 The module `fw_engine_backport` registers **no settings, no dependencies and no job kinds**
-(`Module.cpp`). Backport runs are not jobs of the app's queue; the page owns its worker.
+(`Module.cpp`). The tab's runs are not jobs of the app's queue; the page owns its worker. One queue
+job does run the engine: `backport.export` (`src/app/backport/BackportJobs.*`, registered by
+`AppContext` after `registerAllModules()`), one `backport` job with Apply off for One Shot
+([`ONESHOT.md`](ONESHOT.md)). **One worker at a time in the whole app**: the tab and that job share
+the engine lock (`src/app/backport/EngineLock.*`). The tab holds it from leaving Idle (its
+destination check included) until it is Idle again, and for its selftest; while a queue job holds
+it, the tab refuses to start a worker ("The backport engine is busy with a job in the queue …") and
+its selftest waits; a queue job waits for the tab.
 
 ## The engine process
 
@@ -274,6 +281,7 @@ and downloads no library, firmware table or fakelib binary; the trio pins are ha
 | `tests/app/tst_backport_engine.cpp` (platforms) | The engine's folders per platform (XDG rules on Linux), the bundle path, the Linux unpack step on a made-up archive (links, exec bit, old folder removed, `.fw-engine-sha256` last), the standalone-program check (a copy of the test helper named like the engine, started through the shell), process names and ancestry, and cancel of a fake worker (`fw_test_helper --worker`) with a child of its own: the whole tree ends, also when it ignores SIGTERM (Linux, macOS). |
 | `tests/app/tst_backport_dlc.cpp` | Add DLC's search on canned web pages and synthetic folders and ZIPs (IDs, param.json, dlc_emu.ini, DLC data folders, eboot.bin scan across reads, both sites, the merge and tick rules, offline and cancel), the `dlc` job keys and the file the (fake) worker reads, the fakelib job's `omit_appcontent` / `game_dir`, the title-package details. MOCK. |
 | `tests/app/tst_backport_page.cpp` | The page. |
+| `tests/app/oneshot/tst_oneshot_app.cpp` | `backport.export` and the engine lock between the tab and queue jobs, with a stand-in worker (`fake_backport_engine.cpp`); see [`ONESHOT.md`](ONESHOT.md). MOCK. |
 | `tests/app/tst_pagesb_backport.cpp` | The page's rules with a stand-in engine (a command script on Windows, a `/bin/sh` script elsewhere, speaking the worker protocol): one worker at a time, settings merging, the standalone program holding back every job, the Target SDK ceiling, Offline mode in the job, Add DLC from a backported folder to the `dlc` job, the destination check counting as busy, the dump check hand-over, the engine version texts, the SDK rebuild keys and the 0.3.5 result keys. MOCK: never evidence of what the engine or a console does. |
 
 
