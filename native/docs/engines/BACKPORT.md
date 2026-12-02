@@ -286,7 +286,8 @@ was built and nothing ran on a console.
 
 Windows (`PS5BackportGUI-0.3.5-test7.exe`, `a629787b…3ff4`, as bundled by the build), with the same
 isolation and `FW_BACKPORT_ENGINE` pointing at it: `tst_backport_engine engineSelftest` passes and
-reports revision `3e08eda5-69525da297`, which the test now compares with the pin. Only the selftest
+reports revision `3e08eda5-69525da297`, which the test now compares with the pin; the same on Linux
+(the unpacked `-linux-x86_64.tar.gz`, `bcc424fa…b2b5`, WSL Ubuntu 22.04, run as a normal user). Only the selftest
 job was run against the real program this time; the protocol tests on a synthetic game were not.
 `allow_sdk_raise` and `sdk_raised_above_own` are covered by the stand-in engine only (MOCK).
 
