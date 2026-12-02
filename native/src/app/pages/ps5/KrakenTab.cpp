@@ -13,6 +13,8 @@
 #include <QPlainTextEdit>
 #include <QUrl>
 
+#include <algorithm>
+
 namespace fw::pages {
 
 using namespace ui;
@@ -255,10 +257,11 @@ void KrakenTab::revalidate()
     }
     const kr::ParsedConfig parsed = kr::parseConfig(m_editor->toPlainText());
     const int errors = int(parsed.problems.size()) - parsed.warningCount();
-    if (errors > 0)
-        m_validation->set(errors == 1 ? FW_TR("1 error: %1").arg(parsed.problems.front().message)
-                                      : FW_TR("%1 errors, first: %2").arg(errors).arg(parsed.problems.front().message),
+    if (errors > 0) {
+        const auto first = std::find_if(parsed.problems.begin(), parsed.problems.end(), [](const kr::ConfigProblem& p) { return p.error; });
+        m_validation->set(errors == 1 ? FW_TR("1 error: %1").arg(first->message) : FW_TR("%1 errors, first: %2").arg(errors).arg(first->message),
                           Tone::Err);
+    }
     else if (parsed.warningCount() > 0)
         m_validation->set(parsed.warningCount() == 1 ? FW_TR("1 warning: %1").arg(parsed.problems.front().message)
                                                      : FW_TR("%1 warnings, first: %2").arg(parsed.warningCount()).arg(parsed.problems.front().message),
