@@ -44,6 +44,7 @@ namespace fw::pages {
 
 class CompareResultSheet;
 class HexPreviewSheet;
+class MakeSmallerSheet;
 
 struct StagedOp {
     QString op;        // add | replace | delete | mkdir | rename
@@ -98,6 +99,11 @@ public:
     void setConvertOutput(const QString& file);
     QString convertMethod() const; // "direct" | "repack" | "" (not applicable)
     void setConvertMethod(const QString& method);
+
+    // ---- Make smaller (the strip's "Make smaller…": MakeSmallerSheet for the
+    // open image). nullptr when no image is open or it cannot be made smaller.
+    MakeSmallerSheet* openMakeSmaller();
+    QPushButton* makeSmallerButton() { return m_smaller; }
 
     // ---- Edit
     QJsonArray operationsJson() const; // the staged operations in the engine's JSON shape
@@ -181,6 +187,7 @@ private:
     ui::ElideLabel* m_stripTitle = nullptr;
     ui::ElideLabel* m_stripMeta = nullptr;
     ui::ElideLabel* m_stripPath = nullptr;
+    QPushButton* m_smaller = nullptr; // Make smaller…
     ui::MessageRow* m_imageMsg = nullptr;
     QWidget* m_actionsBar = nullptr; // ActionBar (anonymous namespace)
     QWidget* m_extractPanel = nullptr;

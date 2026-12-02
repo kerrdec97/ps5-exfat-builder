@@ -53,6 +53,11 @@
 //                  image.ffpkg.edit {image, operations: [{op: add|replace|delete|rename|mkdir, path, source, newName}]}
 //   Convert        image.convert    {image, format ("exfat"|"ffpkg"|"ffpfs"|"ffpfsc"), output (file path),
 //                                     method? ("direct"|"repack"), replaceExisting?}
+//   Make smaller   image.smaller    {source (.pkg | image | game folder), output (image file; a .pkg: its folder),
+//                                     keep: [language codes], level? (FFPFSC 1-9, FPKG 0-9; 9), keepBackup? (true),
+//                                     replaceExisting?, format? (game folder only; "ffpfsc")}
+//                  extract → Language Stripper → the same format again (engines/integration/Smaller.h);
+//                  details = {source, format, keep, removedItems, removedBytes, sourceBytes, outputBytes, backupZip?}
 //   Compare        image.compare    {a (image), b (image or folder), depth ("full" (default) | "structure")}
 //                  Images: .exfat / .ffpkg / .ffpfs / .ffpfsc (either side may also be a folder).
 //                  The job succeeds whatever it finds and leaves outcome.verification NotRun;
@@ -192,6 +197,9 @@ Result<QString> submitImageEdit(AppContext& ctx, const QString& image, const QJs
 // `method` "direct" | "repack" | "" (the engine default: direct for .exfat/.ffpkg -> .ffpfsc).
 Result<QString> submitConvert(AppContext& ctx, const QString& image, const QString& format, const QString& output,
                               const QVariantMap& overrides, const QString& method = {}, bool replaceExisting = false);
+// image.smaller (engines/integration/Smaller.h): `params` = {source, output, keep: [codes],
+// level?, keepBackup?, replaceExisting?, format? (a game folder only)}.
+Result<QString> submitMakeSmaller(AppContext& ctx, const QJsonObject& params, const QVariantMap& overrides = {});
 // `depth` = "full" | "structure".
 Result<QString> submitCompare(AppContext& ctx, const QString& a, const QString& b, const QString& depth);
 Result<QString> submitLibraryRename(AppContext& ctx, const QString& mode, const QString& source, const QString& preset,

@@ -51,6 +51,7 @@ namespace fw::pages {
 
 class DumpCheckSheet;
 class DumpRepairSheet;
+class MakeSmallerSheet;
 
 // The library after a scan of `scanFolders` listed `scanned`. Games that were
 // already known keep what is not read from disk (when they were first seen,
@@ -118,6 +119,9 @@ public:
     DumpRepairSheet* openRepair(const QString& folder);
     // A repair of this folder is in its junk step.
     bool isRepairing(const QString& folder) const { return m_repairing.contains(folder); }
+    // Make smaller (GitHub #101) for images or game folders: the sheet
+    // (nullptr when none of them can be made smaller, e.g. .zstd images).
+    MakeSmallerSheet* makeSmaller(const QStringList& sources);
 
 private:
     // Games
@@ -190,6 +194,7 @@ private:
     ui::Card* m_gamesSelection;
     QLabel* m_gamesSelectionText;
     QPushButton* m_gamesCheck;
+    QPushButton* m_gamesSmaller = nullptr; // Make smaller… (game folders into a smaller image)
     struct DumpCheck {
         QJsonObject details; // JobOutcome::details of the job
         QString summary;
@@ -217,6 +222,7 @@ private:
     ui::Card* m_imagesSelection;
     QLabel* m_imagesSelectionText;
     QPushButton* m_imagesOpen;
+    QPushButton* m_imagesSmaller = nullptr; // Make smaller…
     QPushButton* m_imagesRename; // tool row: rename every listed image (shown while nothing is selected)
     QString m_imageRenamePattern = QStringLiteral("id-title-version"); // the rename sheet's last pattern and template
     QString m_imageRenameTemplate;

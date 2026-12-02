@@ -49,6 +49,23 @@ QStringList findGameRoots(const QString& folder);
 
 Result<LanguageScan> scanLanguages(const QString& gameRoot, const CancellationToken& token);
 
+// The language codes the scan knows ("ar", "bg", ... "zh"), sorted.
+QStringList knownLanguageCodes();
+
+// One file or folder of a listed tree (an image read without extracting it).
+struct ListedFile {
+    QString path;        // '/'-separated, relative to the game root
+    bool isDir = false;
+    qint64 size = 0;     // files
+};
+
+// The same detection as scanLanguages() over a listing instead of a folder
+// on disk (Make smaller shows what an image holds before it is extracted).
+// Folders that only appear as a file's parent count as folders. `rootLabel`
+// becomes LanguageScan::gameRoot.
+Result<LanguageScan> scanLanguageList(const QString& rootLabel, const std::vector<ListedFile>& files,
+                                      const CancellationToken& token);
+
 struct StripPlan {
     QString gameRoot;
     QStringList remove;      // relative paths from a scan

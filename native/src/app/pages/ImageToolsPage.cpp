@@ -3,6 +3,7 @@
 #include "app/AppContext.h"
 #include "app/pages/CompareResultSheet.h"
 #include "app/pages/HexPreviewSheet.h"
+#include "app/pages/MakeSmallerSheet.h"
 #include "app/pages/RuntimeSheet.h"
 #include "app/services/JobSubmit.h"
 #include "app/ui/Components.h"
@@ -473,6 +474,16 @@ void ImageToolsPage::buildImageCard()
     outlineIconButton(show);
     connect(show, &QToolButton::clicked, this, [this] { openInFileManager(m_path); });
     sh->addWidget(show);
+    // The same kind of file back, without the languages that are not kept (MakeSmallerSheet).
+    m_smaller = button(FW_TR("Make smaller…"), ButtonVariant::Secondary, QStringLiteral("shrink"), m_strip);
+    m_smaller->setObjectName(QStringLiteral("make-smaller"));
+    m_smaller->setToolTip(FW_TR("Remove the languages you do not need and build the same kind of file again, compressed "
+                                "where the format allows."));
+    connect(m_smaller, &QPushButton::clicked, this, [this] {
+        if (!m_demo)
+            (void)openMakeSmaller();
+    });
+    sh->addWidget(m_smaller);
     // The AMPR runtime inside the image (Library › Runtime… does the same for several).
     auto* runtime = button(FW_TR("Runtime…"), ButtonVariant::Secondary, QStringLiteral("cpu"), m_strip);
     runtime->setObjectName(QStringLiteral("imagetools-runtime"));
@@ -884,6 +895,17 @@ void ImageToolsPage::showStrip()
     m_stripMeta->setFullText(meta);
     m_stripPath->setFullText(nativePath(s.path));
     m_stripPath->setToolTip(nativePath(s.path));
+    // Make smaller takes every image but a .zstd one (its files are in zstd packs).
+    m_smaller->setVisible(!integration::smallerSourceFormat(s.path).isEmpty() && jobs::isAvailable(m_ctx, integration::kSmallerJob));
+}
+
+MakeSmallerSheet* ImageToolsPage::openMakeSmaller()
+{
+    if (m_path.isEmpty() || m_smaller->isHidden())
+        return nullptr;
+    return MakeSmallerSheet::start(m_ctx, this, {m_path}, [this](Tone tone, const QString& title, const QString& body) {
+        emit toastRequested(tone, title, body);
+    });
 }
 
 bool ImageToolsPage::isActionEnabled(Action a) const
@@ -1883,7 +1905,8 @@ QString ImageToolsPage::statusContext() const
 QStringList ImageToolsPage::demoStates() const
 {
     return {QStringLiteral("extract"), QStringLiteral("verify"), QStringLiteral("compare"), QStringLiteral("compare-result"),
-            QStringLiteral("convert"), QStringLiteral("edit"), QStringLiteral("hex-preview"), QStringLiteral("error")};
+            QStringLiteral("convert"), QStringLiteral("edit"), QStringLiteral("hex-preview"), QStringLiteral("error"),
+            QStringLiteral("make-smaller")};
 }
 
 void ImageToolsPage::setDemoImage(const QString& path, qint64 bytes)
@@ -1939,6 +1962,12 @@ void ImageToolsPage::applyDemoState(const QString& name)
         setAction(Action::Verify);
         m_verifyMode->setCurrentValue(QStringLiteral("compare"));
         auto* s = new CompareResultSheet(window(), demoCompareDetails(), kDemoSummary, {QStringLiteral("B: Skipped fakelib/link.sprx: a link or special file.")});
+        s->open();
+        m_demoSheet = s;
+    } else if (name == QLatin1String("make-smaller")) {
+        // What the sheet shows for the image once it was looked into (no file is read).
+        auto* s = new MakeSmallerSheet(m_ctx, window(), {kDemoImage}, {MakeSmallerSheet::demoScan(kDemoImage)});
+        s->setOutputFolder(QStringLiteral("D:/Images/Smaller"));
         s->open();
         m_demoSheet = s;
     } else if (name == QLatin1String("convert")) {

@@ -8,6 +8,7 @@
 #include "support/TestSupport.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -88,6 +89,43 @@ private slots:
         QCOMPARE(it->bytes, qint64(1000));
         // JSON round trip
         QCOMPARE(int(LanguageScan::fromJson(scan->toJson()).items.size()), int(scan->items.size()));
+    }
+
+    // Make smaller scans an image's listing before anything is extracted: the
+    // listing gives what the folder scan gives, items, names and sizes alike,
+    // whether its folders are listed or show only as the files' parents.
+    void listingScanMatchesTheFolderScan()
+    {
+        const QString g = makeGame(QStringLiteral("GameList"));
+        auto onDisk = scanLanguages(g, CancellationToken());
+        QVERIFY(onDisk.ok());
+        std::vector<ListedFile> files, filesOnly;
+        QDirIterator it(g, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            it.next();
+            const ListedFile f{QDir(g).relativeFilePath(it.filePath()), it.fileInfo().isDir(), it.fileInfo().isDir() ? 0 : it.fileInfo().size()};
+            files.push_back(f);
+            if (!f.isDir)
+                filesOnly.push_back(ListedFile{u'/' + f.path, false, f.size}); // a leading slash is ignored
+        }
+        for (const auto* list : {&files, &filesOnly}) {
+            auto listed = scanLanguageList(QStringLiteral("image"), *list, CancellationToken());
+            QVERIFY(listed.ok());
+            QCOMPARE(listed->gameRoot, QStringLiteral("image"));
+            QCOMPARE(listed->items.size(), onDisk->items.size());
+            for (size_t i = 0; i < listed->items.size(); ++i) {
+                QCOMPARE(listed->items[i].relativePath, onDisk->items[i].relativePath);
+                QCOMPARE(listed->items[i].code, onDisk->items[i].code);
+                QCOMPARE(listed->items[i].language, onDisk->items[i].language);
+                QCOMPARE(listed->items[i].isFolder, onDisk->items[i].isFolder);
+                QCOMPARE(listed->items[i].bytes, onDisk->items[i].bytes);
+                QCOMPARE(listed->items[i].files, onDisk->items[i].files);
+            }
+            QCOMPARE(listed->totalBytes, onDisk->totalBytes);
+        }
+        QVERIFY(knownLanguageCodes().contains(QStringLiteral("en")));
+        QVERIFY(knownLanguageCodes().contains(QStringLiteral("zh")));
+        QVERIFY(!knownLanguageCodes().contains(QStringLiteral("ui")));
     }
 
     void batchFindsGamesOneLevelDown()
