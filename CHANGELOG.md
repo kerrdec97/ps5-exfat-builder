@@ -16,6 +16,8 @@ kept right. PS5 connect detects Kraken Mount (API on port 8097, free space from
 and backport update packages take `.7z` and `.rar` backports (#102). The macOS
 update check takes the release's zip. New texts in the 42 languages.
 
+About › Support the project opens the owner's Ko-fi page (https://ko-fi.com/deckerr97).
+
 ## [5.2.0] - 2026-11-29
 
 The app runs on Linux and macOS as well as Windows, from the same code: an

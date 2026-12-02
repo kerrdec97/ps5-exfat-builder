@@ -73,6 +73,12 @@ Three things you asked for, and Kraken Mount joins ShadowMount+.
   image, so from 5.3.0 on a Mac is told about new versions like Windows and
   Linux are.
 * **Languages:** the new texts are in all 42 languages.
+* **Support the project.** This app is made by one person, and it has come
+  this far because of the people who use it, report problems and ask for
+  features. If it has helped you and you'd like to say thanks, there's now a
+  Ko-fi page: [ko-fi.com/deckerr97](https://ko-fi.com/deckerr97) (also under
+  **About › Support the project**). It's entirely optional; the app stays the
+  same either way.
 
 ## What's new in 5.2.0
 

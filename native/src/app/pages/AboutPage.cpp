@@ -26,6 +26,8 @@ using namespace theme;
 namespace {
 
 const char* const kRepoUrl = "https://github.com/kerrdec97/ps5-exfat-builder";
+// The owner's Ko-fi page (2 Dec 2026): donations for those who want to support the project.
+const char* const kSupportUrl = "https://ko-fi.com/deckerr97";
 
 // The product card: a quiet surface with a soft brand glow behind the mark.
 class ProductCard : public QWidget {
@@ -141,7 +143,13 @@ AboutPage::AboutPage(AppContext& ctx, QWidget* parent)
     });
     auto* keys = new ActionCard(QStringLiteral("keyboard"), FW_TR("Keyboard shortcuts"), FW_TR("Every shortcut on one sheet."), links);
     connect(keys, &QAbstractButton::clicked, this, &AboutPage::shortcutsRequested);
-    for (QWidget* w : {static_cast<QWidget*>(repo), static_cast<QWidget*>(report), static_cast<QWidget*>(changes), static_cast<QWidget*>(keys)})
+    auto* support = new ActionCard(QStringLiteral("coffee"), FW_TR("Support the project"),
+                                   FW_TR("Made by one person. If it helps you, you can buy me a coffee on Ko-fi."), links);
+    support->setObjectName(QStringLiteral("about-support"));
+    support->setToolTip(QString::fromLatin1(kSupportUrl));
+    connect(support, &QAbstractButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(QString::fromLatin1(kSupportUrl))); });
+    for (QWidget* w : {static_cast<QWidget*>(repo), static_cast<QWidget*>(report), static_cast<QWidget*>(changes), static_cast<QWidget*>(keys),
+                       static_cast<QWidget*>(support)})
         lg->addWidget(w);
     content()->addWidget(links);
 

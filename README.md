@@ -7,6 +7,7 @@ verify and send them to your console — from one app, in one download.**
 ![Release](https://img.shields.io/github/v/release/kerrdec97/ps5-exfat-builder?include_prereleases&color=8b5cf6)
 ![Downloads](https://img.shields.io/github/downloads/kerrdec97/ps5-exfat-builder/total?color=3d7bff)
 ![Licence](https://img.shields.io/badge/licence-proprietary-8b5cf6)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support%20the%20project-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/deckerr97)
 
 ![Home](docs/screenshots/home.png)
 
@@ -192,6 +193,14 @@ This app stands on the work of these people and projects — thank you.
 * Everyone who reported bugs, translated and tested earlier versions.
 
 Full notices: [native/packaging/THIRD_PARTY_NOTICES-native.md](native/packaging/THIRD_PARTY_NOTICES-native.md).
+
+## ☕ Support the project
+
+exFAT Image Builder is made by one person. It has grown through a lot of
+requests, and the support of the people who use it is what kept it going. If
+it has helped you and you'd like to give something back, you can do so on
+[Ko-fi](https://ko-fi.com/deckerr97). It's entirely optional: reporting bugs,
+testing and translating help just as much.
 
 ## 📜 Licence
 

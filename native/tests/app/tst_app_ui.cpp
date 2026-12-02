@@ -1539,6 +1539,22 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(usage().startsWith(QStringLiteral("Nothing to clear in")), 10000);
     }
 
+    // About › Support the project opens the owner's Ko-fi page.
+    void aboutSupportOpensKofi()
+    {
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), this, "urlOpened");
+        const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler(QStringLiteral("https")); });
+        m_openedUrls.clear();
+        pages::Page* about = m_window->page(QStringLiteral("about"));
+        QVERIFY(about);
+        auto* support = about->findChild<QAbstractButton*>(QStringLiteral("about-support"));
+        QVERIFY(support);
+        support->click();
+        QCOMPARE(m_openedUrls.size(), 1);
+        QCOMPARE(m_openedUrls.first().toString(), QStringLiteral("https://ko-fi.com/deckerr97"));
+        m_openedUrls.clear();
+    }
+
     // A release is the program file itself: the app says "up to date", offers
     // the release page when it cannot check the download, and otherwise
     // downloads, verifies and then only tells where the file is. Nothing is
