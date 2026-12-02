@@ -248,18 +248,34 @@ public:
         QJsonObject gameFacts;
         for (int i = 0; i < sdks.size(); ++i) {
             const double from = double(i) / double(sdks.size()), to = double(i + 1) / double(sdks.size());
-            JobOutcome exported;
+            Result<JobOutcome> run = Error(ErrorCode::Internal, QStringLiteral("not run"));
             {
                 ChildStage stage(pr, 0, from, to);
-                FW_TRY_ASSIGN(exported, runChild(ctx, ctx.settings, kBackportExportJob,
-                                                 {{QStringLiteral("game"), game()},
-                                                  {QStringLiteral("targetSdk"), sdks[i]},
-                                                  {QStringLiteral("output"), zipDir},
-                                                  {QStringLiteral("proFix"), m_p.value(QStringLiteral("proFix")).toBool()},
-                                                  {QStringLiteral("pssr2"), m_p.value(QStringLiteral("pssr2")).toBool()},
-                                                  {QStringLiteral("offline"), m_p.value(QStringLiteral("offline")).toBool()}},
-                                                 stage.reporter()));
+                run = runChild(ctx, ctx.settings, kBackportExportJob,
+                               {{QStringLiteral("game"), game()},
+                                {QStringLiteral("targetSdk"), sdks[i]},
+                                {QStringLiteral("output"), zipDir},
+                                {QStringLiteral("proFix"), m_p.value(QStringLiteral("proFix")).toBool()},
+                                {QStringLiteral("pssr2"), m_p.value(QStringLiteral("pssr2")).toBool()},
+                                {QStringLiteral("offline"), m_p.value(QStringLiteral("offline")).toBool()}},
+                               stage.reporter());
             }
+            if (ctx.token.isCancelled())
+                return Error::cancelled();
+            if (!run.ok()) {
+                // The other firmware group's package is an extra: without it
+                // the chosen one is still made (a game whose own SDK is below
+                // that group's, for one).
+                if (i == 0)
+                    return run.takeError();
+                const QString w = QStringLiteral("The other backport package (firmware %1.xx) could not be made: %2")
+                                      .arg(sdks[i])
+                                      .arg(run.error().message);
+                ctx.log.warn(w);
+                warnings << w;
+                continue;
+            }
+            const JobOutcome exported = run.value();
             if (ctx.token.isCancelled())
                 return Error::cancelled();
             Backport b;
