@@ -179,6 +179,13 @@ QString shownStatus(const BackportRow& row)
     return row.status == kNeedsSdk ? s.arg(row.statusArg) : s;
 }
 
+// The backport ZIP a finished run made for the row (still on disk), or "".
+QString backportZipOf(const BackportRow& row)
+{
+    const QString zip = row.result.value(QStringLiteral("zip")).toObject().value(QStringLiteral("path")).toString();
+    return !zip.isEmpty() && QFileInfo(zip).isFile() ? zip : QString();
+}
+
 // The Progress card before anything has run: what it will show, not "Idle 0%".
 QString progressPlaceholder() { return FW_TR("Each game's progress appears here once a run starts."); }
 
@@ -859,13 +866,18 @@ void BackportPage::buildProgressCard()
     m_openOutput = button(FW_TR("Open output folder"), ButtonVariant::Subtle, QStringLiteral("folder_open"), actTools);
     m_retry = button(FW_TR("Retry failed"), ButtonVariant::Subtle, QStringLiteral("repeat"), actTools);
     m_retry->setToolTip(FW_TR("Select only the games that failed or were cancelled and run again"));
+    m_package = button(FW_TR("Make a package…"), ButtonVariant::Subtle, QStringLiteral("package"), actTools);
+    m_package->setToolTip(FW_TR("Package the finished backport as an installable update (Build image › FPKG › "
+                                "Backport). Select a game first when the run made several."));
     auto* clear = button(FW_TR("Clear"), ButtonVariant::Subtle, QStringLiteral("trash"), actTools);
     clear->setToolTip(FW_TR("Clear this view (the log file keeps everything)"));
     setButtonSmall(m_openOutput, true);
     setButtonSmall(m_retry, true);
+    setButtonSmall(m_package, true);
     setButtonSmall(clear, true);
     ah->addWidget(m_openOutput);
     ah->addWidget(m_retry);
+    ah->addWidget(m_package);
     ah->addWidget(clear);
     act->setTitle(FW_TR("Activity"), actTools);
     m_modeLine = label({}, TextStyle::Caption, color::fg_4, act);
@@ -890,6 +902,12 @@ void BackportPage::buildProgressCard()
     connect(clear, &QPushButton::clicked, m_logBox, &QTextEdit::clear);
     connect(m_retry, &QPushButton::clicked, this, &BackportPage::retryFailed);
     connect(m_openOutput, &QPushButton::clicked, this, [this] { openPath(m_lastOutputRoot); });
+    m_package->setEnabled(false);
+    connect(m_package, &QPushButton::clicked, this, [this] {
+        if (const QString key = packageCandidate(); !key.isEmpty())
+            packageAsUpdate(key);
+    });
+    connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { updatePackageButton(); });
     m_progressCard = card;
     m_activityCard = act;
 }
@@ -1401,6 +1419,7 @@ void BackportPage::updateButtons()
         w->setEnabled(!busy);
     m_rootsBtn->setText(FW_TR("Locations (%1)").arg(m_settings.scanRoots.size()));
     updateStartTip();
+    updatePackageButton();
 }
 
 // The Start button says what a click would ask for; it stays enabled, and the
@@ -2727,6 +2746,7 @@ void BackportPage::runFinished()
         anyRetry = anyRetry || r.status == QLatin1String("Failed") || r.status == QLatin1String("Partial") || r.status == QLatin1String("Cancelled");
     m_retry->setEnabled(anyRetry);
     m_openOutput->setEnabled(!m_lastOutputRoot.isEmpty() && QFileInfo(m_lastOutputRoot).isDir());
+    updatePackageButton();
     if (cancelled)
         log(QStringLiteral("WARN"), QStringLiteral("Run cancelled: %1 done. Builds are verified offline only; test them on a console.").arg(done));
     else
@@ -3797,27 +3817,9 @@ void BackportPage::showRowMenu(const QPoint& globalPos)
             auto* a = menu.addAction(FW_TR("Rebuild its backport ZIP with another SDK: choose Target SDK 5-13 first"));
             a->setEnabled(false);
         }
-        {
-            // The ppr-pkg Companion's Backport tab: the backport as its own update package.
-            const QString zip = row->result.value(QStringLiteral("zip")).toObject().value(QStringLiteral("path")).toString();
-            const QString game = row->game.path;
-            menu.addAction(icon(QStringLiteral("package"), color::fg_3), FW_TR("Package as an installable update (FPKG)\u2026"), this,
-                           [this, zip, game] {
-                               QVariantMap args{{QStringLiteral("format"), QStringLiteral("fpkg")},
-                                                {QStringLiteral("packageType"), QStringLiteral("backport")},
-                                                {QStringLiteral("source"), game}};
-                               // Only a ZIP whose name says its firmware group is placed; otherwise
-                               // the user picks the 4.xx or 5.xx+ slot (a wrong label would put a
-                               // 5.xx+ backport on a 4.xx console).
-                               if (!zip.isEmpty() && QFileInfo(zip).isFile()) {
-                                   const QString group = fpkg::firmwareGroupFromName(QFileInfo(zip).fileName());
-                                   if (!group.isEmpty())
-                                       args.insert(group == u"4xx" ? QStringLiteral("backport4xx") : QStringLiteral("backport5xx"),
-                                                   QDir::toNativeSeparators(zip));
-                               }
-                               emit navigateRequested({QStringLiteral("build"), args});
-                           });
-        }
+        // The ppr-pkg Companion's Backport tab: the backport as its own update package.
+        menu.addAction(icon(QStringLiteral("package"), color::fg_3), FW_TR("Package as an installable update (FPKG)…"), this,
+                       [this, key] { packageAsUpdate(key); });
         menu.addAction(icon(QStringLiteral("zap"), color::fg_3), FW_TR("Make a PS5 Pro build from its backport\u2026"), this,
                        [this, sel] { makeProBuild(sel); });
         menu.addAction(FW_TR("Make a PS5 Pro build from a backport ZIP or folder\u2026"), this, [this] { makeProBuild({}); });
@@ -3946,6 +3948,11 @@ void BackportPage::showDetails(const QString& key)
         s->addButton(FW_TR("Open backup"), Sheet::Role::Safe);
         bakIdx = n++;
     }
+    int pkgIdx = -1;
+    if (!backportZipOf(*r).isEmpty()) {
+        s->addButton(FW_TR("Make a package…"), Sheet::Role::Safe);
+        pkgIdx = n++;
+    }
     // An information sheet: Close is the default and the answer to Esc (Esc
     // used to answer the first safe button, "Open game folder").
     s->addButton(FW_TR("Close"), Sheet::Role::Close);
@@ -3957,6 +3964,54 @@ void BackportPage::showDetails(const QString& key)
         openPath(outDir);
     else if (choice == bakIdx)
         openPath(bakDir);
+    else if (choice == pkgIdx)
+        packageAsUpdate(key);
+}
+
+void BackportPage::packageAsUpdate(const QString& key)
+{
+    const BackportRow* row = m_model->rowByKey(key);
+    if (!row)
+        return;
+    const QString zip = backportZipOf(*row);
+    QVariantMap args{{QStringLiteral("format"), QStringLiteral("fpkg")},
+                     {QStringLiteral("packageType"), QStringLiteral("backport")},
+                     {QStringLiteral("source"), row->game.path}};
+    // Only a ZIP whose name says its firmware group is placed; otherwise the
+    // user picks the 4.xx or 5.xx+ slot (a wrong label would put a 5.xx+
+    // backport on a 4.xx console).
+    if (!zip.isEmpty()) {
+        const QString group = fpkg::firmwareGroupFromName(QFileInfo(zip).fileName());
+        if (!group.isEmpty())
+            args.insert(group == u"4xx" ? QStringLiteral("backport4xx") : QStringLiteral("backport5xx"), QDir::toNativeSeparators(zip));
+    }
+    emit navigateRequested({QStringLiteral("build"), args});
+}
+
+QString BackportPage::packageCandidate() const
+{
+    const QStringList sel = selectedKeys();
+    if (sel.size() == 1) {
+        for (const auto& r : m_model->rows())
+            if (r.game.key == sel.first())
+                return backportZipOf(r).isEmpty() ? QString() : r.game.key;
+        return {};
+    }
+    QString only;
+    for (const auto& r : m_model->rows()) {
+        if (!m_runKeys.contains(r.game.key) || backportZipOf(r).isEmpty())
+            continue;
+        if (!only.isEmpty())
+            return {}; // several: the user selects one
+        only = r.game.key;
+    }
+    return only;
+}
+
+void BackportPage::updatePackageButton()
+{
+    if (m_package)
+        m_package->setEnabled(isIdle() && !packageCandidate().isEmpty());
 }
 
 // ---- logs and reports -------------------------------------------------------------------------

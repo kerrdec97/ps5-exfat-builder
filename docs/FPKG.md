@@ -121,9 +121,15 @@ needs about twice its size in free space.
 
 Backport files as their own small update that installs over the base package,
 so the base stays the original game. Choose the **Base package**, the
-**Backport 4.xx** and/or **Backport 5.xx+** files (a folder or a ZIP, with the
-files laid out as in the game's top folder: `eboot.bin`, `sce_module\`,
-`fakelib\` …) and, if you have it, the game folder the base was built from.
+**Backport 4.xx** and/or **Backport 5.xx+** files (a folder, or a `.zip`, `.7z`
+or `.rar` archive, with the files laid out as in the game's top folder:
+`eboot.bin`, `sce_module\`, `fakelib\` …) and, if you have it, the game folder
+the base was built from.
+
+Straight after a backport, the **Backport** tab does this for you: select the
+game and press **Make a package…** under Activity (or right-click it ›
+**Package as an installable update (FPKG)…**). Build image opens with the game
+and its backport ZIP filled in.
 
 The result is `<TITLEID>-backport-4xx.pkg` and/or
 `<TITLEID>-backport-5xxplus.pkg`. The two are alternatives: install the base

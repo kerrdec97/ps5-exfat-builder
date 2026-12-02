@@ -28,3 +28,9 @@ foreach(_src ${_fw_fpkg_tests})
         add_dependencies(${_name} fw_fake_pubcmd fw_fake_wine)
     endif()
 endforeach()
+
+# tst_backport_update makes a 7z backport (GitHub #102) with libarchive's
+# writer, which is never linked into the application.
+if(TARGET tst_backport_update)
+    target_link_libraries(tst_backport_update PRIVATE fw_libarchive_write)
+endif()

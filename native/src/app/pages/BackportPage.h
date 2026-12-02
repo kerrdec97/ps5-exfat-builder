@@ -267,6 +267,13 @@ private:
     void showDetails(const QString& key);
     void rebuildWithSdk(const QStringList& keys);
     void makeProBuild(const QStringList& keys);
+    // GitHub #102: the backport as an installable update package (Build image ›
+    // FPKG › Backport, filled in); the row's backport ZIP when it has one.
+    void packageAsUpdate(const QString& key);
+    // The row "Make a package…" acts on: the one selected row with a backport
+    // ZIP, else the only row of the last run that made one; "" when none.
+    QString packageCandidate() const;
+    void updatePackageButton();
     void switchFakelib(const QStringList& keys);
     bool chooseFakelib(const QStringList& names, bool anyZip, QJsonValue* ampr, QJsonValue* playgo, bool* omitAppContent);
     void addDlc(const QStringList& keys);
@@ -393,6 +400,7 @@ private:
     QTextEdit* m_logBox;
     QPushButton* m_openOutput;
     QPushButton* m_retry;
+    QPushButton* m_package = nullptr;
     ui::PathField* m_outField;
     ui::PathField* m_bakField;
     QComboBox* m_sdk;

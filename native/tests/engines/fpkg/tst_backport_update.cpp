@@ -28,6 +28,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <archive.h>
+#include <archive_entry.h>
+
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -41,6 +44,40 @@ using namespace fw::fpkg;
 using namespace fpkgtest;
 
 namespace {
+
+la_ssize_t appendTo7z(struct archive*, void* client, const void* buffer, size_t length)
+{
+    QFile* f = static_cast<QFile*>(client);
+    return f->write(static_cast<const char*>(buffer), qint64(length)) == qint64(length) ? la_ssize_t(length) : -1;
+}
+
+// A 7z of these files, made with libarchive's writer (linked only into the tests).
+bool write7z(const QString& path, const QList<QPair<QString, QByteArray>>& files)
+{
+    QFile out(path);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    struct archive* a = archive_write_new();
+    bool ok = archive_write_set_format_7zip(a) == ARCHIVE_OK;
+    ok = ok && archive_write_set_options(a, "7zip:compression=lzma2,7zip:compression-level=1") == ARCHIVE_OK;
+    ok = ok && archive_write_open(a, &out, nullptr, appendTo7z, nullptr) == ARCHIVE_OK;
+    for (const auto& [name, data] : files) {
+        if (!ok)
+            break;
+        struct archive_entry* e = archive_entry_new();
+        archive_entry_copy_pathname_w(e, name.toStdWString().c_str());
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_perm(e, 0644);
+        archive_entry_set_mtime(e, 1717243200, 0);
+        archive_entry_set_size(e, data.size());
+        ok = archive_write_header(a, e) == ARCHIVE_OK
+             && (data.isEmpty() || archive_write_data(a, data.constData(), size_t(data.size())) == la_ssize_t(data.size()));
+        archive_entry_free(e);
+    }
+    ok = archive_write_close(a) == ARCHIVE_OK && ok;
+    archive_write_free(a);
+    return ok && out.flush();
+}
 
 // The Backport job only runs a publisher whose two files are in the table of
 // verified SDK Fix releases, and the table has no hook for tests. For as long
@@ -708,6 +745,30 @@ private slots:
                 names << argv.value(0);
             QCOMPARE(names.count(QStringLiteral("img_extract")), 1);
             QCOMPARE(names.count(QStringLiteral("img_create")), 1);
+        }
+
+        // ---- GitHub #102: the backport as a 7z archive, with a wrapper folder --------------------
+        {
+            const QString seven = QDir(m_tmp.path()).filePath(QStringLiteral("standin/backport 4xx.7z"));
+            QVERIFY(write7z(seven, {{QStringLiteral("FW 4xx backport files/eboot.bin"), readAll(QDir(b4).filePath(QStringLiteral("eboot.bin")))},
+                                    {QStringLiteral("FW 4xx backport files/fakelib/libkernel_sys.sprx"), QByteArray("4xx library")}}));
+            // A file that only has the name of an archive is still refused before anything runs.
+            const QString fake = QDir(m_tmp.path()).filePath(QStringLiteral("standin/not an archive.7z"));
+            QVERIFY(put(QFileInfo(fake).absolutePath(), QFileInfo(fake).fileName(), "plain text"));
+            BackportUpdateRequest notArchive = again;
+            notArchive.backport4xx = fake;
+            QCOMPARE(errorOf(runBackport(notArchive, values)).code, ErrorCode::NotFound);
+
+            BackportUpdateRequest fromSeven = again;
+            fromSeven.backport4xx = seven;
+            auto third = runBackport(fromSeven, values);
+            QVERIFY2(third.ok(), qPrintable(errorOf(third).toLogString()));
+            const QString update4c = QDir(out).filePath(QStringLiteral("PPSA01234-backport-4xx-3.pkg"));
+            QCOMPARE(third->outputs, QStringList{update4c});
+            QCOMPARE(workFoldersIn(out), QStringList());
+            QFile::remove(update4c);
+            QFile::remove(update4c + QStringLiteral(".naps_metric.json"));
+            QDir(QDir(out).filePath(QFileInfo(update4c).completeBaseName() + QStringLiteral("-build-logs"))).removeRecursively();
         }
 
         // ---- a failed update: the publisher refuses the base ------------------------------------

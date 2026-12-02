@@ -40,6 +40,7 @@
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QSortFilterProxyModel>
 #include <QSpinBox>
 #include <QTableView>
@@ -1092,6 +1093,52 @@ private slots:
         QTest::qWait(100);
         QVERIFY2(closeVariant != QLatin1String("primary") && closeVariant != QLatin1String("none"), qPrintable(closeVariant));
         QVERIFY2(m_opened.isEmpty(), qPrintable(m_opened.isEmpty() ? QString() : m_opened.first().toString()));
+    }
+
+    // GitHub #102: a finished backport is one click from its installable
+    // update package. "Make a package…" acts on the selected game with a
+    // backport ZIP and opens Build image › FPKG › Backport with it filled in.
+    void aFinishedBackportCanBePackaged()
+    {
+        m_window->navigate(QStringLiteral("backport"));
+        page()->applyDemoState(QStringLiteral("library"));
+        const auto leave = qScopeGuard([this] { page()->clearDemoState(); });
+        QVERIFY(rows() > 0);
+        QPushButton* make = nullptr;
+        for (auto* b : page()->findChildren<QPushButton*>())
+            if (b->text() == QStringLiteral("Make a package…"))
+                make = b;
+        QVERIFY(make);
+        pages::BackportRow& row = model()->rows().front();
+        const QString zip = m_root.filePath(QStringLiteral("made/FW 4xx PPSA10001 Game (01.000.000) backport files.zip"));
+        QVERIFY(fwtest::writeTextFile(zip, "PK"));
+        const auto removeZip = qScopeGuard([&row, zip] {
+            row.result = {};
+            QFile::remove(zip);
+        });
+
+        const QModelIndex first = table()->model()->index(0, pages::BackportGameModel::TitleCol);
+        table()->selectionModel()->select(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        QVERIFY(!make->isEnabled()); // no backport made for it yet
+        row.result = QJsonObject{{QStringLiteral("zip"), QJsonObject{{QStringLiteral("path"), zip}}}};
+        table()->selectionModel()->clearSelection();
+        table()->selectionModel()->select(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        QVERIFY(make->isEnabled());
+
+        QSignalSpy nav(page(), &pages::Page::navigateRequested);
+        make->click();
+        QCOMPARE(nav.count(), 1);
+        const auto request = nav.first().first().value<pages::NavRequest>();
+        QCOMPARE(request.page, QStringLiteral("build"));
+        QCOMPARE(request.args.value(QStringLiteral("packageType")).toString(), QStringLiteral("backport"));
+        QCOMPARE(request.args.value(QStringLiteral("source")).toString(), row.game.path);
+        QCOMPARE(request.args.value(QStringLiteral("backport4xx")).toString(), QDir::toNativeSeparators(zip));
+
+        // The ZIP gone (moved or deleted): nothing to package.
+        QFile::remove(zip);
+        table()->selectionModel()->clearSelection();
+        table()->selectionModel()->select(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        QVERIFY(!make->isEnabled());
     }
 
     // The "running" screenshot is a run as the page shows one (Cancel in the

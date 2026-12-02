@@ -1,5 +1,6 @@
 #include "engines/fpkg/BackportUpdate.h"
 
+#include "core/ArchiveReader.h"
 #include "core/FileUtil.h"
 #include "core/FsLinks.h"
 #include "core/Paths.h"
@@ -200,7 +201,7 @@ QString gameParam(const QString& folder)
 struct Selected {
     QString label;   // "4.xx" / "5.xx+"
     QString tag;     // "4xx" / "5xxplus"
-    QString raw;     // as given (folder or .zip)
+    QString raw;     // as given (folder, .zip, .7z or .rar)
     QString folder;  // resolved backport root
 };
 
@@ -215,6 +216,15 @@ std::vector<Selected> selections(const BackportUpdateRequest& r)
 }
 
 bool isZip(const QString& p) { return p.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive) && QFileInfo(p).isFile(); }
+// GitHub #102: a backport packed as 7z or RAR (any part of a multi-part RAR is
+// given by its first part). Known by its first bytes, not its suffix.
+bool isOtherArchive(const QString& p)
+{
+    if (!QFileInfo(p).isFile())
+        return false;
+    const archive::ArchiveKind k = archive::sniffArchive(p);
+    return k == archive::ArchiveKind::SevenZip || k == archive::ArchiveKind::Rar4 || k == archive::ArchiveKind::Rar5;
+}
 
 // Maps an inner build's progress onto one phase of the outer job.
 class StageProgress {
@@ -606,7 +616,7 @@ Status validateBackportRequest(const BackportUpdateRequest& r, const FpkgSetting
     }
     for (const Selected& sel : selections(r)) {
         const QFileInfo fi(sel.raw);
-        if (!fi.isDir() && !isZip(sel.raw))
+        if (!fi.isDir() && !isZip(sel.raw) && !isOtherArchive(sel.raw))
             return Error(ErrorCode::NotFound, QStringLiteral("The %1 backport folder does not exist.").arg(sel.label));
     }
     if (!r.backport4xx.isEmpty() && !r.backport5xx.isEmpty() && overlaps(r.backport4xx, r.backport5xx))
@@ -833,7 +843,7 @@ Result<JobOutcome> runBackportUpdates(const BackportUpdateRequest& req, const Fp
         return o;
     };
 
-    // ---- backport inputs: unpack ZIPs, unwrap one wrapper folder, check them -------------------
+    // ---- backport inputs: unpack ZIP/7z/RAR, unwrap one wrapper folder, check them -------------------
     std::vector<Selected> sel = selections(req);
     for (Selected& b : sel) {
         QString folder = b.raw;
@@ -851,6 +861,23 @@ Result<JobOutcome> runBackportUpdates(const BackportUpdateRequest& req, const Fp
             const qint64 bytes = qint64(total);
             FW_TRY(ensureFreeTempSpace(ctx.tempDir, bytes, s.freeSpaceMarginBytes));
             FW_TRY(zr.extractAll(dest, ctx.token));
+            folder = dest;
+        } else if (isOtherArchive(b.raw)) {
+            const QString dest = QDir(ctx.tempDir).filePath(QStringLiteral("backport-%1").arg(b.tag));
+            removeTreeNoFollow(dest);
+            log.info(QStringLiteral("Unpacking the %1 backport archive %2").arg(b.label, native(b.raw)));
+            FW_TRY_ASSIGN(archive::ArchiveListing listing, archive::listArchive(b.raw, ctx.token));
+            FW_TRY(archive::checkExtractable(listing));
+            // The sizes come from the archive's own list: add them without overflow.
+            constexpr quint64 kMaxBytes = quint64(std::numeric_limits<qint64>::max());
+            quint64 total = 0;
+            for (const archive::ArchiveEntry& e : listing.entries)
+                if (e.type == archive::ArchiveEntry::Type::File && e.size > 0)
+                    total = quint64(e.size) > kMaxBytes - total ? kMaxBytes : total + quint64(e.size);
+            FW_TRY(ensureFreeTempSpace(ctx.tempDir, qint64(total), s.freeSpaceMarginBytes));
+            auto unpacked = archive::extractArchive(listing, dest, {}, ctx.token);
+            if (!unpacked.ok())
+                return unpacked.takeError();
             folder = dest;
         } else {
             FW_TRY(ensureNoLinks(folder));

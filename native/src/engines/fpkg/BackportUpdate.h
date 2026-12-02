@@ -38,7 +38,7 @@ inline const QString kJobBackport = QStringLiteral("fpkg.backport");
 struct BackportUpdateRequest {
     QString basePackage;  // the base installed on the console ("" with buildBase)
     QString gameFolder;   // optional; required with buildBase
-    QString backport4xx;  // backport files: folder or .zip ("" = none)
+    QString backport4xx;  // backport files: folder, .zip, .7z or .rar ("" = none)
     QString backport5xx;
     QString version;      // "" = base + 1 in the last group
     QString output;       // "" = the base package's folder (buildBase: the game's FPKG output folder)

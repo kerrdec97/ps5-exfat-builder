@@ -972,10 +972,11 @@ void BuildImagePage::buildPackageCard()
         auto* rh = vbox(row, space::md);
         const auto picker = [this, row](const QString& label, const QString& hint, const QString& name) {
             auto* f = new PathField(PathField::Mode::Directory, row);
-            f->setPlaceholder(FW_TR("Optional \u00b7 folder or ZIP"));
+            f->setPlaceholder(FW_TR("Optional \u00b7 folder or archive"));
             f->edit()->setAccessibleName(name);
             f->setToolTip(FW_TR("Backport files in game-root layout (eboot.bin, sce_module/, fakelib/ \u2026): a folder, "
-                                         "or the ZIP the Backport tab made. Leave empty to omit this firmware group."));
+                                         "the ZIP the Backport tab made, or a .7z or .rar archive. Leave empty to omit this "
+                                         "firmware group."));
             QObject::disconnect(f->browseButton(), &QPushButton::clicked, nullptr, nullptr);
             connect(f->browseButton(), &QPushButton::clicked, this, [this, f, label] { browseBackport(f, label); });
             connect(f, &PathField::pathChanged, this, [this](const QString&) {
@@ -2064,9 +2065,11 @@ void BuildImagePage::browseBackport(PathField* f, const QString& label)
         if (!d.isEmpty())
             f->setPath(QDir::toNativeSeparators(d));
     });
-    menu.addAction(icon(QStringLiteral("archive"), color::fg_2), FW_TR("Choose a backport ZIP\u2026"), this, [this, f, label] {
-        const QString z = QFileDialog::getOpenFileName(window(), FW_TR("%1 backport ZIP").arg(label), f->path(),
-                                                       FW_TR("Backport ZIP") + QStringLiteral(" (*.zip)"));
+    // GitHub #102: backports are shared as 7z or RAR as well as ZIP.
+    menu.addAction(icon(QStringLiteral("archive"), color::fg_2), FW_TR("Choose a backport archive (.zip, .7z, .rar)\u2026"), this,
+                   [this, f, label] {
+        const QString z = QFileDialog::getOpenFileName(window(), FW_TR("%1 backport archive").arg(label), f->path(),
+                                                       FW_TR("Backport archive") + QStringLiteral(" (*.zip *.7z *.rar)"));
         if (!z.isEmpty())
             f->setPath(QDir::toNativeSeparators(z));
     });
