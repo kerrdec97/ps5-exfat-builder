@@ -4,7 +4,8 @@ Target `fw_engine_tools` (`native/src/engines/tools/`). Depends on `gameinfo`
 (game roots, `param.json`, `param.sfo`) and, for the dump check, on the
 `backport` module's readers (fake-signed SELF, ELF header, SDK table, the
 pinned fakelib trio). Job kinds and their parameters are listed in
-`Module.h`. This document covers the dump check and its repair; the Language
+`Module.h`. This document covers the dump check and its repair, and Make
+smaller (an `integration` job built on the Language Stripper); the Language
 Stripper and the report bundle are described in their headers.
 
 ## Dump check (`tools.dump.check`, `DumpCheck.h`)
@@ -247,3 +248,56 @@ engine that records its jobs: junk only, restore then backport with the
 chosen firmware's SDK in that order, a dump without eboot.bin, a cancel in
 the junk step and in the backport). The real engine on real games and the
 real Recycle Bin / Trash: HARDWARE REQUIRED.
+
+## Make smaller (#101; `image.smaller`, `engines/integration/Smaller.h`)
+
+One queue job for what the #101 reply described as three manual steps
+(Image tools › Extract, Library › Languages › Remove, Build with maximum
+compression): a `.pkg`, `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc` or a game
+folder comes back as the same kind of file without the languages the user
+does not keep. A `.zstd` image is refused (its files are in zstd packs).
+Parameters and outcome details: `app/services/JobSubmit.h`.
+
+| Step | How | Notes |
+|---|---|---|
+| Look inside | `scanForSmaller()`: `openGameFiles` (no file is read), the game root (`sce_sys`), `scanLanguageList()` over the listing; a folder: `scanLanguages()` | A `.pkg` cannot be read without Sony's tools: its languages are known after extraction, its extracted size is taken as twice the package (as the FPKG engine reserves) |
+| Refuse early | the plan: at least one language kept; a kept language is in the game; something to gain (languages to remove, or a format with compression); the free space per drive (`estimateSmaller()`) with `storage.freeSpaceMarginMiB` | All before anything is written |
+| Extracting | `game.extract` into the job's temp folder, packs kept as packs (an image inside a PFS container is opened through; a folder is copied, never changed); `fpkg.extract` for a `.pkg` (the user's Publishing Tools) | A cancel during the extraction's own check stands: it is only the first step |
+| Removing languages | `stripLanguages()` on the copy: every item whose code is not kept; the verified ZIP goes into a hidden `.fw-languages-*.part` folder next to the output (or the temp folder when it is not kept) | The scan is run again on the copy (the first look into a package); a package whose languages are all not kept is refused here |
+| Building | the same format from the copy "as it is" (the conversion's settings: no exclusions, no game-root search, no `ampr_emu.index` rebuilt, nothing deleted), `pfs.compressionLevel` = the level for FFPFSC; `fpkg.build` with `fpkg.compressionLevel` = the level (9 by default) and `fpkg.outputConflict` = keep both | The build's own verification is the job's; an existing image is replaced only with `replaceExisting`, by the verified image's final rename. Above `fpkg::kSizeClass0Max` (~162.5 GB) the log and the outcome say the package "may fail" (PSVIETHOA #22, #100; unconfirmed) |
+| ZIP | renamed to `<output name> (removed languages).zip` next to the output once the build passed; the work folder goes in every case | Library › Languages › Restore puts the files back into an extracted game |
+
+A game folder is built as FFPFSC unless the job names another format
+(`format`). `.exfat`, `.ffpkg` and `.ffpfs` have no compression: only the
+removed languages make them smaller (the sheet says so).
+
+**Room.** The extracted copy (temp drive), the new file (output drive: at
+most the source for a compressed format, the source less the languages
+otherwise, a folder's files less the languages) and the ZIP (output drive,
+or temp when it is dropped), added up per drive. There is no low-disk mode:
+the extraction writes the whole game before the build reads it, and neither
+the exFAT/UFS2/PFS builders nor Sony's `img_create` consume their source as
+they go, so deleting extracted files while the build runs would need changes
+inside every builder. A 200 GB game therefore needs about 200 GB on the temp
+drive plus the output.
+
+**UI.** `app/pages/MakeSmallerSheet` (Image tools: "Make smaller…" on the
+image strip; Library: "Make smaller…" in the Images and Games selection bars
+and the image menu). It looks inside each source on a worker thread, ticks
+English and the app's language (every language when the games hold neither),
+shows the level only for FFPFSC and FPKG targets, the folder format only for
+game folders, the room per drive and the package note, and queues one job
+per source (asking before an existing image of that name is replaced).
+
+**Evidence.** `tests/engines/integration/tst_make_smaller.cpp`: every image
+format in and the same format out, smaller, verified, the removed files in
+the ZIP and nothing else in the output folder; FFPFSC level and no ZIP; a
+game folder into FFPFSC with the folder unchanged; the refusals; the early
+free-space refusal (nothing extracted); a cancel in each stage (no output, no
+ZIP, no work folder, the source unchanged); a `.pkg` through the stand-in
+`prospero-pub-cmd` (the project has only the kept language, `img_create` got
+`--compression_level 9`) — MOCK. `tests/engines/tools/tst_tools.cpp`: the
+listing scan equals the folder scan. `tests/app/tst_make_smaller_ui.cpp`:
+the sheet from Image tools and the Library, through to the finished job.
+Sony's real tools on a real package, and the smaller game on a console:
+HARDWARE REQUIRED.
