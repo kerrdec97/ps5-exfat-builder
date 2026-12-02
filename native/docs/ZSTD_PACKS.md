@@ -19,6 +19,7 @@ docs, 36 issues and PRs), November 2026.
 | Bundled runtime (pinned SHA-256) | `src/engines/ampr/Runtime.*`, `cmake/AmprRuntime.cmake` |
 | Jobs `image.build.zstd`, `game.extract`, FPKG staging | `src/engines/integration/GameSources.*` |
 | Images inside an .ffpfsc | `src/engines/integration/ImageFiles.cpp`, `src/core/RandomSource.*` |
+| Updating or removing the runtime of a finished game (`game.runtime`) | `src/engines/integration/GameRuntime.*`, `src/app/pages/RuntimeSheet.*`, `src/app/services/RuntimeInfo.*` |
 
 ## The format (as written)
 
@@ -102,6 +103,64 @@ does not depend on the thread count.
   check). `ampr.pack` alone: Preparing 2 %, Packing 75 %, Checking packs 23 %
   (Packing 98 % with the check turned off).
 
+## Updating or removing the runtime of a finished game
+
+Games packed or built by an older version carry the runtime of that day.
+`game.runtime` (`src/engines/integration/GameRuntime.h`) changes it in place,
+without a rebuild, in a game folder, a packed folder, an `.exfat` (`.zstd`
+too) or an `.ffpkg`:
+
+* **Where:** Library › Games and Images: **Runtime…** in the selection bar
+  (Update runtime… / Remove runtime…) and an *AMPR runtime* submenu in the
+  context menus; Image tools: **Runtime…** in the image strip. The Library
+  shows each game's runtime as a chip (`ampr-emu-ng 0.3.3`, `ampr_emu
+  0.4.2.1`, *Unknown runtime*); folders are read by `ui::RuntimeProbe` on a
+  worker, images with their summary (`ImageSummary::runtime`, cached by
+  size and time like the rest). Image tools shows it in the strip's line.
+* **The sheet** (`RuntimeSheet`) lists every game with what it holds now and
+  the ones left out with the reason (a PFS image, no runtime, a packed game
+  for Remove). For an update the runtime is the bundled pinned ampr-emu-ng by
+  default; *Use a libSceAmpr.sprx of my own* takes a file that is read on a
+  worker and accepted only when it starts like a fake-SELF or ELF and
+  `identifyRuntime` names ampr-emu-ng or ampr_emu. *Also replace a newer
+  ampr-emu-ng* is off by default: a game whose runtime is a newer ampr-emu-ng
+  keeps it and the job says so. One job per game; each checks everything again.
+* **Update:** `fakelib/libSceAmpr.sprx` (found without regard to case) gets
+  the new bytes; no other file in `fakelib/` is touched. A game without a
+  runtime is refused (it does not use one). `ampr_emu.index`:
+  * a game whose files are in zstd or LZ4 packs keeps its index; only the
+    runtime's own row gets the new size and time (`patchAmprIndexRow`; every
+    other byte stays, the packs' files are listed there and a folder scan
+    would drop them). No row for the runtime, or no index: left as it is,
+    with a warning (pack the game again to get a fresh one);
+  * any other game gets what the builds' *Auto* rule gives
+    (`pfs::AmprMode::Auto`, GitHub #93): a missing index is added, one that
+    does not match the files as they will be is rebuilt, one that matches is
+    kept. A folder is scanned as the AMPR index tool scans it; an image's
+    rows take the times of its entries.
+  * an LZ4-packed game (ampr_emu asset packs) gets a warning to check on the
+    console that the new runtime reads them.
+* **Remove:** `fakelib/libSceAmpr.sprx` and `ampr_emu.index` go (the `fakelib`
+  folder too when the runtime was all it held), so the game runs without the
+  AMPR emulator, as Kraken Mount 0.4.3 recommends for games that carry their
+  own. Refused for a game whose files are in zstd or LZ4 packs: it cannot run
+  without the runtime. *Update runtime…* puts the bundled one back.
+* **Safety:** a folder's new files are written as `<name>.fw.part`, flushed,
+  given their time and read back before either takes its name (a failure or
+  a cancel up to then changes nothing); then each is read back again. An
+  image is changed by its own edit job (`image.exfat.edit`, `image.ffpkg.edit`),
+  which verifies the edited image and keeps or puts back the original when
+  it does not; a cancel there leaves the image as it was. Then the runtime and
+  the index are read back from the image. "Done" only after that. A cancel
+  while the edit job verifies keeps the edit unverified (Skipped), as there.
+* **Not in place:** `.ffpfs` and `.ffpfsc` are refused with the way round:
+  convert to `.exfat` or `.ffpkg` (Image tools › Convert), change the runtime
+  there, convert back.
+* **Tests:** `tst_game_runtime` (engine: folder, packed folder, exFAT, FFPKG,
+  refusals, a chosen `.sprx`, cancel), `tst_runtime_ui` (labels, probe,
+  sheet, Library and Image tools). All MOCK: whether a game starts with the
+  swapped runtime is HARDWARE REQUIRED.
+
 ## Packing from an archive (GitHub #37)
 
 `ampr.pack` and every `image.build.zstd` (compressed exFAT, the ZSTD image,
@@ -162,7 +221,7 @@ file by file, in no fixed order, to be packed again. The log says so
 | Report | Handled here |
 |---|---|
 | Silksong crashed: index said `Il2cppUserAssemblies.prx`, file was `Il2CppUserAssemblies.prx` (ampr-emu-ng #15) | Case is kept exactly in both indexes |
-| Forge replaced `libSceAmpr.sprx` and rewrote `ampr_emu.index` on every conversion; Uncharted, Tintin broke (dump-forge #21) | Only packing touches them; a plain build or extract leaves them as they are |
+| Forge replaced `libSceAmpr.sprx` and rewrote `ampr_emu.index` on every conversion; Uncharted, Tintin broke (dump-forge #21) | Only packing and an explicit Runtime… change touch them; a plain build or extract leaves them as they are |
 | Backported games ship other fakelib libraries (ampr-emu-ng #2, #4, #9, #31, #34) | Only `fakelib/libSceAmpr.sprx` is replaced |
 | ShadowMount+'s emulator updates replace the runtime (dump-forge #10, #23; SMP 1.7 config v2 `[emulators] update_enabled`, on by default, and `auto_update_ampr`, which fetches drakmor's ampr_emu without a zstd reader) | Every zstd build warns about it (`packedGameMounterNote`) and names Kraken Mount, which brings its own ampr-emu-ng and mounts folders, not images |
 | `dlc_emu.ini` packed, so neither Kraken Mount nor the DLC editor finds it (dump-forge 0.5.5) | Every `.ini` stays loose |

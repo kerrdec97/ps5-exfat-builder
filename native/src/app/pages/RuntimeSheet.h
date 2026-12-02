@@ -9,7 +9,6 @@
 
 #include "app/ui/Sheet.h"
 
-#include <QFutureWatcher>
 #include <QList>
 #include <QString>
 #include <QStringList>

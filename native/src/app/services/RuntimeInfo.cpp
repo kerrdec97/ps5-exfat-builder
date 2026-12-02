@@ -10,6 +10,8 @@
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <utility>
+
 namespace fw::ui {
 
 namespace {

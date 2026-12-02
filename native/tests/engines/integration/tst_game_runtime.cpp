@@ -446,7 +446,7 @@ private slots:
     // A cancel while the image is being changed leaves it as it was.
     void cancelLeavesTheOriginal()
     {
-        for (const QString format : {QStringLiteral("exfat"), QStringLiteral("ffpkg")}) {
+        for (const QString& format : {QStringLiteral("exfat"), QStringLiteral("ffpkg")}) {
             const QString g = makeGame(QStringLiteral("cancel-") + format);
             const QString img = buildImage(g, format);
             const QByteArray before = sha(img);
