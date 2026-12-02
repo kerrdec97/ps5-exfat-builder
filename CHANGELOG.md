@@ -16,6 +16,14 @@ kept right. PS5 connect detects Kraken Mount (API on port 8097, free space from
 and backport update packages take `.7z` and `.rar` backports (#102). The macOS
 update check takes the release's zip. New texts in the 42 languages.
 
+The bundled PS5 Backport engine is 0.3.5-test7 (one pin per platform; test5
+stays selectable): dump_runner dumps (#40), data files in an executable format
+(#41) and the low-energy CPU mask below FW 12.70 (#39) are handled by the
+engine. The Backport tab has its new "Allow a Target SDK above a game's own
+SDK (untested)" switch, off at every start (`allow_sdk_raise`, results show
+`sdk_raised_above_own`), logs the dump profile's other notes, and Add DLC uses
+test6's wording when a site does not list the game.
+
 About › Support the project opens the owner's Ko-fi page (https://ko-fi.com/deckerr97).
 
 ## [5.2.0] - 2026-11-29

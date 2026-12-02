@@ -66,6 +66,7 @@ const char* const kFakeEngine =
     "copy /y \"%~2\" \"%~dp0last-job.json\" >nul 2>&1\r\n"
     "echo start>>\"%~dp0starts.log\"\r\n"
     "echo {\"event\":\"progress\",\"stage\":\"BASELINE\",\"label\":\"Working\",\"detail\":\"\",\"pct\":10,\"phase\":\"engine\"}\r\n"
+    "if exist \"%~dp0result.json\" goto canned\r\n"
     "if exist \"%~dp0hold.flag\" goto hold\r\n"
     "set /p LINE=\r\n"
     "echo {\"event\":\"result\",\"status\":\"CANCELLED\",\"headline\":\"Cancelled by the test\"}\r\n"
@@ -76,6 +77,11 @@ const char* const kFakeEngine =
     "if not exist \"%~dp0go.flag\" goto hold\r\n"
     "del \"%~dp0hold.flag\" \"%~dp0go.flag\" >nul 2>&1\r\n"
     "echo {\"event\":\"result\",\"status\":\"DONE\",\"headline\":\"Done by the test\"}\r\n"
+    "exit /b 0\r\n"
+    // result.json: this job's result line, given by the test (used once).
+    ":canned\r\n"
+    "type \"%~dp0result.json\"\r\n"
+    "del \"%~dp0result.json\" >nul 2>&1\r\n"
     "exit /b 0\r\n"
     ":selftest\r\n"
     "echo {\"event\":\"result\",\"status\":\"DONE\",\"revision\":\"fake-0001\"}\r\n"
@@ -92,6 +98,11 @@ const char* const kFakeEngineSh =
     "cp \"$2\" \"$d/last-job.json\"\n"
     "echo start >> \"$d/starts.log\"\n"
     "echo '{\"event\":\"progress\",\"stage\":\"BASELINE\",\"label\":\"Working\",\"detail\":\"\",\"pct\":10,\"phase\":\"engine\"}'\n"
+    "if [ -f \"$d/result.json\" ]; then\n"
+    "  cat \"$d/result.json\"\n"
+    "  rm -f \"$d/result.json\"\n"
+    "  exit 0\n"
+    "fi\n"
     "if [ -f \"$d/hold.flag\" ]; then\n"
     "  while [ ! -f \"$d/go.flag\" ]; do sleep 0.05; done\n"
     "  rm -f \"$d/hold.flag\" \"$d/go.flag\"\n"
@@ -193,6 +204,20 @@ class TstPagesbBackport : public QObject {
             if (b->accessibleName() == QLatin1String("Offline mode (skip PSN sign-in)"))
                 return b;
         return nullptr;
+    }
+    QAbstractButton* sdkRaiseSwitch()
+    {
+        for (auto* b : page()->findChildren<QAbstractButton*>())
+            if (b->accessibleName() == QLatin1String("Allow a Target SDK above a game's own SDK (untested)"))
+                return b;
+        return nullptr;
+    }
+    QString activity()
+    {
+        for (auto* t : page()->findChildren<QTextEdit*>())
+            if (t->accessibleName() == QLatin1String("Activity"))
+                return t->toPlainText();
+        return {};
     }
     int starts() { return int(readAll(m_startsLog).count('\n')); }
     QPushButton* headerButton(const QString& text)
@@ -821,6 +846,99 @@ private slots:
         }
     }
 
+    // PS5 Backport GUI 0.3.5-test6 and later (#34, #39): "Allow a Target SDK
+    // above a game's own SDK" is off at every start; while it is on, a game
+    // whose own SDK is lower is Ready and built, the job carries
+    // allow_sdk_raise (backport options, and the sdk job at its top level), and
+    // the engine's answer (sdk_raised_above_own, the dump's notes) is shown.
+    // Off again, the job is the job of before. MOCK: a stand-in engine.
+    void aTargetSdkAboveTheGameIsBuiltWhenAllowed()
+    {
+        if (!pages::BackportPage::engineHasSdkRaise()) {
+            QAbstractButton* hidden = sdkRaiseSwitch();
+            QVERIFY(!hidden || !hidden->isVisible());
+            QSKIP("the bundled engine has no allow_sdk_raise (0.3.5-test6 and later)");
+        }
+        const QString folder = m_root.filePath(QStringLiteral("raise-games/PPSA30002 Sdk Two"));
+        makeGame(folder);
+        QVERIFY(fwtest::writeTextFile(folder + QStringLiteral("/sce_sys/param.json"),
+                                      R"({"titleId":"PPSA30002","contentVersion":"01.000.000","sdkVersion":"0x0200000000000000",)"
+                                      R"("localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Sdk Two"}}})"));
+        m_window->navigate(QStringLiteral("backport"));
+        page()->navigateWith({{QStringLiteral("folder"), QFileInfo(folder).absolutePath()}});
+        QTRY_VERIFY_WITH_TIMEOUT(rowOf(QStringLiteral("PPSA30002")), 60000);
+        QTRY_VERIFY_WITH_TIMEOUT(headerButton(QStringLiteral("Switch AMPR / PlayGo\u2026"))->isEnabled(), 30000);
+        QAbstractButton* raise = sdkRaiseSwitch();
+        QVERIFY(raise && raise->isVisible());
+        QVERIFY(!raise->isChecked()); // off at every start
+        const auto gone = qScopeGuard([this, folder, raise] {
+            if (page()->isBusy()) // a check that failed half-way
+                page()->cancelAndWait(30000);
+            raise->setChecked(false);
+            sdkBox()->setCurrentIndex(sdkBox()->findData(4));
+            QDir(QFileInfo(folder).absolutePath()).removeRecursively();
+            page()->refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(!rowOf(QStringLiteral("PPSA30002")), 60000);
+            QTRY_VERIFY_WITH_TIMEOUT(headerButton(QStringLiteral("Switch AMPR / PlayGo\u2026"))->isEnabled(), 30000);
+        });
+        QCOMPARE(rowOf(QStringLiteral("PPSA30002"))->game.sdk, QStringLiteral("2.00"));
+        auto shown = [this] {
+            const int i = model()->indexOfKey(rowOf(QStringLiteral("PPSA30002"))->game.key);
+            return model()->index(i, pages::BackportGameModel::StatusCol).data().toString();
+        };
+        sdkBox()->setCurrentIndex(sdkBox()->findData(7));
+        QCOMPARE(shown(), QStringLiteral("Needs SDK \u2264 4"));
+        raise->setChecked(true);
+        QCOMPARE(shown(), QStringLiteral("Ready")); // the rule is lifted
+        QVERIFY(activity().contains(QStringLiteral("Target SDK above a game's own SDK: allowed until the program is closed (untested builds)")));
+
+        // The run builds it, with the key, and shows what the engine says.
+        const QString cannedResult =
+            QString::fromUtf8(QJsonDocument(QJsonObject{
+                                                {QStringLiteral("event"), QStringLiteral("result")},
+                                                {QStringLiteral("status"), QStringLiteral("DONE")},
+                                                {QStringLiteral("headline"), QStringLiteral("Built by the test")},
+                                                {QStringLiteral("target_sdk"), 7},
+                                                {QStringLiteral("sdk_raised_above_own"),
+                                                 QJsonObject{{QStringLiteral("own"), QStringLiteral("2.00")}, {QStringLiteral("target"), 7}}},
+                                                {QStringLiteral("dump"), QJsonObject{{QStringLiteral("sdk_raise_note"), QStringLiteral("Own SDK below 4: labelled higher")},
+                                                                                     {QStringLiteral("other_tool_note"), QStringLiteral("Another tool's backups are here")}}}})
+                                  .toJson(QJsonDocument::Compact))
+            + u'\n';
+        QVERIFY(fwtest::writeTextFile(m_root.filePath(QStringLiteral("engine/result.json")), cannedResult.toUtf8()));
+        const auto noCanned = qScopeGuard([this] { QFile::remove(m_root.filePath(QStringLiteral("engine/result.json"))); });
+        tickOnly({QStringLiteral("PPSA30002")});
+        int before = starts();
+        page()->primaryAction();
+        QTRY_COMPARE_WITH_TIMEOUT(starts(), before + 1, 30000);
+        QJsonObject options = readJson(m_root.filePath(QStringLiteral("engine/last-job.json"))).value(QStringLiteral("options")).toObject();
+        QCOMPARE(options.value(QStringLiteral("target_sdk")).toInt(), 7);
+        QVERIFY(options.value(QStringLiteral("allow_sdk_raise")).toBool());
+        QVERIFY(waitIdle());
+        QCOMPARE(rowOf(QStringLiteral("PPSA30002"))->status, QStringLiteral("Done"));
+        const QString log = activity();
+        QVERIFY2(log.contains(QStringLiteral("Target SDK above the game's own: SDK 7 (the game's own SDK 2.00)")), qPrintable(log.right(2000)));
+        QVERIFY(log.contains(QStringLiteral("Own SDK below 4: labelled higher")));
+        QVERIFY(log.contains(QStringLiteral("Another tool's backups are here")));
+
+        // The SDK rebuild of its ZIP carries the key at the top level.
+        pages::BackportRow row;
+        row.game.sdk = QStringLiteral("2.00");
+        QVERIFY(pages::BackportPage::sdkJob(7, QStringLiteral("E:/out/a.zip"), QString(), &row, true).value(QStringLiteral("allow_sdk_raise")).toBool());
+        QVERIFY(!pages::BackportPage::sdkJob(7, QStringLiteral("E:/out/a.zip"), QString(), &row).contains(QStringLiteral("allow_sdk_raise")));
+
+        // Off again: the row says so, and a job without the key is the job of before.
+        raise->setChecked(false);
+        QVERIFY(activity().contains(QStringLiteral("Target SDK above a game's own SDK: not allowed")));
+        tickOnly({QStringLiteral("PPSA10001")}); // a game with no known SDK: allowed either way
+        before = starts();
+        page()->primaryAction();
+        QTRY_COMPARE_WITH_TIMEOUT(starts(), before + 1, 30000);
+        options = readJson(m_root.filePath(QStringLiteral("engine/last-job.json"))).value(QStringLiteral("options")).toObject();
+        QVERIFY(!options.contains(QStringLiteral("allow_sdk_raise")));
+        QVERIFY(cancelRun());
+    }
+
     // A5: the destination check before a run counts as busy, and a close
     // during it (cancelAndWait) leaves the page idle with no worker started.
     void theDestinationCheckCountsAsBusy()
@@ -996,6 +1114,15 @@ private slots:
         const auto files = pages::BackportPage::newerEngineDetails(QJsonObject{{QStringLiteral("left_in_place"), QJsonArray{QStringLiteral("eboot.bin")}}});
         QCOMPARE(files.size(), 1);
         QCOMPARE(files.first().second, QStringLiteral("eboot.bin"));
+        // 0.3.5-test6 and later: a Target SDK above the game's own, built because
+        // the option allowed it (an unknown own SDK is named as such).
+        const auto raised = pages::BackportPage::newerEngineDetails(
+            QJsonObject{{QStringLiteral("sdk_raised_above_own"), QJsonObject{{QStringLiteral("own"), QString()}, {QStringLiteral("target"), 6}}}});
+        QCOMPARE(raised.size(), 1);
+        QCOMPARE(raised.first().first, QStringLiteral("Target SDK above the game's own"));
+        QVERIFY2(raised.first().second.startsWith(QStringLiteral("SDK 6 (the game's own SDK (unknown)): every executable is labelled SDK 6, "
+                                                                 "so the build loads on FW 6.00 and later only.")),
+                 qPrintable(raised.first().second));
     }
 
     // The question guards the scan locations: it is asked although no game is listed.

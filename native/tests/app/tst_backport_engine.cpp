@@ -592,6 +592,11 @@ private slots:
         QVERIFY(!sdkCeiling(QStringLiteral("2.00"), 4));
         QVERIFY(!sdkCeiling(QString(), 13)); // unknown SDK: the worker decides
         QVERIFY(sdkCeiling(QStringLiteral("10.50"), 11) == std::optional<int>(10));
+        // "Allow a Target SDK above a game's own SDK" (0.3.5-test6 and later,
+        // gui.sdk_ceiling with SDK_RAISE): every target is allowed.
+        QVERIFY(!sdkCeiling(QStringLiteral("2.00"), 13, true));
+        QVERIFY(!sdkCeiling(QStringLiteral("7.00"), 9, true));
+        QVERIFY(sdkCeiling(QStringLiteral("7.00"), 9, false) == std::optional<int>(7));
     }
 
     // 0.3.5's free-space rules: the backup needs 1.6x (it holds the loose
@@ -1002,6 +1007,8 @@ private slots:
         QDir jobs(folders().jobsDir);
         QVERIFY(jobs.entryList(QDir::Files).isEmpty()); // the job file was removed
         qInfo() << "engine revision" << r.result.value(QStringLiteral("revision")).toString() << "pinned" << kEngineVersion << kEngineRevision;
+        // The bundled engine is the pinned one (cmake/BackportEngine.cmake).
+        QCOMPARE(r.result.value(QStringLiteral("revision")).toString(), QString::fromLatin1(kEngineRevision));
     }
 
     // The worker protocol of the bundled engine on a synthetic game (no game

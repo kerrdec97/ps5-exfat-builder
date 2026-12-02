@@ -71,6 +71,16 @@ Three things you asked for, and Kraken Mount joins ShadowMount+.
   image with the game and its backport filled in, ready to build an update
   package. Build image › FPKG › Backport now also takes backports packed as
   `.7z` or `.rar`, not only ZIP or a folder.
+* **PS5 Backport engine 0.3.5-test7**, bundled for Windows, Linux and macOS.
+  Dumps made with dump_runner build again (#40), games that keep data files
+  looking like executables, such as TMNT: Splintered Fate, no longer stop the
+  build (#41), and games that call the low-energy CPU function on firmware
+  below 12.70 get a stand-in for it (#39). New in Options: **Allow a Target
+  SDK above a game's own SDK (untested)**, for an old-SDK game whose FW 4xx
+  build has problems. With it on, Start Backport and the SDK rebuild build such
+  a game with the Target SDK you choose; that build then needs that firmware.
+  Nobody has seen it work on a console yet, so it is off every time the app
+  starts. Add DLC also says plainly when a site doesn't list the game.
 * **Mac updates:** the update check now finds the macOS zip as well as a disk
   image, so from 5.3.0 on a Mac is told about new versions like Windows and
   Linux are.

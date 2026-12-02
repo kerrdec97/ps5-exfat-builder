@@ -645,11 +645,11 @@ SpaceNeed spaceNeed(qint64 executableBytes)
     return {qint64(double(executableBytes) * 2.2) + 50LL * 1024 * 1024, qint64(double(executableBytes) * 1.6) + 20LL * 1024 * 1024};
 }
 
-std::optional<int> sdkCeiling(const QString& gameSdk, int target)
+std::optional<int> sdkCeiling(const QString& gameSdk, int target, bool allowRaise)
 {
     static const QRegularExpression lead(QStringLiteral("^\\s*(\\d+)"));
     const auto m = lead.match(gameSdk);
-    if (target <= 4 || !m.hasMatch())
+    if (allowRaise || target <= 4 || !m.hasMatch())
         return std::nullopt;
     const int own = m.captured(1).toInt();
     if (target <= own)

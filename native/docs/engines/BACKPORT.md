@@ -5,16 +5,25 @@ The app does **not** contain a backport engine of its own. The Backport tab driv
 macOS. Every build, SDK rebuild, PS5 Pro build, AMPR / PlayGo switch, Add DLC and restore runs in
 that program's worker, so the results are the ones the standalone program produces.
 
-**Which engine is bundled.** By default the owner's published **testing build 0.3.5-test5**
-(GitHub `testing-0.3.5-test5`, 27 Nov 2026, backend `3e08eda5-19422409a6`, the same engine as
-test4), which ships one build per platform:
+**Which engine is bundled.** By default the owner's published **testing build 0.3.5-test7**
+(GitHub `testing-0.3.5-test7`, built 29 Nov 2026, published 2 Dec, backend `3e08eda5-69525da297`),
+which ships one build per platform:
 
 | Platform | Release file | SHA-256 | Bundled as (below `engines/backport/`) |
 |---|---|---|---|
-| Windows | `PS5BackportGUI-0.3.5-test5.exe` (126,655,122 B, one-file) | `f6bdf991…abc04` | `PS5BackportGUI.exe` |
-| Linux x86_64 | `PS5BackportGUI-0.3.5-test5-linux-x86_64.tar.gz` (PyInstaller folder) | `3698b7e6…086c` | `Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta` (+ `_internal/`), `BUILD_INFO.json`, `THIRD_PARTY_NOTICES.txt`, `licenses/` |
-| macOS arm64 | `PS5BackportGUI-0.3.5-test5-macos-arm64.zip` (`.app`, ad-hoc signed) | `56839d27…7b11` | `Deckerr97BackportGuiBeta.app` |
-| macOS x86_64 | `PS5BackportGUI-0.3.5-test5-macos-x86_64.zip` | `dd80b284…abc3` | `Deckerr97BackportGuiBeta.app` |
+| Windows | `PS5BackportGUI-0.3.5-test7.exe` (126,658,720 B, one-file) | `a629787b…3ff4` | `PS5BackportGUI.exe` |
+| Linux x86_64 | `PS5BackportGUI-0.3.5-test7-linux-x86_64.tar.gz` (PyInstaller folder) | `bcc424fa…b2b5` | `Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta` (+ `_internal/`), `BUILD_INFO.json`, `THIRD_PARTY_NOTICES.txt`, `licenses/` |
+| macOS arm64 | `PS5BackportGUI-0.3.5-test7-macos-arm64.zip` (`.app`, ad-hoc signed) | `445af761…db9a` | `Deckerr97BackportGuiBeta.app` |
+| macOS x86_64 | `PS5BackportGUI-0.3.5-test7-macos-x86_64.zip` | `52387fa6…2b72` | `Deckerr97BackportGuiBeta.app` |
+
+test7 is test6 plus two engine fixes: data files in an executable format without PS5 module
+information are left out of a build and named in the log (#41), and libkernel's low-energy CPU
+mask function gets a stand-in below FW 12.70 (#39). test6 itself left the dump_runner launchers
+out of a build (#40) and added "Allow a Target SDK above a game's own SDK" (#34, #39). The
+previous default, **0.3.5-test5** (`testing-0.3.5-test5`, 27 Nov 2026, backend
+`3e08eda5-19422409a6`, the same four platforms: `f6bdf991…abc04`, `3698b7e6…086c`,
+`56839d27…7b11`, `dd80b284…abc3`), stays buildable with
+`-DFW_BACKPORT_ENGINE_VERSION=0.3.5-test5`.
 
 Every platform also gets `engines/backport/.fw-engine-sha256` (the checked hash, one line, for the
 release scripts). The Linux `.tar.gz` is used rather than the AppImage (which needs FUSE); its
@@ -24,7 +33,7 @@ packaging moves `bin/engines` into `Contents/Resources` (code signing allows no 
 executable); `engineExecutable()` looks below `Paths::resourceDir()`.
 
 The app says it is a testing build wherever it names the engine (About, the engine line in Backups &
-support, the Activity log). On Windows the two older pins stay buildable with one option:
+support, the Activity log). On Windows two more older pins stay buildable with one option:
 **0.3.5-test4** (`v0.3.5-test4`, `68d09ea5…e6f4`) and the last regular release **0.3.4**
 (`early-testing-beta-0.3.4`, `cf8eaa88…cf42`, backend `3e08eda5-914d90065d`):
 
@@ -35,14 +44,26 @@ support, the Activity log). On Windows the two older pins stay buildable with on
 backend revision together in `cmake/BackportEngine.cmake` and reaches the code as
 `bp::kEngineVersion`, `bp::kEngineRevision` and `bp::kEngineIsTestingBuild` (the one source of every
 version text). With 0.3.4 the Offline mode tick is hidden; with 0.3.4 or test4, Add DLC and the
-test5 job keys are (`BackportPage::engineHasDlc()`). `packaging/make-release.ps1` checks the bundled
-file against the first SHA-256 line of that file, which is the default version's Windows exe.
+test5 job keys are (`BackportPage::engineHasDlc()`); with any pin before test7 the "Allow a Target
+SDK above a game's own SDK" switch is (`BackportPage::engineHasSdkRaise()`).
+`packaging/make-release.ps1` checks the bundled file against the first SHA-256 line of that file,
+which is the default version's Windows exe.
 
 test4 and test5 were built from uncommitted trees. What this app reads from test4 (job and result
 keys, ledger states, space rules, texts) was taken from GUI commit `8b6b031e` plus the patch saved at
 build time; what it reads from test5 (the `dlc` job, `omit_appcontent`, `game_dir` for a ZIP source,
 `title_recipe`, the per-platform folders, the Add DLC window logic) from the Linux-port worktree the
 test5 builds were made from (`beta_gui` of branch `linux/port-0.3.5`, its uncommitted state).
+
+**How test7 was compared with test5 (2 Dec 2026).** The Linux-port worktree has moved on past
+test7 (its change log already lists four later tools: crash explanation, test-result report,
+ShadowMountPlus package, extra builds), so the two released Linux builds were compared instead:
+the window and worker modules inside each PyInstaller program were read as data (their string
+constants and names, nothing run). Of the program's own modules only `appinfo` (the version),
+`worker`, `gui` and `dlc` differ; `settings`, `ledger`, `exporter`, `osutil`, `scanner`,
+`provenance`, `title_recipes` and the rest are unchanged, and no worker command was added. The
+differences and what the app does with each are in "What the host does for 0.3.5-test7" below; the
+behaviour was then read from the worktree's `worker.py`, `gui.py` and `dlc.py` (read only).
 
 A native C++ backport pipeline existed in the v5.0 previews (planner, SELF writer, backup archive,
 apply journal, restore, SDK Fixer, detectors, `backport.*` settings and job kinds). It was removed on
@@ -144,6 +165,7 @@ free-space check looks at `D97B` only.
 * Before a run: the worker's own Target SDK rule (no build above the game's own SDK, Target SDK 4
   always allowed) marks the row "Needs SDK ≤ N" and is said before the run, which then builds the
   others only if the user agrees; the same rule disables "Rebuild … with SDK N" for such games.
+  From test7 the user can lift the rule (next section but one).
   Space: the backup folder needs 1.6× the executables + 20 MB (0.3.4 asked 1.1×), and output and
   backup on one drive must fit together.
 * SDK rebuild of the row's own ZIP sends `game_dir`, `unchanged` (the run's
@@ -183,6 +205,37 @@ free-space check looks at `D97B` only.
 * **Switch AMPR / PlayGo**: "Leave libSceAppContent.sprx out of the new ZIP" (GitHub #17, off;
   sent as `omit_appcontent: true` only when ticked, and only for a ZIP), and the row's own ZIP names
   its `game_dir`, so a restore after that ZIP was copied over the applied folder still knows the files.
+
+**What the host does for 0.3.5-test7** (`engineHasSdkRaise()`; hidden for test5, test4 and 0.3.4):
+
+* **Allow a Target SDK above a game's own SDK (untested)**: the standalone program's Settings ›
+  Troubleshooting tick (test6, GitHub #34, #39), here a switch in Options under Offline mode, with
+  that program's texts. Off at every start and never saved; locked while a job runs, so it applies
+  from the next run. While it is on, `bp::sdkCeiling(sdk, target, true)` allows every target: rows
+  that said "Needs SDK ≤ N" are Ready again, Start Backport asks nothing about them, and "Rebuild
+  its backport ZIP with SDK N…" is enabled. A backport job then carries `options.allow_sdk_raise:
+  true` and an SDK rebuild `allow_sdk_raise: true` at its top level (both only when on, so a job
+  without the key is refused as before). Turning it on logs the program's WARN line "Target SDK
+  above a game's own SDK: allowed until the program is closed (untested builds)", off its INFO
+  line; the next-run line and the run's first log line say it too. The worker labels every
+  executable with the Target SDK, so such a build loads on FW N.00 and later only; its progress note
+  (stage PREPARE) reaches the Activity log like any progress detail, and its result key
+  `sdk_raised_above_own: {own, target}` is shown as "Target SDK above the game's own" in the details
+  and the log. test6's console report (#39: It Takes Two, SDK 2.00 built as SDK 6, does not start
+  on FW 6.02) is why the option says untested. A dump repair builds with the switch as the tab has
+  it.
+* **Dump notes**: the engine's dump profile can carry `sdk_raise_note` (a game whose own SDK is
+  below 4 is labelled higher by every build), `decrypted_note` and `other_tool_note`; the standalone
+  window has logged them since test5, the tab now does too (Activity log, and "Dump" in the details).
+* **Left-out files** (#40, #41): the engine names the dump launchers and the data files in an
+  executable format it leaves out in its BASELINE progress ("Ignored …"); those details are logged
+  like every other progress detail. No result key was added for them.
+* **Add DLC**: test6's wording when a site does not list the game: "ProsperoPatches has no page for
+  PPSA…" for its 404 page, "The PlayStation Store has no product page for <content ID> (<locale>
+  store)" when the page has no product at all, and "The PlayStation Store lists the game but no
+  add-ons for it" when only the game is on it.
+* Not ported: the post-test7 additions in the engine's source tree (crash explanation, test-result
+  report, ShadowMountPlus package, "Extra builds"): no released engine has them yet.
 
 **Closing.** The destination check before a run counts as busy, so closing the window or the power
 action after the queue waits for it, and a run whose check finishes during the close is not started
@@ -229,6 +282,15 @@ lines, one result, `FAILED` "BuildRefused … use a fully decrypted game dump" o
 recorded as sent) and `engineRefusesNonGame`. The macOS builds were not run (no Mac here). No game
 was built and nothing ran on a console.
 
+### The real test7 builds (2 Dec 2026)
+
+Windows (`PS5BackportGUI-0.3.5-test7.exe`, `a629787b…3ff4`, as bundled by the build), with the same
+isolation and `FW_BACKPORT_ENGINE` pointing at it: `tst_backport_engine engineSelftest` passes and
+reports revision `3e08eda5-69525da297`, which the test now compares with the pin; the same on Linux
+(the unpacked `-linux-x86_64.tar.gz`, `bcc424fa…b2b5`, WSL Ubuntu 22.04, run as a normal user). Only the selftest
+job was run against the real program this time; the protocol tests on a synthetic game were not.
+`allow_sdk_raise` and `sdk_raised_above_own` are covered by the stand-in engine only (MOCK).
+
 ## Native helpers (`src/engines/backport/`)
 
 All of them only read. None writes into a game folder.
@@ -272,9 +334,9 @@ and downloads no library, firmware table or fakelib binary; the trio pins are ha
 | `tests/engines/backport/tst_backport_self.cpp` | The native readers on synthetic files built in memory: a fake-signed SELF unwraps to its ELF and SDK; program headers and a version segment that would inflate the output are refused; truncated and encrypted input is refused without crashing; an ELF without a param has no SDK. |
 | `tests/app/tst_backport_engine.cpp` | The engine host. Always: scanner rules, preflight refusals, AMPR / PlayGo user-file checks, the settings round trip, worker failure paths. With `FW_BACKPORT_ENGINE` set: the engine's selftest and the protocol (progress, result, cancel and tree kill). With `FW_BACKPORT_E2E_GAME` as well: the game folder is copied into a temporary folder (under `FW_BACKPORT_E2E_COPY_DIR` when set) the first time an end-to-end test needs it, then a full backport of the copy with Apply off, a switch and an SDK rebuild, into temporary folders. The other tests never wait for the copy; too little free space for it skips the end-to-end tests, and a link in the dump fails them. |
 | `tests/app/tst_backport_engine.cpp` (platforms) | The engine's folders per platform (XDG rules on Linux), the bundle path, the Linux unpack step on a made-up archive (links, exec bit, old folder removed, `.fw-engine-sha256` last), the standalone-program check (a copy of the test helper named like the engine, started through the shell), process names and ancestry, and cancel of a fake worker (`fw_test_helper --worker`) with a child of its own: the whole tree ends, also when it ignores SIGTERM (Linux, macOS). |
-| `tests/app/tst_backport_dlc.cpp` | Add DLC's search on canned web pages and synthetic folders and ZIPs (IDs, param.json, dlc_emu.ini, DLC data folders, eboot.bin scan across reads, both sites, the merge and tick rules, offline and cancel), the `dlc` job keys and the file the (fake) worker reads, the fakelib job's `omit_appcontent` / `game_dir`, the title-package details. MOCK. |
+| `tests/app/tst_backport_dlc.cpp` | Add DLC's search on canned web pages and synthetic folders and ZIPs (IDs, param.json, dlc_emu.ini, DLC data folders, eboot.bin scan across reads, both sites, the merge and tick rules, offline and cancel), the `dlc` job keys and the file the (fake) worker reads, the fakelib job's `omit_appcontent` / `game_dir`, the title-package details, test6's wording for a site that does not list the game. MOCK. |
 | `tests/app/tst_backport_page.cpp` | The page. |
-| `tests/app/tst_pagesb_backport.cpp` | The page's rules with a stand-in engine (a command script on Windows, a `/bin/sh` script elsewhere, speaking the worker protocol): one worker at a time, settings merging, the standalone program holding back every job, the Target SDK ceiling, Offline mode in the job, Add DLC from a backported folder to the `dlc` job, the destination check counting as busy, the dump check hand-over, the engine version texts, the SDK rebuild keys and the 0.3.5 result keys. MOCK: never evidence of what the engine or a console does. |
+| `tests/app/tst_pagesb_backport.cpp` | The page's rules with a stand-in engine (a command script on Windows, a `/bin/sh` script elsewhere, speaking the worker protocol): one worker at a time, settings merging, the standalone program holding back every job, the Target SDK ceiling, Offline mode in the job, Add DLC from a backported folder to the `dlc` job, the destination check counting as busy, the dump check hand-over, the engine version texts, the SDK rebuild keys and the 0.3.5 result keys, "Allow a Target SDK above a game's own SDK" (off at start, the rows, `allow_sdk_raise` in both jobs, `sdk_raised_above_own` and the dump notes in the log; a canned `result.json` beside the stand-in gives a job its result). MOCK: never evidence of what the engine or a console does. |
 
 
 Not tested here: anything on a PS5. Whether a console loads a backport is a property of the bundled

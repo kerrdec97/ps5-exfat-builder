@@ -62,22 +62,27 @@ game built with zstd packs; it runs on the console, not on the PC.
 
 ## Bundled separate program: PS5 Backport engine
 
-The `engines/backport` folder holds the unmodified testing build 0.3.5-test5
+The `engines/backport` folder holds the unmodified testing build 0.3.5-test7
 of **PS5 Backport GUI by Deckerr97**
 (https://github.com/kerrdec97/PS5-Backport-GUI, release
-`testing-0.3.5-test5`), the build for the system this copy of the app runs
+`testing-0.3.5-test7`), the build for the system this copy of the app runs
 on:
 
 | System | Release file | SHA-256 |
 |---|---|---|
-| Windows | `PS5BackportGUI-0.3.5-test5.exe` | `f6bdf991db9934671a478e9a34096b276442b4b25e81fce615f30c63434abc04` |
-| Linux x86_64 | `PS5BackportGUI-0.3.5-test5-linux-x86_64.tar.gz` (unpacked) | `3698b7e6ca8199c9191cd77a2eb99979c971767ed2105ae9c3ca4f295148086c` |
-| macOS Apple Silicon | `PS5BackportGUI-0.3.5-test5-macos-arm64.zip` (unpacked) | `56839d27557f6e7592097ab920e4960e7047fcd783f0b4943f96af2cf8667b11` |
-| macOS Intel | `PS5BackportGUI-0.3.5-test5-macos-x86_64.zip` (unpacked) | `dd80b284eac6bc54f21c16e70803ffd1d43e87ee5cd70070e10bad0b068fabc3` |
+| Windows | `PS5BackportGUI-0.3.5-test7.exe` | `a629787b7983c48f3a4c944a4eb905bedbdadda0cc4d4b9c0a394e84b59f3ff4` |
+| Linux x86_64 | `PS5BackportGUI-0.3.5-test7-linux-x86_64.tar.gz` (unpacked) | `bcc424fa959b604f6cded4d429d0a6b1644f39e0ad14aa4795897f6b1ddec2b5` |
+| macOS Apple Silicon | `PS5BackportGUI-0.3.5-test7-macos-arm64.zip` (unpacked) | `445af761654a2a76f306bbd2c29e576bfbf0804b2f27b5a8ddad39d2f146db9a` |
+| macOS Intel | `PS5BackportGUI-0.3.5-test7-macos-x86_64.zip` (unpacked) | `52387fa63b411808c04ae3661b130e0b250fe48738a5295bf0ee8a4c702d2b72` |
 
-(A Windows build made with `-DFW_BACKPORT_ENGINE_VERSION=0.3.5-test4` or
-`0.3.4` carries that release instead, SHA-256
-`68d09ea57cdcea8676d297e01ef2ce55a270184982fbc8dbd1657cf1addde6f4` or
+(A build made with `-DFW_BACKPORT_ENGINE_VERSION=0.3.5-test5` carries the
+`testing-0.3.5-test5` release instead, SHA-256
+`f6bdf991db9934671a478e9a34096b276442b4b25e81fce615f30c63434abc04` (Windows),
+`3698b7e6ca8199c9191cd77a2eb99979c971767ed2105ae9c3ca4f295148086c` (Linux),
+`56839d27557f6e7592097ab920e4960e7047fcd783f0b4943f96af2cf8667b11` and
+`dd80b284eac6bc54f21c16e70803ffd1d43e87ee5cd70070e10bad0b068fabc3` (macOS);
+a Windows build made with `0.3.5-test4` or `0.3.4` carries that release,
+SHA-256 `68d09ea57cdcea8676d297e01ef2ce55a270184982fbc8dbd1657cf1addde6f4` or
 `cf8eaa884f087a78f57ba1ae32cb28231393e622a0626a42ef4f1bd00804cf42`.)
 It is a separate program by the same author, distributed under its own terms
 (see that repository's LICENSE.txt, NOTICE.md and THIRD_PARTY_NOTICES.txt;
