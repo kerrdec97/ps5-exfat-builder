@@ -496,6 +496,16 @@ Result<QString> submitAmprIndexLocal(AppContext& ctx, const QString& folder, boo
     return enqueue(ctx, QStringLiteral("ampr.index.local"), p, {});
 }
 
+Result<QString> submitRuntimeChange(AppContext& ctx, const QString& target, bool remove, const QString& sprx, bool allowDowngrade)
+{
+    QJsonObject p{{QStringLiteral("target"), target}, {QStringLiteral("mode"), remove ? QStringLiteral("remove") : QStringLiteral("update")}};
+    if (!remove && !sprx.isEmpty())
+        p.insert(QStringLiteral("sprx"), sprx);
+    if (!remove && allowDowngrade)
+        p.insert(QStringLiteral("allowDowngrade"), true);
+    return enqueue(ctx, QStringLiteral("game.runtime"), p, {});
+}
+
 Result<QString> submitShadowMountEject(AppContext& ctx, const QString& host, int apiPort, const QString& path)
 {
     QJsonObject p;

@@ -4,8 +4,10 @@
 #include "app/pages/BuildImagePage.h"
 #include "app/pages/DumpCheckSheet.h"
 #include "app/pages/DumpRepairSheet.h"
+#include "app/pages/RuntimeSheet.h"
 #include "app/services/DumpRepair.h"
 #include "app/services/JobSubmit.h"
+#include "app/services/RuntimeInfo.h"
 #include "app/ui/Components.h"
 #include "app/ui/Icons.h"
 #include "app/ui/LibraryGrid.h"
@@ -17,6 +19,7 @@
 #include "engines/gameinfo/Module.h"
 #include "engines/gameinfo/Naming.h"
 #include "engines/general/Module.h"
+#include "engines/integration/GameRuntime.h"
 #include "engines/tools/Module.h"
 
 #include <QAction>
@@ -266,6 +269,8 @@ LibraryPage::LibraryPage(AppContext& ctx, JobQueueModel& queueModel, LibraryStor
         rebuildImages();
         rebuildGames();
     });
+    m_runtimes = new RuntimeProbe(this);
+    connect(m_runtimes, &RuntimeProbe::changed, this, &LibraryPage::rebuildGames);
 
     m_headerActions = new QWidget(this);
     auto* bar = hbox(m_headerActions, space::sm);
@@ -387,6 +392,15 @@ QWidget* LibraryPage::buildGamesTab()
                 checkDumps(m_gamesGrid->selectedKeys());
         });
         h->addWidget(m_gamesCheck);
+        auto* runtime = button(FW_TR("Runtime…"), ButtonVariant::Secondary, QStringLiteral("cpu"), m_gamesSelection);
+        runtime->setObjectName(QStringLiteral("library-games-runtime"));
+        runtime->setToolTip(FW_TR("Update or remove the AMPR runtime (fakelib/libSceAmpr.sprx) of the selected games"));
+        connect(runtime, &QPushButton::clicked, this, [this, runtime] {
+            QMenu menu(this);
+            addRuntimeActions(&menu, m_gamesGrid->selectedKeys());
+            menu.exec(menuAnchor(runtime));
+        });
+        h->addWidget(runtime);
         auto* remove = button(FW_TR("Remove from library"), ButtonVariant::Subtle, QStringLiteral("close"), m_gamesSelection);
         remove->setToolTip(FW_TR("Only the library entry goes; the folders stay on disk."));
         connect(remove, &QPushButton::clicked, this, [this] {
@@ -521,11 +535,22 @@ void LibraryPage::rebuildGames()
         QStringList tip;
         if (!s.platform.isEmpty())
             tip << joinMeta({s.platform, s.kind, s.sdk.isEmpty() ? QString() : QStringLiteral("SDK %1").arg(s.sdk)});
+        // The AMPR runtime the dump carries, once the probe has read it.
+        if (const FolderRuntime* rt = m_demo ? nullptr : m_runtimes->cached(s.folder); rt && rt->hasRuntime) {
+            it.chips << rt->label;
+            tip << FW_TR("AMPR runtime: %1").arg(rt->label);
+        }
         tip << FW_TR("Double-click to build an image · right-click for more");
         it.tooltip = tip.join(u'\n');
         items.push_back(it);
     }
     m_gamesGrid->setItems(std::move(items));
+    if (!m_demo) {
+        QStringList folders;
+        for (const LibraryGame* g : shown)
+            folders << g->info.folder;
+        m_runtimes->probe(folders);
+    }
 
     const bool anyGames = !games().empty();
     const bool anyFolders = m_demo || !m_library.scanFolders().isEmpty();
@@ -644,6 +669,7 @@ void LibraryPage::addFolder(const QString& dir)
 
 void LibraryPage::scan()
 {
+    m_runtimes->forget(); // read again as the games are listed again
     const QStringList folders = m_library.scanFolders();
     if (folders.isEmpty()) {
         scanImages();
@@ -692,6 +718,7 @@ void LibraryPage::gameMenu(const QString& folder, const QPoint& pos)
             if (!m_demo)
                 checkDumps(selected);
         })->setEnabled(jobs::isAvailable(m_ctx, tools::jobkinds::kDumpCheck));
+        addRuntimeActions(menu.addMenu(FW_TR("AMPR runtime")), selected);
         menu.addSeparator();
         menu.addAction(FW_TR("Remove %1 from the library").arg(selected.size()), this, [this, selected] {
             if (!m_demo)
@@ -723,6 +750,7 @@ void LibraryPage::gameMenu(const QString& folder, const QPoint& pos)
                                   [this, path] { openInImageTools(path, QString()); });
             }
     }
+    addRuntimeActions(menu.addMenu(FW_TR("AMPR runtime")), {folder});
     menu.addSeparator();
     menu.addAction(FW_TR("Trim languages…"), this, [this, folder] {
         setTab(LanguagesTab);
@@ -1193,6 +1221,15 @@ QWidget* LibraryPage::buildImagesTab()
         verify->setToolTip(FW_TR("Queue a verify job for each selected image"));
         connect(verify, &QPushButton::clicked, this, [this] { verifyImages(m_imagesGrid->selectedKeys()); });
         h->addWidget(verify);
+        auto* runtime = button(FW_TR("Runtime…"), ButtonVariant::Secondary, QStringLiteral("cpu"), m_imagesSelection);
+        runtime->setObjectName(QStringLiteral("library-images-runtime"));
+        runtime->setToolTip(FW_TR("Update or remove the AMPR runtime (fakelib/libSceAmpr.sprx) inside the selected images"));
+        connect(runtime, &QPushButton::clicked, this, [this, runtime] {
+            QMenu menu(this);
+            addRuntimeActions(&menu, m_imagesGrid->selectedKeys());
+            menu.exec(menuAnchor(runtime));
+        });
+        h->addWidget(runtime);
         m_imagesOpen = button(FW_TR("Open in Image tools"), ButtonVariant::Secondary, QStringLiteral("extract"), m_imagesSelection);
         connect(m_imagesOpen, &QPushButton::clicked, this, [this] {
             const QStringList sel = m_imagesGrid->selectedKeys();
@@ -1326,6 +1363,10 @@ void LibraryPage::rebuildImages()
             it.chips << QStringLiteral(".zstd");
         if (!s->inner.isEmpty())
             it.chips << imageFormatName(imageFormatOf(s->inner));
+        if (!s->runtime.isEmpty()) {
+            it.chips << s->runtime;
+            it.tooltip = FW_TR("AMPR runtime: %1").arg(s->runtime);
+        }
         if (!s->error.isEmpty()) {
             it.badge = FW_TR("Not readable");
             it.badgeTone = Tone::Warn;
@@ -1403,6 +1444,7 @@ void LibraryPage::imageMenu(const QString& path, const QPoint& pos)
     if (selected.size() > 1) {
         menu.addAction(FW_TR("Verify %1 images").arg(selected.size()), this, [this, selected] { verifyImages(selected); });
         menu.addAction(FW_TR("Rename %1 images…").arg(selected.size()), this, [this, selected] { renameImagesSheet(selected); });
+        addRuntimeActions(menu.addMenu(FW_TR("AMPR runtime")), selected);
         menu.exec(pos);
         return;
     }
@@ -1412,6 +1454,7 @@ void LibraryPage::imageMenu(const QString& path, const QPoint& pos)
     menu.addAction(FW_TR("Convert…"), this, [this, path] { openInImageTools(path, QStringLiteral("convert")); });
     menu.addAction(FW_TR("Edit…"), this, [this, path] { openInImageTools(path, QStringLiteral("edit")); })
         ->setEnabled(f == u"exfat" || f == u"ffpkg");
+    addRuntimeActions(menu.addMenu(FW_TR("AMPR runtime")), {path});
     menu.addSeparator();
     menu.addAction(FW_TR("Rename…"), this, [this, path] { renameImagesSheet({path}); });
     menu.addAction(FW_TR("Show in folder"), this, [path] { openInFileManager(path); });
@@ -1728,6 +1771,15 @@ void LibraryPage::onJobFinished(const QString& id)
     auto rec = m_ctx.queue().record(id);
     if (!rec)
         return;
+    // A runtime change: that game's runtime is read again.
+    if (rec->kind == integration::kRuntimeJob && !m_demo) {
+        const QString target = rec->parameters.value(QStringLiteral("target")).toString();
+        m_runtimes->forget({target});
+        if (QFileInfo(target).isDir())
+            rebuildGames();
+        else
+            scanImages();
+    }
     // A dump check, whoever started it (this page, a retry from the queue):
     // its result is kept for "Show last check" and said in a toast that opens
     // the details. A failed check has the window's own "failed" toast.
@@ -2187,6 +2239,42 @@ void LibraryPage::clearDemoState()
         scanImages();
     }
     setTab(GamesTab);
+}
+
+// ---- AMPR runtime ----------------------------------------------------------------------
+
+void LibraryPage::addRuntimeActions(QMenu* menu, const QStringList& paths)
+{
+    const bool available = jobs::isAvailable(m_ctx, integration::kRuntimeJob) && !paths.isEmpty();
+    menu->addAction(FW_TR("Update runtime…"), this, [this, paths] { changeRuntimes(paths, false); })->setEnabled(available);
+    menu->addAction(FW_TR("Remove runtime…"), this, [this, paths] { changeRuntimes(paths, true); })->setEnabled(available);
+}
+
+void LibraryPage::changeRuntimes(const QStringList& paths, bool remove)
+{
+    if (m_demo)
+        return;
+    // What the Library already knows of each: the probe's reading of a
+    // folder, the image scan's of an image. The jobs check again.
+    QList<RuntimeSheet::Target> targets;
+    for (const QString& p : paths) {
+        RuntimeSheet::Target t;
+        t.path = p;
+        if (const FolderRuntime* rt = m_runtimes->cached(p)) {
+            t.known = true;
+            t.hasRuntime = rt->hasRuntime;
+            t.packed = rt->packed;
+            t.runtime = rt->label;
+        } else if (const ImageSummary* s = image(p); s && s->error.isEmpty() && s->files >= 0) {
+            t.known = true;
+            t.hasRuntime = !s->runtime.isEmpty();
+            t.packed = !s->packs.isEmpty();
+            t.runtime = s->runtime;
+        }
+        targets << t;
+    }
+    (void)changeRuntime(m_ctx, window(), remove ? RuntimeSheet::Mode::Remove : RuntimeSheet::Mode::Update, targets,
+                        [this](Tone tone, const QString& title, const QString& body) { emit toastRequested(tone, title, body); });
 }
 
 } // namespace fw::pages

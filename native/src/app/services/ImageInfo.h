@@ -38,6 +38,8 @@ struct ImageSummary {
     qint64 contentBytes = -1;
     QString inner;           // a PFS container holding one image file: that file's name
     QString packs;           // "zstd" / "LZ4" when the game's files are in asset packs
+    QString runtime;         // fakelib/libSceAmpr.sprx at the top: runtimeLabel() ("ampr-emu-ng 0.3.3"), "" = none
+    bool runtimeBundled = false; // that runtime is byte for byte the bundled one
     bool fromImage = false;  // title / ID read from inside the image (not the file name)
     QString error;           // why the image could not be read (meta from the file name)
 

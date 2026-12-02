@@ -3,6 +3,7 @@
 #include "app/AppContext.h"
 #include "app/pages/CompareResultSheet.h"
 #include "app/pages/HexPreviewSheet.h"
+#include "app/pages/RuntimeSheet.h"
 #include "app/services/JobSubmit.h"
 #include "app/ui/Components.h"
 #include "app/ui/Icons.h"
@@ -12,6 +13,7 @@
 #include "core/Tr.h"
 #include "engines/gameinfo/Naming.h"
 #include "engines/general/Module.h"
+#include "engines/integration/GameRuntime.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -471,6 +473,30 @@ void ImageToolsPage::buildImageCard()
     outlineIconButton(show);
     connect(show, &QToolButton::clicked, this, [this] { openInFileManager(m_path); });
     sh->addWidget(show);
+    // The AMPR runtime inside the image (Library › Runtime… does the same for several).
+    auto* runtime = button(FW_TR("Runtime…"), ButtonVariant::Secondary, QStringLiteral("cpu"), m_strip);
+    runtime->setObjectName(QStringLiteral("imagetools-runtime"));
+    runtime->setToolTip(FW_TR("Update or remove the AMPR runtime (fakelib/libSceAmpr.sprx) inside this image"));
+    connect(runtime, &QPushButton::clicked, this, [this, runtime] {
+        QMenu menu(this);
+        const auto open = [this](RuntimeSheet::Mode mode) {
+            if (m_demo || m_path.isEmpty())
+                return;
+            RuntimeSheet::Target t;
+            t.path = m_path;
+            t.known = m_summary.error.isEmpty() && m_summary.files >= 0;
+            t.hasRuntime = !m_summary.runtime.isEmpty();
+            t.packed = !m_summary.packs.isEmpty();
+            t.runtime = m_summary.runtime;
+            (void)changeRuntime(m_ctx, window(), mode, {t},
+                                [this](Tone tone, const QString& title, const QString& body) { emit toastRequested(tone, title, body); });
+        };
+        const bool available = jobs::isAvailable(m_ctx, integration::kRuntimeJob);
+        menu.addAction(FW_TR("Update runtime…"), this, [open] { open(RuntimeSheet::Mode::Update); })->setEnabled(available);
+        menu.addAction(FW_TR("Remove runtime…"), this, [open] { open(RuntimeSheet::Mode::Remove); })->setEnabled(available);
+        menu.exec(menuAnchor(runtime));
+    });
+    sh->addWidget(runtime);
     auto* change = button(FW_TR("Change…"), ButtonVariant::Secondary, QStringLiteral("folder"), m_strip);
     connect(change, &QPushButton::clicked, m_imageField->browseButton(), &QPushButton::click);
     sh->addWidget(change);
@@ -747,9 +773,13 @@ void ImageToolsPage::requestImage(const QString& path)
 void ImageToolsPage::onEditJobFinished(const QString& id)
 {
     const auto rec = m_ctx.queue().record(id);
-    if (!rec || m_demo || m_path.isEmpty() || !rec->kind.endsWith(QLatin1String(".edit")))
+    if (!rec || m_demo || m_path.isEmpty())
         return;
-    if (!samePath(rec->parameters.value(QStringLiteral("image")).toString(), m_path))
+    // A runtime change (Runtime…) edits the image too.
+    const bool runtime = rec->kind == integration::kRuntimeJob;
+    if (!rec->kind.endsWith(QLatin1String(".edit")) && !runtime)
+        return;
+    if (!samePath(rec->parameters.value(runtime ? QStringLiteral("target") : QStringLiteral("image")).toString(), m_path))
         return;
     // The file is the edited image now: the strip and the tree are read again.
     // Changes staged since the job was started stay.
@@ -844,6 +874,11 @@ void ImageToolsPage::showStrip()
         meta += QStringLiteral(" · ") + FW_TR("holds %1").arg(s.inner);
     if (!s.packs.isEmpty())
         meta += QStringLiteral(" · ") + FW_TR("%1-packed").arg(s.packs);
+    if (!s.runtime.isEmpty())
+        meta += QStringLiteral(" · ") + FW_TR("runtime %1").arg(s.runtime);
+    // Runtime… for the images whose runtime can be changed or that could hold one.
+    if (auto* rt = m_strip->findChild<QPushButton*>(QStringLiteral("imagetools-runtime")))
+        rt->setVisible(s.format != u"pkg" && (!s.runtime.isEmpty() || s.format == u"exfat" || s.format == u"ffpkg"));
     if (m_unpackRow)
         m_unpackRow->setVisible(!s.packs.isEmpty());
     m_stripMeta->setFullText(meta);

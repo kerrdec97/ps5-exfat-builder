@@ -47,6 +47,8 @@
 //   AMPR index     ampr.index.local {folder, force?, allowAssetPacks?}  (pfs: writes <folder>/ampr_emu.index)
 //                  ampr.index.ftp   {remoteFolder, host?, port?, allowAssetPacks?}
 //                                   (integration: build on the console folder, upload with .bak)
+//   AMPR runtime   game.runtime {target (folder | .exfat | .zstd | .ffpkg), mode ("update"|"remove"), sprx?, allowDowngrade?}
+//                  (integration/GameRuntime.h: fakelib/libSceAmpr.sprx and ampr_emu.index; .ffpfs(c) refused)
 //   Image edit     image.exfat.edit {image, operations: [{op: add|replace|delete|mkdir, imagePath, localPath}]}
 //                  image.ffpkg.edit {image, operations: [{op: add|replace|delete|rename|mkdir, path, source, newName}]}
 //   Convert        image.convert    {image, format ("exfat"|"ffpkg"|"ffpfs"|"ffpfsc"), output (file path),
@@ -197,6 +199,10 @@ Result<QString> submitLibraryRename(AppContext& ctx, const QString& mode, const 
 Result<QString> submitAmprIndexLocal(AppContext& ctx, const QString& folder, bool force, bool allowAssetPacks = false);
 Result<QString> submitAmprIndexFtp(AppContext& ctx, const QString& host, int port, const QString& remoteFolder);
 QString imageEditKind(const QString& image); // "image.exfat.edit" (.exfat, .zstd) / "image.ffpkg.edit" / ""
+// game.runtime: `remove` false = update to `sprx` ("" = the bundled runtime);
+// `allowDowngrade` also replaces a newer ampr-emu-ng.
+Result<QString> submitRuntimeChange(AppContext& ctx, const QString& target, bool remove, const QString& sprx = {},
+                                    bool allowDowngrade = false);
 
 // Kinds the Queue page hides (system jobs: update checks).
 bool isSystemKind(const QString& kind);

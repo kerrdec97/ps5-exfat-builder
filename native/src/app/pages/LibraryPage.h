@@ -38,9 +38,12 @@
 #include <functional>
 #include <vector>
 
+class QMenu;
+
 namespace fw::ui {
 class DropZone;
 class LibraryGrid;
+class RuntimeProbe;
 class Sheet;
 } // namespace fw::ui
 
@@ -159,6 +162,11 @@ private:
     // Dump repair steps run from here.
     void startRepair(QJsonObject state);
     void repairAfterJunk(QJsonObject state);
+    // AMPR runtime (game folders and images): "Update runtime…" / "Remove
+    // runtime…" with what is known of each (RuntimeSheet), and the menu of both.
+    void changeRuntimes(const QStringList& paths, bool remove);
+    void addRuntimeActions(QMenu* menu, const QStringList& paths);
+    ui::RuntimeProbe* m_runtimes = nullptr; // the runtime of each game folder
 
     ui::LibraryStore& m_library;
     ui::GameInfoReader* m_reader;
