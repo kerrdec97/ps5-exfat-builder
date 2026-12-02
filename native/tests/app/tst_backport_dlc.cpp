@@ -279,6 +279,39 @@ private slots:
         QCOMPARE(web.asked, QStringList{QStringLiteral("https://store.playstation.com/ja-jp/product/JP0000-PPSA01234_00-GAMEBASE00000001")});
     }
 
+    // PS5 Backport GUI 0.3.5-test6 (GTA VI, PPSA38500): a site that does
+    // not list the game says so, not "answered HTTP 404"; a Store page without
+    // any product on it is not "no add-ons"; a listed game without add-ons is.
+    void sitesThatDoNotListTheGameSaySo()
+    {
+        const auto fetchOf = [](int status, const QByteArray& body) {
+            return dlc::Fetch([status, body](const QString&, const QByteArray*, const QList<QPair<QByteArray, QByteArray>>&) {
+                return QPair<int, QByteArray>{status, body};
+            });
+        };
+        const dlc::Lookup pp = dlc::prosperoLookup(QStringLiteral("PPSA38500"), fetchOf(404, {}));
+        QVERIFY(pp.entries.empty());
+        QCOMPARE(pp.warnings, QStringList{QStringLiteral("ProsperoPatches has no page for PPSA38500")});
+        // Another HTTP status is still named.
+        QCOMPARE(dlc::prosperoLookup(QStringLiteral("PPSA38500"), fetchOf(503, {})).warnings,
+                 QStringList{QStringLiteral("ProsperoPatches answered HTTP 503")});
+
+        const QString cid = QStringLiteral("UP1004-PPSA38500_00-GAMEBASE00000001");
+        const dlc::Lookup empty = dlc::storeLookup(cid, fetchOf(200, QByteArrayLiteral("<html><body>nothing</body></html>")));
+        QCOMPARE(empty.warnings, QStringList{QStringLiteral("The PlayStation Store has no product page for %1 (en-us store)").arg(cid)});
+
+        // The game itself is on the page, without add-ons.
+        const QByteArray onlyGame = QByteArrayLiteral("<script type=\"application/json\">{\"p\":{\"__typename\":\"Product\",\"id\":\"")
+            + cid.toLatin1() + QByteArrayLiteral("\",\"name\":\"The Game\"}}</script>");
+        const dlc::Lookup game = dlc::storeLookup(cid, fetchOf(200, onlyGame));
+        QCOMPARE(game.found, QStringLiteral("The Game"));
+        QVERIFY(game.entries.empty());
+        QCOMPARE(game.warnings, QStringList{QStringLiteral("The PlayStation Store lists the game but no add-ons for it")});
+        // A page with add-ons has no warning.
+        FakeWeb web;
+        QVERIFY(dlc::storeLookup(kBase, web.fetch()).warnings.isEmpty());
+    }
+
     void mergeRules()
     {
         auto entry = [](const QString& cid, const QString& name, const QString& source, bool ticked = true, const QString& reason = {}) {
@@ -457,7 +490,7 @@ private slots:
         QCOMPARE(d.first().second, QStringLiteral("V24 PRO (PS5 Pro FW 9.05+). Console results: users"));
         const QJsonObject note{{QStringLiteral("title_recipe"), QJsonObject{{QStringLiteral("used"), false}, {QStringLiteral("note"), QStringLiteral("Another version")}}}};
         QCOMPARE(pages::BackportPage::newerEngineDetails(note).first().second, QStringLiteral("Another version"));
-        if (QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test5"))
+        if (QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test5") || QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test7"))
             QVERIFY(pages::BackportPage::engineHasDlc());
     }
 };

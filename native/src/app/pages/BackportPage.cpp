@@ -124,6 +124,16 @@ const QString kOfflineTip =
                "offline path. It works only where the engine finds the game's own network check; the result of each game "
                "says whether it was applied, or why not. Proved on one game so far. Online features (multiplayer, account "
                "sign-in) stay off on every firmware, also with a working connection. It is off again at every start.");
+// PS5 Backport GUI 0.3.5-test6 and later, Settings › Troubleshooting (GitHub
+// #34, #39): the same option, as a switch in Options (gui.py SDK_RAISE_*).
+const QString kSdkRaiseText =
+    FW_TR_NOOP("For an old-SDK game (for example SDK 2.00) whose FW 4xx build has problems. The build then needs the firmware of "
+               "the Target SDK you choose. Untested on a console. Off again at the next start.");
+const QString kSdkRaiseTip =
+    FW_TR_NOOP("Normally a game can only be built for its own SDK or lower (a game built with SDK 2.00 gets the FW 4xx build only). "
+               "With this on, Start Backport and the SDK rebuild in a game's menu build it with the Target SDK you choose. The FW "
+               "4xx build of such a game already labels it SDK 4.00; this only lets the label go higher. It is used from the next "
+               "run.");
 
 // The words of PS5 Backport GUI 0.3.5-test5 (gui.py DLC_BTN_TIP, DLC_WHEN,
 // DLC_MANUAL, the fakelib dialog's AppContent box; pssr2_text OPTION_*, TIP).
@@ -1008,12 +1018,26 @@ void BackportPage::buildSideColumn(QVBoxLayout* into)
                              FW_TR("For games that stop at a PSN sign-in or online screen. Online play is off."), kOfflineTip,
                              m_offline);
     m_offlineRow->setVisible(engineHasOfflineMode());
+    // Off at every start and never saved, as in PS5 Backport GUI 0.3.5-test6
+    // and later; hidden for an engine whose worker would refuse the build.
+    m_sdkRaiseRow = addSwitch(FW_TR("Allow a Target SDK above a game's own SDK (untested)"), i18n::translate(kSdkRaiseText),
+                              kSdkRaiseTip, m_sdkRaise);
+    m_sdkRaiseRow->setVisible(engineHasSdkRaise());
     connect(m_sdk, &QComboBox::currentIndexChanged, this, [this](int) {
         updateModeLine();
         markSdkLimits();
     });
-    for (Switch* s : {m_apply, m_proFix, m_proBuild, m_offline})
+    for (Switch* s : {m_apply, m_proFix, m_proBuild, m_offline, m_sdkRaise})
         connect(s, &QAbstractButton::toggled, this, [this](bool) { updateModeLine(); });
+    connect(m_sdkRaise, &QAbstractButton::toggled, this, [this](bool on) {
+        if (!engineHasSdkRaise())
+            return;
+        // The standalone program's own lines when its Save changes the option.
+        log(on ? QStringLiteral("WARN") : QStringLiteral("INFO"),
+            on ? QStringLiteral("Target SDK above a game's own SDK: allowed until the program is closed (untested builds)")
+               : QStringLiteral("Target SDK above a game's own SDK: not allowed"));
+        markSdkLimits(); // "Needs SDK ≤ N" rows are Ready while it is on
+    });
     into->addWidget(opts);
 
     // ---- Black screen tip: the fix in one sentence; why, and what to keep, in the details.
@@ -1289,6 +1313,8 @@ void BackportPage::updateModeLine()
         parts << FW_TR("PS5 Pro build (Pro only)");
     if (m_offline->isChecked() && engineHasOfflineMode())
         parts << FW_TR("Offline mode");
+    if (sdkRaiseAllowed())
+        parts << FW_TR("SDK above the game's own allowed");
     m_modeLine->setText(FW_TR("Next run: %1").arg(parts.join(QStringLiteral(" \u00b7 "))));
     publishOptions();
 }
@@ -1377,6 +1403,14 @@ bool BackportPage::engineHasDlc()
     return v != QLatin1String("0.3.4") && v != QLatin1String("0.3.5-test4");
 }
 
+bool BackportPage::engineHasSdkRaise()
+{
+    // allow_sdk_raise came with 0.3.5-test6; of the pins, test7 has it.
+    return engineHasDlc() && QLatin1String(bp::kEngineVersion) != QLatin1String("0.3.5-test5");
+}
+
+bool BackportPage::sdkRaiseAllowed() const { return engineHasSdkRaise() && m_sdkRaise && m_sdkRaise->isChecked(); }
+
 // The one gate into Running: from Idle, or from the destination check of this
 // very run, and never while a worker is alive. One worker at a time.
 bool BackportPage::enterRunning(Kind kind)
@@ -1415,7 +1449,7 @@ void BackportPage::updateButtons()
     m_addBtn->setEnabled(!busy);
     m_rootsBtn->setEnabled(!busy);
     // The destinations too: a run keeps the folders its check approved.
-    for (QWidget* w : std::initializer_list<QWidget*>{m_sdk, m_apply, m_proFix, m_proBuild, m_offline, m_outField, m_bakField})
+    for (QWidget* w : std::initializer_list<QWidget*>{m_sdk, m_apply, m_proFix, m_proBuild, m_offline, m_sdkRaise, m_outField, m_bakField})
         w->setEnabled(!busy);
     m_rootsBtn->setText(FW_TR("Locations (%1)").arg(m_settings.scanRoots.size()));
     updateStartTip();
@@ -1968,7 +2002,7 @@ void BackportPage::markSdkLimits()
         const bool flagged = r.status == kNeedsSdk;
         if (!flagged && !(r.status == QLatin1String("Ready") && r.tone == QLatin1String("idle")))
             continue; // applied, already backported, running, or showing a result
-        const auto top = bp::sdkCeiling(r.game.sdk, target);
+        const auto top = bp::sdkCeiling(r.game.sdk, target, sdkRaiseAllowed());
         if (!top) {
             if (flagged) {
                 r.status = QStringLiteral("Ready");
@@ -2183,7 +2217,7 @@ void BackportPage::startRun(const QStringList& keysIn)
         int blocked = 0;
         for (const QString& k : keys) {
             const BackportRow* r = m_model->rowByKey(k);
-            if (r && bp::sdkCeiling(r->game.sdk, target))
+            if (r && bp::sdkCeiling(r->game.sdk, target, sdkRaiseAllowed()))
                 ++blocked;
             else
                 allowed << k;
@@ -2340,6 +2374,10 @@ void BackportPage::beginRun(const QStringList& keys)
     const bool offline = m_offline->isChecked() && engineHasOfflineMode();
     if (offline)
         m_runOptions.insert(QStringLiteral("offline_mode"), true);
+    // 0.3.5-test6 and later, the same rule: only when allowed, so a job
+    // without the key is refused above the game's own SDK as before.
+    if (sdkRaiseAllowed())
+        m_runOptions.insert(QStringLiteral("allow_sdk_raise"), true);
     m_runKeys = keys;
     m_runIndex = 0;
     for (const QString& k : keys)
@@ -2362,6 +2400,8 @@ void BackportPage::beginRun(const QStringList& keys)
         msg += QStringLiteral(", PS5 Pro build (Pro only)");
     if (offline)
         msg += QStringLiteral(", Offline mode (skip PSN sign-in)");
+    if (sdkRaiseAllowed())
+        msg += QStringLiteral(", Target SDK above a game's own SDK allowed (untested)");
     if (m_apply->isChecked())
         msg += QStringLiteral(", apply to game folders");
     log(QStringLiteral("INFO"), msg);
@@ -2595,6 +2635,20 @@ QList<QPair<QString, QString>> BackportPage::newerEngineDetails(const QJsonObjec
         if (!note.isEmpty())
             out.append({label, note});
     }
+    // A Target SDK above the game's own SDK, built because the option allowed
+    // it (0.3.5-test6 and later: backport and sdk jobs, {own, target}).
+    const QJsonObject raised = r.value(QStringLiteral("sdk_raised_above_own")).toObject();
+    if (raised.contains(QStringLiteral("target"))) {
+        const int n = raised.value(QStringLiteral("target")).toInt();
+        QString own = raised.value(QStringLiteral("own")).toString();
+        if (own.isEmpty())
+            own = QStringLiteral("(unknown)");
+        out.append({FW_TR_NOOP("Target SDK above the game's own"),
+                    QStringLiteral("SDK %1 (the game's own SDK %2): every executable is labelled SDK %1, so the build loads on "
+                                   "FW %1.00 and later only. Not tested on a console.")
+                        .arg(n)
+                        .arg(own)});
+    }
     // A proven title package (0.3.5-test5 title_recipes: GTA VI) used in place
     // of the engine's build, or the engine's note why it was not.
     const QJsonObject recipe = r.value(QStringLiteral("title_recipe")).toObject();
@@ -2692,6 +2746,12 @@ void BackportPage::rowResult(BackportRow& row, const QJsonObject& r)
         log(QStringLiteral("INFO"), (QStringLiteral("    ") + dump.value(QStringLiteral("note")).toString()).left(600));
     if (dump.contains(QStringLiteral("sdk_note")))
         log(QStringLiteral("WARN"), (QStringLiteral("    ") + dump.value(QStringLiteral("sdk_note")).toString()).left(600));
+    // The other notes of the engine's dump profile, as the standalone window
+    // logs them: an own SDK below 4 labelled higher, a file only in the dump's
+    // decrypted/ folder, another backport tool's backups in the game folder.
+    for (const char* key : {"sdk_raise_note", "decrypted_note", "other_tool_note"})
+        if (const QString note = dump.value(QLatin1String(key)).toString(); !note.isEmpty())
+            log(QStringLiteral("INFO"), (QStringLiteral("    ") + note).left(600));
     const QJsonObject pssr2 = r.value(QStringLiteral("pssr2")).toObject();
     if (pssr2.value(QStringLiteral("applied")).toBool())
         log(QStringLiteral("INFO"), QStringLiteral("    PS5 Pro build: PS5 Pro FW 9.00+ only; %1").arg(modeNote(pssr2)));
@@ -3078,7 +3138,7 @@ QStringList BackportPage::chooseBackportFiles(const QString& question, const QSt
     return {};
 }
 
-QJsonObject BackportPage::sdkJob(int pair, const QString& zip, const QString& outputRoot, const BackportRow* ownRow)
+QJsonObject BackportPage::sdkJob(int pair, const QString& zip, const QString& outputRoot, const BackportRow* ownRow, bool allowSdkRaise)
 {
     QJsonObject job{{QStringLiteral("cmd"), QStringLiteral("sdk")},
                     {QStringLiteral("pair"), pair},
@@ -3099,6 +3159,8 @@ QJsonObject BackportPage::sdkJob(int pair, const QString& zip, const QString& ou
         if (files.isObject())
             job.insert(QStringLiteral("source_files"), files);
     }
+    if (allowSdkRaise) // the sdk job reads it at the top level (0.3.5-test6 and later)
+        job.insert(QStringLiteral("allow_sdk_raise"), true);
     return job;
 }
 
@@ -3119,11 +3181,11 @@ void BackportPage::rebuildWithSdk(const QStringList& keys)
         const QString zip = r->result.value(QStringLiteral("zip")).toObject().value(QStringLiteral("path")).toString();
         if (zip.isEmpty() || !QFileInfo(zip).isFile())
             continue;
-        if (bp::sdkCeiling(r->game.sdk, pair)) {
+        if (bp::sdkCeiling(r->game.sdk, pair, sdkRaiseAllowed())) {
             aboveOwn << nameOr(*r);
             continue; // the worker would refuse it at once
         }
-        items.push_back({sdkJob(pair, zip, outputRoot(), r), k, QFileInfo(zip).fileName()});
+        items.push_back({sdkJob(pair, zip, outputRoot(), r, sdkRaiseAllowed()), k, QFileInfo(zip).fileName()});
     }
     if (!aboveOwn.isEmpty()) {
         log(QStringLiteral("WARN"), QStringLiteral("Rebuild with SDK %1 skipped (above the game's own SDK): %2").arg(pair).arg(aboveOwn.join(QStringLiteral(", "))));
@@ -3151,7 +3213,7 @@ void BackportPage::rebuildWithSdk(const QStringList& keys)
         const QStringList files = QFileDialog::getOpenFileNames(this, FW_TR("Choose the FW 4xx backport ZIP(s) to rebuild with SDK %1").arg(pair),
                                                                 m_outField->path(), FW_TR("Backport ZIP") + QStringLiteral(" (*.zip);;") + FW_TR("All files") + QStringLiteral(" (*)"));
         for (const QString& f : files)
-            items.push_back({sdkJob(pair, f, outputRoot(), nullptr), QString(), QFileInfo(f).fileName()});
+            items.push_back({sdkJob(pair, f, outputRoot(), nullptr, sdkRaiseAllowed()), QString(), QFileInfo(f).fileName()});
     }
     startBatch(Kind::Sdk, std::move(items));
 }
@@ -3811,7 +3873,7 @@ void BackportPage::showRowMenu(const QPoint& globalPos)
             bool anyAllowed = false;
             for (const QString& k : sel)
                 if (const BackportRow* r = m_model->rowByKey(k))
-                    anyAllowed = anyAllowed || !bp::sdkCeiling(r->game.sdk, n);
+                    anyAllowed = anyAllowed || !bp::sdkCeiling(r->game.sdk, n, sdkRaiseAllowed());
             a->setEnabled(anyAllowed);
         } else {
             auto* a = menu.addAction(FW_TR("Rebuild its backport ZIP with another SDK: choose Target SDK 5-13 first"));
@@ -3908,10 +3970,12 @@ void BackportPage::showDetails(const QString& key)
             kv(FW_TR("PS5 Pro fix"), fam.isEmpty() ? FW_TR("already present in the package") : fam.join(QStringLiteral(", ")));
         }
         const QJsonObject dump = res.value(QStringLiteral("dump")).toObject();
-        if (dump.contains(QStringLiteral("note")) || dump.contains(QStringLiteral("sdk_note")))
-            kv(FW_TR("Dump"), QStringList{dump.value(QStringLiteral("note")).toString(), dump.value(QStringLiteral("sdk_note")).toString()}
-                                           .join(u'\n')
-                                           .trimmed());
+        QStringList dumpNotes;
+        for (const char* noteKey : {"note", "sdk_note", "sdk_raise_note", "decrypted_note", "other_tool_note"})
+            if (const QString note = dump.value(QLatin1String(noteKey)).toString(); !note.isEmpty())
+                dumpNotes << note;
+        if (!dumpNotes.isEmpty())
+            kv(FW_TR("Dump"), dumpNotes.join(u'\n'));
         const QJsonObject pssr2 = res.value(QStringLiteral("pssr2")).toObject();
         if (pssr2.value(QStringLiteral("requested")).toBool())
             kv(FW_TR("PS5 Pro build"), pssr2.value(QStringLiteral("applied")).toBool()

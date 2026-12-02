@@ -1,8 +1,8 @@
 #pragma once
 
-// Backport — the owner's PS5 Backport GUI (the 0.3.5-test5 testing build by
-// default on Windows, Linux and macOS; on Windows 0.3.5-test4 or 0.3.4 too,
-// see cmake/BackportEngine.cmake), built into the app.
+// Backport — the owner's PS5 Backport GUI (the 0.3.5-test7 testing build by
+// default on Windows, Linux and macOS, or 0.3.5-test5; on Windows 0.3.5-test4
+// or 0.3.4 too, see cmake/BackportEngine.cmake), built into the app.
 //
 // The page is a native, v5-styled replacement for that program's window and
 // behaves one-to-one: the same scan rules, options, dialogs, texts, run order
@@ -12,7 +12,8 @@
 //
 // Layout: Game library (scan folders, search, tick games) · Progress and
 // Activity on the left; Save to (backport ZIPs, originals backup ZIPs),
-// Options (Target SDK, Apply, PS5 Pro fix, PS5 Pro console / build), the
+// Options (Target SDK, Apply, PS5 Pro fix, PS5 Pro console / build, Offline
+// mode, and from 0.3.5-test7 "Allow a Target SDK above a game's own SDK"), the
 // black-screen tip and Backups & support on the right; Start Backport /
 // Cancel, "Switch AMPR / PlayGo…" and (0.3.5-test5) "Add DLC…" in the page
 // header.
@@ -167,7 +168,9 @@ public:
     // the row's own ZIP from this session (`ownRow`), the job also names the
     // game folder and what that build left unchanged, so PS5 Backport GUI
     // 0.3.5 rebuilds those executables too (0.3.4 ignores the keys).
-    static QJsonObject sdkJob(int pair, const QString& zip, const QString& outputRoot, const BackportRow* ownRow);
+    // `allowSdkRaise` adds allow_sdk_raise (0.3.5-test6 and later).
+    static QJsonObject sdkJob(int pair, const QString& zip, const QString& outputRoot, const BackportRow* ownRow,
+                              bool allowSdkRaise = false);
     // What a newer engine (0.3.5) adds to a result, as (label, text) pairs for
     // the details and the Activity log: functions without a replacement,
     // Offline mode, SDK-field and SDK-check notes, what a restore left
@@ -179,6 +182,9 @@ public:
     // True when it has the "dlc" job, the fakelib job's omit_appcontent and
     // the GTA VI title package (0.3.5-test5).
     static bool engineHasDlc();
+    // True when its worker reads `allow_sdk_raise` (a Target SDK above the
+    // game's own SDK, built on request; 0.3.5-test6 and later, pinned: test7).
+    static bool engineHasSdkRaise();
 
     // What the user chose for one package in the Add DLC dialog.
     struct DlcChoice {
@@ -314,6 +320,8 @@ private:
     QStringList checkedKeys() const;
     BackportRow* currentRow();
     int targetSdk() const;
+    // "Allow a Target SDK above a game's own SDK" is on (and the engine knows it).
+    bool sdkRaiseAllowed() const;
     QString outputRoot() const;
 
     // ---- state
@@ -410,6 +418,8 @@ private:
     ui::Switch* m_proBuild;
     ui::Switch* m_offline = nullptr; // 0.3.5 engines only (engineHasOfflineMode)
     QWidget* m_offlineRow = nullptr;
+    ui::Switch* m_sdkRaise = nullptr; // 0.3.5-test7 engines only (engineHasSdkRaise)
+    QWidget* m_sdkRaiseRow = nullptr;
     QSpinBox* m_depth;
     ui::Badge* m_engineBadge;
     QLabel* m_engineLine;

@@ -524,6 +524,12 @@ Lookup prosperoLookup(const QString& titleId, const Fetch& fetch)
 {
     Lookup res;
     auto [st, body] = fetch(kProspero + u'/' + titleId, nullptr, {});
+    if (st == 404) {
+        // The site's own "not found" page: it does not list this game (GTA VI,
+        // PPSA38500). Engine 0.3.5-test6 and later say so instead of "HTTP 404".
+        res.warnings << FW_TR("ProsperoPatches has no page for %1").arg(titleId);
+        return res;
+    }
     if (st != 200) {
         res.warnings << fetchProblem(st, body, QStringLiteral("ProsperoPatches"));
         return res;
@@ -635,7 +641,10 @@ Lookup storeLookup(const QString& contentId, const Fetch& fetch)
             walkProducts(doc.value(), pat, found, index);
     }
     if (found.empty()) {
-        res.warnings << FW_TR("The PlayStation Store page lists no add-ons for this game");
+        // No product data at all, not even the game itself (GTA VI: an empty
+        // page with status 200), so the page says nothing about add-ons. A
+        // listed game shows up with its own ID even when it has no add-ons.
+        res.warnings << FW_TR("The PlayStation Store has no product page for %1 (%2 store)").arg(contentId, loc);
         return res;
     }
     for (const Product& p : found) {
@@ -658,6 +667,8 @@ Lookup storeLookup(const QString& contentId, const Fetch& fetch)
         }
         res.entries.push_back(e);
     }
+    if (res.entries.empty())
+        res.warnings << FW_TR("The PlayStation Store lists the game but no add-ons for it");
     return res;
 }
 

@@ -130,8 +130,10 @@ SpaceNeed spaceNeed(qint64 executableBytes);
 // The highest Target SDK a game with its own SDK `gameSdk` ("7.00") can be
 // built for, when `target` is above it; nullopt when the build is allowed or
 // the game's SDK is not known (the worker's own refusal rule, said before the
-// run). Target SDK 4 is always allowed.
-std::optional<int> sdkCeiling(const QString& gameSdk, int target);
+// run). Target SDK 4 is always allowed. `allowRaise` (the Backport tab's
+// "Allow a Target SDK above a game's own SDK", engine 0.3.5-test6 and later,
+// the worker's `allow_sdk_raise`) lifts the rule: every target is allowed.
+std::optional<int> sdkCeiling(const QString& gameSdk, int target, bool allowRaise = false);
 
 // ---- AMPR / PlayGo ----------------------------------------------------------------------
 
