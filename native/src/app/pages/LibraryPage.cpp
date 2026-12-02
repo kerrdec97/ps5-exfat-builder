@@ -4,6 +4,7 @@
 #include "app/pages/BuildImagePage.h"
 #include "app/pages/DumpCheckSheet.h"
 #include "app/pages/DumpRepairSheet.h"
+#include "app/pages/MakeSmallerSheet.h"
 #include "app/services/DumpRepair.h"
 #include "app/services/JobSubmit.h"
 #include "app/ui/Components.h"
@@ -387,6 +388,11 @@ QWidget* LibraryPage::buildGamesTab()
                 checkDumps(m_gamesGrid->selectedKeys());
         });
         h->addWidget(m_gamesCheck);
+        m_gamesSmaller = button(FW_TR("Make smaller…"), ButtonVariant::Secondary, QStringLiteral("shrink"), m_gamesSelection);
+        m_gamesSmaller->setToolTip(FW_TR("Build a compressed image of each selected game without the languages you do not need. "
+                                         "The game folders are not changed."));
+        connect(m_gamesSmaller, &QPushButton::clicked, this, [this] { (void)makeSmaller(m_gamesGrid->selectedKeys()); });
+        h->addWidget(m_gamesSmaller);
         auto* remove = button(FW_TR("Remove from library"), ButtonVariant::Subtle, QStringLiteral("close"), m_gamesSelection);
         remove->setToolTip(FW_TR("Only the library entry goes; the folders stay on disk."));
         connect(remove, &QPushButton::clicked, this, [this] {
@@ -621,6 +627,7 @@ void LibraryPage::updateGameSelection()
     m_gamesSelectionText->setText(FW_TR("%1 selected").arg(n));
     m_gamesCheck->setText(n > 1 ? FW_TR("Check dumps…") : FW_TR("Check dump…"));
     m_gamesCheck->setEnabled(jobs::isAvailable(m_ctx, tools::jobkinds::kDumpCheck));
+    m_gamesSmaller->setEnabled(jobs::isAvailable(m_ctx, integration::kSmallerJob));
 }
 
 void LibraryPage::addFolders()
@@ -1193,6 +1200,11 @@ QWidget* LibraryPage::buildImagesTab()
         verify->setToolTip(FW_TR("Queue a verify job for each selected image"));
         connect(verify, &QPushButton::clicked, this, [this] { verifyImages(m_imagesGrid->selectedKeys()); });
         h->addWidget(verify);
+        m_imagesSmaller = button(FW_TR("Make smaller…"), ButtonVariant::Secondary, QStringLiteral("shrink"), m_imagesSelection);
+        m_imagesSmaller->setToolTip(FW_TR("Remove the languages you do not need from each selected image and build it again, "
+                                          "compressed where the format allows"));
+        connect(m_imagesSmaller, &QPushButton::clicked, this, [this] { (void)makeSmaller(m_imagesGrid->selectedKeys()); });
+        h->addWidget(m_imagesSmaller);
         m_imagesOpen = button(FW_TR("Open in Image tools"), ButtonVariant::Secondary, QStringLiteral("extract"), m_imagesSelection);
         connect(m_imagesOpen, &QPushButton::clicked, this, [this] {
             const QStringList sel = m_imagesGrid->selectedKeys();
@@ -1360,8 +1372,23 @@ void LibraryPage::updateImageSelection()
     m_imagesSelection->setVisible(n > 0);
     m_imagesSelectionText->setText(FW_TR("%1 selected").arg(n));
     m_imagesOpen->setVisible(n == 1);
+    m_imagesSmaller->setEnabled(jobs::isAvailable(m_ctx, integration::kSmallerJob));
     // With a selection the bar's "Rename…" is the one; without, the tool row offers it for the whole list.
     m_imagesRename->setVisible(n == 0 && m_imagesGrid->count() > 0);
+}
+
+MakeSmallerSheet* LibraryPage::makeSmaller(const QStringList& sources)
+{
+    // A .zstd image keeps its files in zstd packs: it is left out (the job would refuse it).
+    QStringList usable;
+    for (const QString& s : sources)
+        if (!integration::smallerSourceFormat(s).isEmpty())
+            usable << s;
+    if (m_demo || usable.isEmpty() || !jobs::isAvailable(m_ctx, integration::kSmallerJob))
+        return nullptr;
+    return MakeSmallerSheet::start(m_ctx, this, usable, [this](Tone tone, const QString& title, const QString& body) {
+        emit toastRequested(tone, title, body);
+    });
 }
 
 void LibraryPage::openInImageTools(const QString& image, const QString& action)
@@ -1403,6 +1430,8 @@ void LibraryPage::imageMenu(const QString& path, const QPoint& pos)
     if (selected.size() > 1) {
         menu.addAction(FW_TR("Verify %1 images").arg(selected.size()), this, [this, selected] { verifyImages(selected); });
         menu.addAction(FW_TR("Rename %1 images…").arg(selected.size()), this, [this, selected] { renameImagesSheet(selected); });
+        menu.addAction(FW_TR("Make %1 images smaller…").arg(selected.size()), this, [this, selected] { (void)makeSmaller(selected); })
+            ->setEnabled(m_imagesSmaller->isEnabled());
         menu.exec(pos);
         return;
     }
@@ -1412,6 +1441,8 @@ void LibraryPage::imageMenu(const QString& path, const QPoint& pos)
     menu.addAction(FW_TR("Convert…"), this, [this, path] { openInImageTools(path, QStringLiteral("convert")); });
     menu.addAction(FW_TR("Edit…"), this, [this, path] { openInImageTools(path, QStringLiteral("edit")); })
         ->setEnabled(f == u"exfat" || f == u"ffpkg");
+    menu.addAction(FW_TR("Make smaller…"), this, [this, path] { (void)makeSmaller({path}); })
+        ->setEnabled(m_imagesSmaller->isEnabled() && !integration::smallerSourceFormat(path).isEmpty());
     menu.addSeparator();
     menu.addAction(FW_TR("Rename…"), this, [this, path] { renameImagesSheet({path}); });
     menu.addAction(FW_TR("Show in folder"), this, [path] { openInFileManager(path); });
