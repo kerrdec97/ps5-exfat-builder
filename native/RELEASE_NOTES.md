@@ -1,6 +1,6 @@
-# exFAT Image Builder 5.2.0 · release notes
+# exFAT Image Builder 5.3.0 · release notes
 
-5.2.0 runs on **Windows, Linux and macOS**. Pick the download for your
+5.3.0 runs on **Windows, Linux and macOS**. Pick the download for your
 system and check it against `SHA256SUMS.txt`.
 
 **Windows 10 / 11:** download `exFAT Image Builder.exe` (GitHub lists it as
@@ -9,7 +9,7 @@ no administrator rights, no OSFMount, no .NET, no Python, no VC++
 Redistributable. The first start unpacks the program once to
 `%LOCALAPPDATA%\kerrdec97\exFAT Image Builder\runtime` (with `portable.txt`
 next to the exe: beside the exe instead). Antivirus removes the exe? Download
-the **folder edition** (`exFAT-Image-Builder-5.2.0-win64-folder.zip`) instead:
+the **folder edition** (`exFAT-Image-Builder-5.3.0-win64-folder.zip`) instead:
 the same program, already unpacked. Extract it anywhere and run the exe
 inside.
 
@@ -27,6 +27,45 @@ like (for example into Applications): keep the app and the `tools` folder next
 to each other. The first time, macOS says it cannot check the app: open it
 once, then System Settings › Privacy & Security › **Open Anyway**. On Apple
 Silicon, FPKG builds need Rosetta 2 (macOS offers to install it).
+
+## What's new in 5.3.0
+
+Three things you asked for, and Kraken Mount joins ShadowMount+.
+
+* **Make smaller (#101).** Pick a `.pkg`, `.exfat`, `.ffpkg`, `.ffpfs` or
+  `.ffpfsc` in Image tools (or several in the Library) and press **Make
+  smaller…**. Tick the languages you play in, and you get the same kind of
+  file back without the others, compressed at the level you choose where the
+  format has compression (FFPFSC and FPKG; 9 is the smallest). The removed
+  files go into a ZIP next to it, so Library › Languages › Restore can put
+  them back. Your original is not touched. You need free space for the
+  extracted game while it works: the sheet tells you how much, per drive,
+  before you start. Packages need Sony's Publishing Tools, as for any FPKG
+  build.
+* **Update or remove the AMPR runtime in games you already built.** The
+  Library now shows which runtime each game and image carries (for example
+  `ampr-emu-ng 0.3.3`). **Runtime… › Update runtime…** puts this app's
+  ampr-emu-ng 0.5.0 (or a `libSceAmpr.sprx` you choose) into folders,
+  packed folders, `.exfat` and `.ffpkg` images in place, brings
+  `ampr_emu.index` up to date and checks the result. **Remove runtime…**
+  takes it out of games that are not packed, as Kraken Mount 0.4.3
+  recommends for games that carry their own. PFS images can't be changed in
+  place: convert them first.
+* **Kraken Mount.** PS5 connect recognises Kraken Mount as well as
+  ShadowMount+: the console card names whichever answers, and free space comes
+  from Kraken Mount when ShadowMount+ isn't running. The new **Mounters ›
+  Kraken Mount** tab checks and installs the runtime in Kraken Mount's own
+  folder (`/data/krakenmount/ampr/`) and edits its `config.toml` with a check
+  as you type. Run one mounter at a time.
+* **Backport as a package (#102).** After a backport, **Make a package…**
+  (under Activity on the Backport tab, or in the game's details) opens Build
+  image with the game and its backport filled in, ready to build an update
+  package. Build image › FPKG › Backport now also takes backports packed as
+  `.7z` or `.rar`, not only ZIP or a folder.
+* **Mac updates:** the update check now finds the macOS zip as well as a disk
+  image, so from 5.3.0 on a Mac is told about new versions like Windows and
+  Linux are.
+* **Languages:** the new texts are in all 42 languages.
 
 ## What's new in 5.2.0
 

@@ -2,6 +2,20 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
+## [5.3.0] - unreleased
+
+Make smaller (#101): one queue job takes a package or image apart, removes the
+languages you do not keep (zipped for Restore) and builds the same kind of file
+again, compressed where the format allows, with a per-drive space estimate
+first. Library and Image tools show the AMPR runtime inside each game and can
+update it (bundled ampr-emu-ng 0.5.0 or a chosen `libSceAmpr.sprx`) or remove
+it, in folders, packed folders, exFAT and FFPKG images, with `ampr_emu.index`
+kept right. PS5 connect detects Kraken Mount (API on port 8097, free space from
+`/api/state`) and has a Mounters › Kraken Mount tab for its runtime folder and
+`config.toml`. The Backport tab has "Make a package…" for a finished backport,
+and backport update packages take `.7z` and `.rar` backports (#102). The macOS
+update check takes the release's zip. New texts in the 42 languages.
+
 ## [5.2.0] - 2026-11-29
 
 The app runs on Linux and macOS as well as Windows, from the same code: an
