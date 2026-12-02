@@ -322,6 +322,9 @@ private:
     BackportGameModel* m_model;
     BackportFilterModel* m_proxy;
     Engine m_engine = Engine::Unknown;
+    // The engine's selftest waits while a queue job holds the engine lock
+    // (app/backport/EngineLock.h) and starts once it is given back.
+    bool m_engineWaiting = false;
     QString m_engineRevision, m_engineError;
     QPointer<bp::Worker> m_worker;
     // The page's run lifecycle. setRunState() is its only writer and refuses

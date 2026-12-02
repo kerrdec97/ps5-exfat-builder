@@ -11,6 +11,7 @@
 #include "app/pages/ImageToolsPage.h"
 #include "app/pages/LibraryPage.h"
 #include "app/pages/LogsPage.h"
+#include "app/pages/OneShotPage.h"
 #include "app/pages/Ps5ConnectPage.h"
 #include "app/pages/QueuePage.h"
 #include "app/pages/SettingsPage.h"
@@ -311,6 +312,7 @@ void MainWindow::buildPages()
     addPage(new pages::BuildImagePage(m_ctx, *m_queueModel, this), QStringLiteral("build"), FW_TR("Build image"));
     addPage(new pages::ImageToolsPage(m_ctx, *m_queueModel, this), QStringLiteral("extract"), FW_TR("Image tools"));
     addPage(new pages::BackportPage(m_ctx, *m_queueModel, *m_logModel, *m_library, this), QStringLiteral("backports"), FW_TR("Backport"));
+    addPage(new pages::OneShotPage(m_ctx, *m_queueModel, this), QStringLiteral("zap"), FW_TR("One Shot"));
     addPage(new pages::DlcPage(m_ctx, *m_queueModel, this), QStringLiteral("package_plus"), QStringLiteral("DLC"));
     m_sidebar->addGroup(FW_TR("Tools"));
     m_queuePage = new pages::QueuePage(m_ctx, *m_queueModel, *m_logModel, this);

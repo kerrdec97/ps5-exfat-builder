@@ -36,6 +36,10 @@ bool isSystemLink(const QString& path);
 // volume. Fails otherwise (callers then copy).
 Status createHardLink(const QString& link, const QString& target);
 
+// How many names the file `path` has (1 for a file without hard links); 0
+// when it cannot be read.
+int hardLinkCount(const QString& path);
+
 class JunctionGuard {
 public:
     JunctionGuard() = default;

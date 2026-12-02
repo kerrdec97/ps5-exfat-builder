@@ -58,6 +58,16 @@
 //                                     replaceExisting?, format? (game folder only; "ffpfsc")}
 //                  extract → Language Stripper → the same format again (engines/integration/Smaller.h);
 //                  details = {source, format, keep, removedItems, removedBytes, sourceBytes, outputBytes, backupZip?}
+//   Backport       backport.export  {game, targetSdk (4..13), output (folder), proFix?, pssr2?, offline?}
+//                  (app/backport/BackportJobs.h, registered by AppContext: one engine run, Apply off;
+//                  details = {zip, status, headline, targetSdk, titleId, title, version, gameSdk})
+//   One Shot       oneshot.run      {game, targetSdk (4..13), format (exfat|ffpkg|ffpfsc|ffpfs|zstdimage|zstdfolder|fpkg),
+//                                     output (folder), name?, proFix?, pssr2?, offline?, bothFpkgGroups?,
+//                                     keepBackportZip? (true), keepLanguages? [codes] (beta; absent = none removed)}
+//                  backport.export → hard-link staging tree with the backport laid over it → the format's
+//                  build (verified); FPKG: fpkg.backport with buildBase (engines/integration/OneShot.h);
+//                  details = {game, targetSdk, format, output, backports: [{targetSdk, group, zip, status,
+//                  headline}], titleId, staging? ("linked"|"copied"), languages?}
 //   Compare        image.compare    {a (image), b (image or folder), depth ("full" (default) | "structure")}
 //                  Images: .exfat / .ffpkg / .ffpfs / .ffpfsc (either side may also be a folder).
 //                  The job succeeds whatever it finds and leaves outcome.verification NotRun;
@@ -200,6 +210,8 @@ Result<QString> submitConvert(AppContext& ctx, const QString& image, const QStri
 // image.smaller (engines/integration/Smaller.h): `params` = {source, output, keep: [codes],
 // level?, keepBackup?, replaceExisting?, format? (a game folder only)}.
 Result<QString> submitMakeSmaller(AppContext& ctx, const QJsonObject& params, const QVariantMap& overrides = {});
+// oneshot.run (engines/integration/OneShot.h): `params` as listed above.
+Result<QString> submitOneShot(AppContext& ctx, const QJsonObject& params, const QVariantMap& overrides = {});
 // `depth` = "full" | "structure".
 Result<QString> submitCompare(AppContext& ctx, const QString& a, const QString& b, const QString& depth);
 Result<QString> submitLibraryRename(AppContext& ctx, const QString& mode, const QString& source, const QString& preset,

@@ -158,6 +158,11 @@ Result<QString> submitImageBuild(AppContext& ctx, const QString& format, const Q
     return enqueue(ctx, imageBuildKind(format), p, overrides);
 }
 
+Result<QString> submitOneShot(AppContext& ctx, const QJsonObject& params, const QVariantMap& overrides)
+{
+    return enqueue(ctx, QStringLiteral("oneshot.run"), params, overrides);
+}
+
 Result<QString> submitPackFolder(AppContext& ctx, const QString& source, const QString& output, const QVariantMap& overrides,
                                  const QJsonObject& extra)
 {
