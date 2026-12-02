@@ -1,5 +1,6 @@
 #include "app/services/ImageInfo.h"
 
+#include "app/services/RuntimeInfo.h"
 #include "core/FileUtil.h"
 #include "core/Paths.h"
 #include "core/Tr.h"
@@ -239,6 +240,18 @@ ImageSummary readImageSummary(const QString& path, bool readInside, const Cancel
                 s.packs = QStringLiteral("zstd");
             else if (t.find(QStringLiteral("ampr_assets.index")) >= 0)
                 s.packs = QStringLiteral("LZ4");
+            // The AMPR runtime the game carries (the Library's runtime chip, Image tools).
+            for (int i = 0; i < int(t.items().size()); ++i) {
+                const auto& it = t.items()[size_t(i)];
+                if (it.isDir || it.path.compare(QLatin1String("fakelib/libSceAmpr.sprx"), Qt::CaseInsensitive) != 0)
+                    continue;
+                ampr::RuntimeInfo info = ampr::identifyRuntime(readWhole(t, i, 64 * 1024 * 1024));
+                if (info.kind == ampr::RuntimeKind::None) // empty, or too large to read here
+                    info.kind = ampr::RuntimeKind::Unknown;
+                s.runtime = runtimeLabel(info);
+                s.runtimeBundled = info.bundled;
+                break;
+            }
             if (const int pj = findMeta(t, QStringLiteral("sce_sys/param.json")); pj >= 0) {
                 auto p = gameinfo::parseParamJson(readWhole(t, pj, 4 * 1024 * 1024));
                 if (p.ok()) {
