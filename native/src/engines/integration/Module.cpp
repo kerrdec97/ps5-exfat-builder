@@ -1,5 +1,6 @@
 #include "engines/integration/Module.h"
 #include "engines/integration/GameSources.h"
+#include "engines/integration/GameRuntime.h"
 
 #include "connect/ps5/Module.h"
 #include "engines/integration/AmprFtp.h"
@@ -684,6 +685,7 @@ void registerModule(ModuleContext& ctx)
     ctx.settings.addLegacyKey(QStringLiteral("adv_auto_upload"), keys::kAutoUpload);
 
     registerAmprFtpJob(ctx);
+    registerRuntimeJob(ctx);
 }
 
 } // namespace fw::integration
