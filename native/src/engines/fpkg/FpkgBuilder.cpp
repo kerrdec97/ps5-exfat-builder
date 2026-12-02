@@ -1584,15 +1584,22 @@ Result<JobOutcome> packAndFinish(PackJob& j)
     ro.environment = env;
     ro.watchFile = partial;
     applyJobLimits(ro, s, ctx);
+    // Through Wine (Linux, macOS) the tool's output reaches us in bursts, at
+    // worst all of it when it ends: a Mac build of 3 minutes showed "about
+    // 5 hours left" from one early ruler step (2 Dec 2026). There the bar has
+    // no size and no time left; "… written" still moves.
+    const bool barStreams = !ro.wine.has_value();
     // Monotonic: a second ruler line from the tool must not send the bar backwards.
-    ro.onBar = [pr, best = std::make_shared<int>(0)](int steps) {
+    ro.onBar = [pr, barStreams, best = std::make_shared<int>(0)](int steps) {
+        if (!barStreams)
+            return;
         *best = std::max(*best, steps);
         pr->setDone(qint64(*best) * 1000 / kBarSteps);
     };
     ro.onBytesWritten = [pr](qint64 b) { pr->setCurrentItem(FW_TR("%1 written").arg(formatBytes(b))); };
     ro.onLine = [&log](const ToolLine& l) { logToolLine(log, l); };
 
-    pr->beginPhase(PhPack, 1000, 0, false);
+    pr->beginPhase(PhPack, barStreams ? 1000 : 0, 0, false);
     log.info(QStringLiteral("%1 with %2").arg(j.what, native(j.tc->exe)));
     {
         const int cpus = std::max(1, QThread::idealThreadCount());

@@ -25,7 +25,9 @@ Silicon (M1 and later), `exFAT-Image-Builder-macos-x86_64.zip` for Intel
 Macs. Unzip it and move the whole **exFAT Image Builder** folder where you
 like (for example into Applications): keep the app and the `tools` folder next
 to each other. The first time, macOS says it cannot check the app: open it
-once, then System Settings › Privacy & Security › **Open Anyway**. On Apple
+once, then System Settings › Privacy & Security › **Open Anyway**. The app is
+not signed by Apple: if macOS still refuses it, or says it is damaged, open
+Terminal in that folder and run `xattr -cr "exFAT Image Builder.app"`. On Apple
 Silicon, FPKG builds need Rosetta 2 (macOS offers to install it).
 
 ## What's new in 5.3.0

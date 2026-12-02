@@ -64,7 +64,7 @@ verify and send them to your console — from one app, in one download.**
    |---|---|---|
    | **Windows** 10 / 11 | `exFAT Image Builder.exe` | Run it. The first start unpacks the app once (a second or two); later starts are instant. |
    | **Linux** (64-bit) | `exFAT-Image-Builder-linux-x86_64.AppImage` | Make it executable (`chmod +x`, or Properties › Allow executing) and run it. Or extract the folder edition `…-linux-x86_64.tar.gz` and run `exfat-image-builder` inside. |
-   | **macOS** 13.3+ | `exFAT-Image-Builder-macos-arm64.zip` (Apple Silicon) or `…-macos-x86_64.zip` (Intel) | Unzip it and keep the app and its `tools` folder together. The first time, open it once, then System Settings › Privacy & Security › **Open Anyway**. |
+   | **macOS** 13.3+ | `exFAT-Image-Builder-macos-arm64.zip` (Apple Silicon) or `…-macos-x86_64.zip` (Intel) | Unzip it and keep the app and its `tools` folder together. The first time, open it once, then System Settings › Privacy & Security › **Open Anyway**. The app is not signed: if macOS still refuses it (or says it is damaged), open Terminal in the folder and run `xattr -cr "exFAT Image Builder.app"`. |
 
 2. **Build image** → drop your game folder (the one with `eboot.bin`) →
    pick a format → **Build image**.

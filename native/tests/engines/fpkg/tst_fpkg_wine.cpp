@@ -28,11 +28,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -153,12 +155,16 @@ class TstFpkgWine : public QObject {
         return tools;
     }
 
-    Result<JobOutcome> runJob(Job& job, const QVariantMap& settings, const CancellationToken& token = {})
+    Result<JobOutcome> runJob(Job& job, const QVariantMap& settings, const CancellationToken& token = {},
+                              std::function<void(const ProgressSnapshot&)> onProgress = {})
     {
         const SettingsValues values = m_env.values(settings);
         if (const Status valid = job.validate(values); !valid.ok())
             return valid.error();
-        ProgressReporter reporter([](const ProgressSnapshot&) {}, 0);
+        ProgressReporter reporter([onProgress](const ProgressSnapshot& s) {
+            if (onProgress)
+                onProgress(s);
+        }, 0);
         reporter.setPhases(job.phases(), job.phaseWeights(values));
         const int n = ++m_counter;
         const QString temp = dir(QStringLiteral("jobtemp-%1").arg(n));
@@ -591,6 +597,41 @@ private slots:
                                   {keys::kPlayGoChunkCount, 4}, {general::keys::kFreeSpaceMarginMiB, 0}});
         QVERIFY2(r2.ok(), qPrintable(r2.ok() ? QString() : r2.error().toLogString()));
         QCOMPARE(count(lines(m_wineLog), QStringLiteral("boot ")), 0);
+#endif
+    }
+
+    // Through Wine the tool's ruler reaches the app in bursts (a 3-minute Mac
+    // build showed "about 5 hours left", 2 Dec 2026): while it packs, the bar
+    // has no size and there is no time left, whatever ruler lines arrive.
+    void packingThroughWineHasNoTimeLeft()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Wine runs Sony's tools on Linux and macOS only.");
+#else
+        const QString tools = makeWindowsToolkit(QStringLiteral("eta/tools"));
+        QVERIFY(!tools.isEmpty());
+        const QString wineDir = dir(QStringLiteral("eta/wine"));
+        QVERIFY(makeFakeWine(wineDir));
+        const QString game = dir(QStringLiteral("eta/PPSA01234-app"));
+        QVERIFY(makeSimpleDump(game));
+        setEnv("FAKE_PUBCMD_MODE", QStringLiteral("slow")); // a ruler over about 10 s
+        const auto restore = qScopeGuard([] { qunsetenv("FAKE_PUBCMD_MODE"); });
+        int packing = 0, sized = 0, timed = 0;
+        FpkgBuildJob job(requestFrom<BuildRequest>({{QStringLiteral("source"), game},
+                                                    {QStringLiteral("output"), m_root.filePath(QStringLiteral("eta/out"))}}));
+        auto r = runJob(job, {{keys::kPubToolsPath, tools}, {keys::kWineExecutable, wineDir},
+                              {keys::kPlayGoChunkCount, 4}, {general::keys::kFreeSpaceMarginMiB, 0}},
+                        {}, [&](const ProgressSnapshot& s) {
+                            if (s.phase != QLatin1String("Packing"))
+                                return;
+                            ++packing;
+                            sized += s.indeterminate ? 0 : 1;
+                            timed += (s.etaMs >= 0 || s.jobEtaMs >= 0) ? 1 : 0;
+                        });
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : r.error().toLogString()));
+        QVERIFY(packing > 0);
+        QCOMPARE(sized, 0);
+        QCOMPARE(timed, 0);
 #endif
     }
 
