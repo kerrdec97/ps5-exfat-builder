@@ -227,6 +227,17 @@ private slots:
         // Screenshot specimen: the demo image's six languages, English kept.
         auto* demo = new pages::MakeSmallerSheet(*m_ctx, m_window.get(), {QStringLiteral("D:/x.exfat")},
                                                  {pages::MakeSmallerSheet::demoScan(QStringLiteral("D:/x.exfat"))});
+        demo->open();
+        QCoreApplication::processEvents();
+        // The panel is as tall as its content (measured once its labels are
+        // styled: no empty band around the title), and the language boxes
+        // never make it wider than it is.
+        for (QWidget* w : demo->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+            if (QLayout* outer = w->layout()) {
+                QVERIFY2(outer->totalMinimumSize().width() <= w->width(),
+                         qPrintable(QStringLiteral("%1 > %2").arg(outer->totalMinimumSize().width()).arg(w->width())));
+                QCOMPARE(w->height(), outer->totalHeightForWidth(w->width()));
+            }
         QCOMPARE(demo->shownCodes().size(), 6);
         QCOMPARE(demo->keepCodes(), QStringList{QStringLiteral("en")});
         demo->close(0);

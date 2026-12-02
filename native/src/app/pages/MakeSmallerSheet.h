@@ -93,6 +93,10 @@ public:
 signals:
     void scanned();
 
+protected:
+    // Once shown (the labels have their styled fonts), the height again.
+    void showEvent(QShowEvent* e) override;
+
 private:
     void onScanned(const QString& source, const Result<integration::SmallerScan>& result);
     void rebuildLanguages();

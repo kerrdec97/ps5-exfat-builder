@@ -14,6 +14,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QJsonArray>
 #include <QLabel>
 #include <QPointer>
@@ -75,7 +76,11 @@ MakeSmallerSheet::MakeSmallerSheet(AppContext& ctx, QWidget* host, const QString
     body()->addWidget(label(FW_TR("Languages to keep"), TextStyle::BodyStrong, color::fg_0, this));
     m_languages = new QWidget(this);
     m_languages->setAccessibleName(FW_TR("Languages to keep"));
-    new FlowLayout(m_languages, space::md, space::xs);
+    // Three columns: the sheet's height follows the rows exactly.
+    auto* grid = new QGridLayout(m_languages);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(space::md);
+    grid->setVerticalSpacing(space::xs);
     body()->addWidget(m_languages);
     m_languageNote = caption({}, this);
     m_languageNote->setWordWrap(true);
@@ -166,6 +171,18 @@ MakeSmallerSheet::MakeSmallerSheet(AppContext& ctx, QWidget* host, const QString
 
 MakeSmallerSheet::~MakeSmallerSheet() { m_cancel->cancel(); }
 
+void MakeSmallerSheet::showEvent(QShowEvent* e)
+{
+    Sheet::showEvent(e);
+    // The sheet took its height before its labels were polished; measured
+    // again once they are, it has no empty band around the title.
+    QPointer<MakeSmallerSheet> self(this);
+    QMetaObject::invokeMethod(this, [self] {
+        if (self)
+            self->refit();
+    }, Qt::QueuedConnection);
+}
+
 void MakeSmallerSheet::onScanned(const QString& source, const Result<integration::SmallerScan>& result)
 {
     if (m_pending > 0)
@@ -211,7 +228,7 @@ void MakeSmallerSheet::rebuildLanguages()
         if (!m_keep.contains(c))
             m_keep.insert(c, hasDefault ? (c == u"en" || c == appCode) : true);
 
-    auto* lay = m_languages->layout();
+    auto* lay = qobject_cast<QGridLayout*>(m_languages->layout());
     for (QCheckBox* b : m_boxes)
         b->deleteLater();
     m_boxes.clear();
@@ -226,7 +243,14 @@ void MakeSmallerSheet::rebuildLanguages()
             m_keep[c] = on;
             refresh();
         });
-        lay->addWidget(box);
+        constexpr int kColumns = 3;
+        // Equal columns of the sheet's width: a box never widens the sheet
+        // (its whole text is in the tooltip when a long translation is cut).
+        box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        box->setToolTip(plainTip(box->text()));
+        lay->setColumnStretch(int(m_boxes.size()) % kColumns, 1);
+        const int i = int(m_boxes.size());
+        lay->addWidget(box, i / kColumns, i % kColumns);
         m_boxes.push_back(box);
     }
     QStringList notes;

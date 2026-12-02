@@ -223,7 +223,8 @@ public:
         const qint64 margin = general::freeSpaceMarginBytes(ctx.settings);
         for (const SpaceNeed& d : est.drives) {
             ctx.log.info(QStringLiteral("Needs about %1 free on %2.").arg(formatBytes(d.bytes), native(d.drive.isEmpty() ? d.path : d.drive)));
-            FW_TRY(ensureFreeSpace(d.path, d.bytes, margin));
+            // The temp drive's remedy is another temporary folder (Settings › Storage).
+            FW_TRY(d.path == ctx.tempDir ? ensureFreeTempSpace(d.path, d.bytes, margin) : ensureFreeSpace(d.path, d.bytes, margin));
         }
         if (!ctx.token.checkpoint())
             return Error::cancelled();
