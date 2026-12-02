@@ -27,8 +27,9 @@ like (for example into Applications): keep the app and the `tools` folder next
 to each other. The first time, macOS says it cannot check the app: open it
 once, then System Settings › Privacy & Security › **Open Anyway**. The app is
 not signed by Apple: if macOS still refuses it, or says it is damaged, open
-Terminal in that folder and run `xattr -cr "exFAT Image Builder.app"`. On Apple
-Silicon, FPKG builds need Rosetta 2 (macOS offers to install it).
+Terminal in that folder and run `xattr -cr "exFAT Image Builder.app"`. FPKG
+builds use Wine, which the app downloads once when you first need it. On
+Apple Silicon, they need Rosetta 2 (macOS offers to install it).
 
 ## What's new in 5.3.0
 
@@ -74,6 +75,12 @@ Three things you asked for, and Kraken Mount joins ShadowMount+.
 * **Mac updates:** the update check now finds the macOS zip as well as a disk
   image, so from 5.3.0 on a Mac is told about new versions like Windows and
   Linux are.
+* **A much smaller Mac download.** The Mac editions no longer carry Wine, so
+  they are about 400 MB smaller. The first time you build an FPKG package,
+  the app offers **Download Wine** (about 64 MB): it fetches it once from this
+  project's GitHub release, checks it and keeps it, so later builds and app
+  updates don't download it again. Already have Wine installed? Then it just
+  uses yours.
 * **Languages:** the new texts are in all 42 languages.
 * **Support the project.** This app is made by one person, and it has come
   this far because of the people who use it, report problems and ask for

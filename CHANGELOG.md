@@ -16,6 +16,16 @@ kept right. PS5 connect detects Kraken Mount (API on port 8097, free space from
 and backport update packages take `.7z` and `.rar` backports (#102). The macOS
 update check takes the release's zip. New texts in the 42 languages.
 
+The macOS editions no longer bundle Wine (about 400 MB less per download):
+on a Mac without Wine, Settings › Tools and the Build page's FPKG row offer
+"Download Wine (about 64 MB)", a queue job (`tools.wine.download`) that
+fetches the pinned `wine-11.17-macos-x86_64.7z` once from the project's
+`wine-macos-11.17` release, checks its size and SHA-256, unpacks it with its
+links and execute bits into the app's data folder and marks it complete; the
+Wine search uses that copy after a bundled one, and the tools are checked
+again when the job ends. `make-private-macos.sh --with-wine` still builds an
+edition with Wine inside.
+
 About › Support the project opens the owner's Ko-fi page (https://ko-fi.com/deckerr97).
 
 ## [5.2.0] - 2026-11-29
