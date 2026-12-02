@@ -151,7 +151,7 @@ QString KrakenTab::validationText() const
 
 void KrakenTab::updateActions()
 {
-    const bool idle = !isBusy() && !m_demo;
+    const bool idle = !isBusy();
     m_check->setEnabled(idle);
     m_install->setEnabled(idle && !ampr::bundledRuntimePath().isEmpty());
     m_load->setEnabled(idle);
@@ -323,7 +323,6 @@ bool KrakenTab::saveConfig()
 
 void KrakenTab::applyDemo()
 {
-    m_demo = true;
     setDetected(QStringLiteral("0.4.3"), ps5::smp::kKrakenWebPort);
     integration::SlotRuntime r;
     r.verdict = integration::SlotRuntime::Verdict::Bundled;
@@ -346,7 +345,6 @@ void KrakenTab::applyDemo()
 
 void KrakenTab::clearDemo()
 {
-    m_demo = false;
     m_runtime.reset();
     m_runtimeState->clear();
     m_loaded.reset();

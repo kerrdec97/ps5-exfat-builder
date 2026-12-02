@@ -70,7 +70,6 @@ private:
     QString m_version;
     std::optional<integration::SlotRuntime> m_runtime;
     std::optional<QString> m_loaded; // config.toml as loaded ("" = there was none)
-    bool m_demo = false;
 };
 
 } // namespace fw::pages
