@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "Bazinio žaidimo leidimai pateikia regioninius PPSA ir leidėjo identifikatorius. Tai identifikatorių atitiktys, o ne stebėti DLC produktai ar patikrintas DLC suderinamumas.",
     "Behaviour": "Elgsena",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "Žemesnis nei įprastas CPU prioritetas, žemas disko prioritetas, trys ketvirtadaliai branduolių.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "Beta: kalbų šalinimas dar testuojamas ir išbandytas ne su visais žaidimais ir formatais. Prieš ištrindami originalą patikrinkite, ar mažesnė kopija paleidžiama, ir praneškite apie problemas GitHub.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "Beta: kalbų šalinimas dar testuojamas ir išbandytas ne su visais žaidimais. Pasilikite ZIP, kol žaidimas pasileis jūsų konsolėje, ir praneškite apie problemas GitHub.",
     "Binary mode (TYPE I)": "Dvejetainis režimas (TYPE I)",
     "Black screen on FW 5.00+?": "Juodas ekranas su FW 5.00+?",
     "Block YouTube updates": "Blokuoti YouTube naujinimus",

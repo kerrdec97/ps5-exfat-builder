@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "기본 게임 릴리스는 지역별 PPSA 및 게시자 식별자를 제공합니다. 이는 식별자 매핑이며, 관찰된 DLC 제품이나 검증된 DLC 호환성이 아닙니다.",
     "Behaviour": "동작",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "보통 미만 CPU 우선 순위, 낮은 디스크 우선 순위, 코어의 4분의 3.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "베타: 언어 제거는 아직 테스트 중이며 모든 게임과 형식에서 시험해 보지 않았습니다. 원본을 삭제하기 전에 작아진 사본이 실행되는지 확인하고, 문제가 있으면 GitHub에 알려 주세요.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "베타: 언어 제거는 아직 테스트 중이며 모든 게임에서 시험해 보지 않았습니다. 게임이 콘솔에서 실행될 때까지 ZIP을 보관하고, 문제가 있으면 GitHub에 알려 주세요.",
     "Binary mode (TYPE I)": "이진 모드(TYPE I)",
     "Black screen on FW 5.00+?": "FW 5.00 이상에서 검은 화면이 나오나요?",
     "Block YouTube updates": "YouTube 업데이트 차단",

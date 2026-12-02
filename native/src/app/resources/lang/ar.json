@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "توفّر إصدارات اللعبة الأساسية معرّفات PPSA والناشر الإقليمية. هذه تعيينات معرّفات، وليست منتجات DLC مرصودة أو توافقًا مُتحقَّقًا منه لـ DLC.",
     "Behaviour": "السلوك",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "أولوية CPU أقل من العادية، وأولوية قرص منخفضة، وثلاثة أرباع الأنوية.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "تجريبي (بيتا): لا تزال إزالة اللغات قيد الاختبار ولم تُجرَّب على كل الألعاب والصيغ. تأكد من أن النسخة الأصغر تعمل قبل حذف الأصل، ويُرجى الإبلاغ عن المشكلات على GitHub.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "تجريبي (بيتا): لا تزال إزالة اللغات قيد الاختبار ولم تُجرَّب على كل الألعاب. احتفظ بملف ZIP حتى تعمل اللعبة على جهازك، ويُرجى الإبلاغ عن المشكلات على GitHub.",
     "Binary mode (TYPE I)": "الوضع الثنائي (TYPE I)",
     "Black screen on FW 5.00+?": "شاشة سوداء على FW 5.00+؟",
     "Block YouTube updates": "حظر تحديثات YouTube",

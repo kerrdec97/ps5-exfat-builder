@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "Vydání základní hry poskytují regionální identifikátory PPSA a vydavatele. Jde o mapování identifikátorů, nikoli o pozorované produkty DLC ani ověřenou kompatibilitu DLC.",
     "Behaviour": "Chování",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "Priorita CPU nižší než normální, nízká priorita disku, tři čtvrtiny jader.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "Beta: odstraňování jazyků se stále testuje a nebylo vyzkoušeno u každé hry a formátu. Než smažete originál, ověřte, že se menší kopie spustí, a problémy prosím hlaste na GitHubu.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "Beta: odstraňování jazyků se stále testuje a nebylo vyzkoušeno u každé hry. Ponechte si ZIP, dokud se hra na konzoli nespustí, a problémy prosím hlaste na GitHubu.",
     "Binary mode (TYPE I)": "Binární režim (TYPE I)",
     "Black screen on FW 5.00+?": "Černá obrazovka na FW 5.00+?",
     "Block YouTube updates": "Blokovat aktualizace YouTube",

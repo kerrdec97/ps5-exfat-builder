@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "Le release del gioco base forniscono identificativi PPSA regionali e dell'editore. Si tratta di corrispondenze di identificativi, non di prodotti DLC rilevati né di compatibilità DLC verificata.",
     "Behaviour": "Comportamento",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "Priorità CPU inferiore al normale, priorità disco bassa, tre quarti dei core.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "Beta: la rimozione delle lingue è ancora in fase di test e non è stata provata con tutti i giochi e i formati. Controlla che la copia ridotta si avvii prima di eliminare l'originale e segnala i problemi su GitHub.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "Beta: la rimozione delle lingue è ancora in fase di test e non è stata provata con tutti i giochi. Conserva lo ZIP finché il gioco non si è avviato sulla tua console e segnala i problemi su GitHub.",
     "Binary mode (TYPE I)": "Modalità binaria (TYPE I)",
     "Black screen on FW 5.00+?": "Schermo nero su FW 5.00+?",
     "Block YouTube updates": "Blocca aggiornamenti YouTube",

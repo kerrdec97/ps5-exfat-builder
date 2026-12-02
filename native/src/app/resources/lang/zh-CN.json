@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "基础游戏版本提供地区 PPSA 和发行商标识符。这些是标识符映射，不是已观察到的 DLC 产品，也不代表 DLC 兼容性已确认。",
     "Behaviour": "行为",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "低于正常的 CPU 优先级、低磁盘优先级、四分之三的核心。",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "测试版：移除语言仍在测试中，尚未在所有游戏和格式上试过。删除原文件前，请确认缩小后的副本能够启动；如遇问题，请在 GitHub 上反馈。",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "测试版：移除语言仍在测试中，尚未在所有游戏上试过。请保留 ZIP，直到游戏在主机上成功启动；如遇问题，请在 GitHub 上反馈。",
     "Binary mode (TYPE I)": "二进制模式（TYPE I）",
     "Black screen on FW 5.00+?": "固件 5.00+ 上黑屏？",
     "Block YouTube updates": "阻止 YouTube 更新",

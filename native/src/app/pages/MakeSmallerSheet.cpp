@@ -65,6 +65,14 @@ MakeSmallerSheet::MakeSmallerSheet(AppContext& ctx, QWidget* host, const QString
         setTitle(FW_TR("Make %1 smaller").arg(QFileInfo(sources.first()).fileName()));
     addText(FW_TR("The game is extracted, the languages you do not keep are removed, and the same kind of file is built again. "
                   "The source is not changed."));
+    // The owner's call (2 Dec 2026): language removal is a beta, tested on a
+    // few games only, so the sheet says so before anything else.
+    m_betaNote = new MessageRow(this);
+    m_betaNote->setObjectName(QStringLiteral("make-smaller-beta"));
+    m_betaNote->set(FW_TR("Beta: removing languages is still being tested and has not been tried on every game and format. "
+                          "Check that the smaller copy starts before you delete the original, and please report problems on GitHub."),
+                    Tone::Warn);
+    body()->addWidget(m_betaNote);
     if (sources.size() > 1)
         addPlainText(FW_TR("%1 items, each made smaller by itself.").arg(sources.size()));
 
@@ -375,6 +383,11 @@ void MakeSmallerSheet::setOutputFolder(const QString& folder) { m_output->setPat
 bool MakeSmallerSheet::keepBackup() const { return m_backup->isChecked(); }
 
 void MakeSmallerSheet::setKeepBackup(bool on) { m_backup->setChecked(on); }
+
+QString MakeSmallerSheet::betaNote() const
+{
+    return m_betaNote ? m_betaNote->text() : QString();
+}
 
 bool MakeSmallerSheet::packageWarningShown() const { return !m_packageNote->isHidden(); }
 

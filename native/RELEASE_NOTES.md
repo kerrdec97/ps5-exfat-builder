@@ -32,7 +32,7 @@ Silicon, FPKG builds need Rosetta 2 (macOS offers to install it).
 
 Three things you asked for, and Kraken Mount joins ShadowMount+.
 
-* **Make smaller (#101).** Pick a `.pkg`, `.exfat`, `.ffpkg`, `.ffpfs` or
+* **Make smaller (#101), in beta.** Pick a `.pkg`, `.exfat`, `.ffpkg`, `.ffpfs` or
   `.ffpfsc` in Image tools (or several in the Library) and press **Make
   smaller…**. Tick the languages you play in, and you get the same kind of
   file back without the others, compressed at the level you choose where the
@@ -42,6 +42,13 @@ Three things you asked for, and Kraken Mount joins ShadowMount+.
   extracted game while it works: the sheet tells you how much, per drive,
   before you start. Packages need Sony's Publishing Tools, as for any FPKG
   build.
+
+  This is a beta. Removing languages has only been tried on a few games, and
+  I can't test every game and format on my own, so check that the smaller
+  copy starts before you delete the original. If a game breaks, please open
+  an issue with the game's title ID, the format and the job's log: your
+  reports are what makes this feature reliable. The same goes for Library ›
+  Languages.
 * **Update or remove the AMPR runtime in games you already built.** The
   Library now shows which runtime each game and image carries (for example
   `ampr-emu-ng 0.3.3`). **Runtime… › Update runtime…** puts this app's

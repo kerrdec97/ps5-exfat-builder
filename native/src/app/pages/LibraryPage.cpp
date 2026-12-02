@@ -1704,6 +1704,13 @@ QWidget* LibraryPage::buildLanguagesTab()
     auto* help = caption(FW_TR("Removes the languages you do not use; every removed file is zipped first."), pick);
     help->setToolTip(FW_TR("Language folders and audio packs are removed from the game. Restore from backup puts them back from the ZIP."));
     pick->body()->addWidget(help);
+    // Language removal is a beta (the owner's call, 2 Dec 2026): say so where it is offered.
+    auto* beta = new MessageRow(pick);
+    beta->setObjectName(QStringLiteral("languages-beta"));
+    beta->set(FW_TR("Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until "
+                    "the game has started on your console, and please report problems on GitHub."),
+              Tone::Warn);
+    pick->body()->addWidget(beta);
     m_langUnavailable = new UnavailableState(FW_TR("The language stripper"), QStringLiteral("tools.languages.scan"), pick);
     pick->body()->addWidget(m_langUnavailable);
     langLayout->addWidget(pick);

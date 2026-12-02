@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "বেস-গেম রিলিজগুলো আঞ্চলিক PPSA ও প্রকাশক শনাক্তকারী দেয়। এগুলো শনাক্তকারী ম্যাপিং, পর্যবেক্ষিত DLC পণ্য বা যাচাইকৃত DLC সামঞ্জস্য নয়।",
     "Behaviour": "আচরণ",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "স্বাভাবিকের চেয়ে কম CPU অগ্রাধিকার, কম ডিস্ক অগ্রাধিকার, চার ভাগের তিন ভাগ কোর।",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "বিটা: ভাষা সরানো এখনও পরীক্ষাধীন এবং প্রতিটি গেম ও ফরম্যাটে চেষ্টা করা হয়নি। মূল ফাইল মোছার আগে ছোট কপিটি চালু হয় কিনা দেখে নিন, এবং অনুগ্রহ করে GitHub-এ সমস্যা জানান।",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "বিটা: ভাষা সরানো এখনও পরীক্ষাধীন এবং প্রতিটি গেমে চেষ্টা করা হয়নি। গেমটি আপনার কনসোলে চালু না হওয়া পর্যন্ত ZIP ফাইলটি রেখে দিন, এবং অনুগ্রহ করে GitHub-এ সমস্যা জানান।",
     "Binary mode (TYPE I)": "বাইনারি মোড (TYPE I)",
     "Black screen on FW 5.00+?": "FW 5.00+-এ কালো স্ক্রিন?",
     "Block YouTube updates": "YouTube আপডেট ব্লক করুন",

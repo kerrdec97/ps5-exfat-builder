@@ -36,6 +36,7 @@ class CancellationSource;
 }
 
 namespace fw::ui {
+class MessageRow;
 class PathField;
 class Switch;
 } // namespace fw::ui
@@ -72,6 +73,8 @@ public:
     // The text under the options: the room needed, what goes, the package note.
     QString estimateText() const;
     bool packageWarningShown() const;
+    // The beta note at the top (language removal is still being tested).
+    QString betaNote() const;
     QPushButton* startButton() { return m_start; }
     QComboBox* levelBox() { return m_level; }
 
@@ -111,6 +114,7 @@ private:
     std::shared_ptr<CancellationSource> m_cancel;
     QMap<QString, bool> m_keep; // code -> ticked (kept across rebuilds)
 
+    ui::MessageRow* m_betaNote = nullptr;
     QLabel* m_status = nullptr;
     QWidget* m_languages = nullptr;
     std::vector<QCheckBox*> m_boxes;

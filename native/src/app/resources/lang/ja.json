@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "ベースゲームのリリースから、地域別の PPSA とパブリッシャー識別子が得られます。これは識別子の対応付けであり、確認された DLC 製品や検証済みの DLC 互換性ではありません。",
     "Behaviour": "動作",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "CPU 優先度は通常以下、ディスク優先度は低、コアの 4 分の 3 を使用します。",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "ベータ版: 言語の削除はまだテスト中で、すべてのゲームと形式では試されていません。元のファイルを削除する前に、小さくしたコピーが起動することを確認してください。問題があれば GitHub で報告してください。",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "ベータ版: 言語の削除はまだテスト中で、すべてのゲームでは試されていません。ゲームが本体で起動するまで ZIP は残しておいてください。問題があれば GitHub で報告してください。",
     "Binary mode (TYPE I)": "バイナリモード（TYPE I）",
     "Black screen on FW 5.00+?": "FW 5.00 以降で画面が真っ暗になりますか？",
     "Block YouTube updates": "YouTube の更新をブロック",

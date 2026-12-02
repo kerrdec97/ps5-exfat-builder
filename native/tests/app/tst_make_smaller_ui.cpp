@@ -133,6 +133,9 @@ private slots:
         auto* s = waitScanned(page->openMakeSmaller());
         QVERIFY(s);
         QVERIFY(s->problems().isEmpty());
+        // Language removal is a beta: the sheet says so and asks for reports.
+        QVERIFY2(s->betaNote().startsWith(QStringLiteral("Beta:")), qPrintable(s->betaNote()));
+        QVERIFY(s->betaNote().contains(QStringLiteral("report problems")));
         QCOMPARE(s->shownCodes(), (QStringList{QStringLiteral("en"), QStringLiteral("de"), QStringLiteral("ja")})); // by name
         QCOMPARE(s->keepCodes(), QStringList{QStringLiteral("en")});
         QVERIFY(s->levelBox()->isHidden() || !s->levelBox()->isVisibleTo(s)); // .exfat has no compression

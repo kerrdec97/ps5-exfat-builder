@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "Rilis game dasar menyediakan ID PPSA regional dan ID penerbit. Ini adalah pemetaan ID, bukan produk DLC teramati atau kompatibilitas DLC yang terverifikasi.",
     "Behaviour": "Perilaku",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "Prioritas CPU di bawah normal, prioritas disk rendah, tiga perempat jumlah core.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "Beta: penghapusan bahasa masih diuji dan belum dicoba pada setiap game dan format. Pastikan salinan yang lebih kecil bisa berjalan sebelum Anda menghapus aslinya, dan laporkan masalah di GitHub.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "Beta: penghapusan bahasa masih diuji dan belum dicoba pada setiap game. Simpan ZIP sampai game berhasil berjalan di konsol Anda, dan laporkan masalah di GitHub.",
     "Binary mode (TYPE I)": "Mode biner (TYPE I)",
     "Black screen on FW 5.00+?": "Layar hitam di FW 5.00+?",
     "Block YouTube updates": "Blokir pembaruan YouTube",

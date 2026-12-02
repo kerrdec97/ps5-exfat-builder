@@ -4,7 +4,7 @@ All notable changes to exFAT Image Builder. Newest first.
 
 ## [5.3.0] - unreleased
 
-Make smaller (#101): one queue job takes a package or image apart, removes the
+Make smaller (#101, beta: labelled as such in the app, with Library › Languages): one queue job takes a package or image apart, removes the
 languages you do not keep (zipped for Restore) and builds the same kind of file
 again, compressed where the format allows, with a per-drive space estimate
 first. Library and Image tools show the AMPR runtime inside each game and can

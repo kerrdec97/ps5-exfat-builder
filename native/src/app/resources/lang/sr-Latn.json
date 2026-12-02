@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "Izdanja osnovne igre daju regionalne PPSA identifikatore i identifikatore izdavača. To su mapiranja identifikatora, a ne uočeni DLC proizvodi niti potvrđena kompatibilnost DLC-a.",
     "Behaviour": "Ponašanje",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "Prioritet procesora ispod normalnog, nizak prioritet diska, tri četvrtine jezgara.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "Beta: uklanjanje jezika se još testira i nije isprobano sa svakom igrom i formatom. Pre nego što obrišete original, proverite da li se manja kopija pokreće, i molimo prijavite probleme na GitHubu.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "Beta: uklanjanje jezika se još testira i nije isprobano sa svakom igrom. Sačuvajte ZIP dok se igra ne pokrene na vašoj konzoli, i molimo prijavite probleme na GitHubu.",
     "Binary mode (TYPE I)": "Binarni režim (TYPE I)",
     "Black screen on FW 5.00+?": "Crni ekran na FW 5.00+?",
     "Block YouTube updates": "Blokiraj YouTube ažuriranja",

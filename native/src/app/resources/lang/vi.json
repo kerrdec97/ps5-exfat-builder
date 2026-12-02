@@ -647,6 +647,8 @@
     "Base-game releases supply regional PPSA and publisher identifiers. These are identifier mappings, not observed DLC products or verified DLC compatibility.": "Các bản phát hành game gốc cung cấp PPSA theo khu vực và mã định danh nhà phát hành. Đây là ánh xạ mã định danh, không phải sản phẩm DLC đã ghi nhận hay khả năng tương thích DLC đã xác minh.",
     "Behaviour": "Hành vi",
     "Below-normal CPU priority, low disk priority, three quarters of the cores.": "Ưu tiên CPU dưới mức bình thường, ưu tiên ổ đĩa thấp, dùng ba phần tư số lõi.",
+    "Beta: removing languages is still being tested and has not been tried on every game and format. Check that the smaller copy starts before you delete the original, and please report problems on GitHub.": "Beta: việc loại bỏ ngôn ngữ vẫn đang được thử nghiệm và chưa được thử với mọi trò chơi và định dạng. Hãy kiểm tra bản sao nhỏ hơn chạy được trước khi xóa bản gốc, và vui lòng báo lỗi trên GitHub.",
+    "Beta: removing languages is still being tested and has not been tried on every game. Keep the ZIP until the game has started on your console, and please report problems on GitHub.": "Beta: việc loại bỏ ngôn ngữ vẫn đang được thử nghiệm và chưa được thử với mọi trò chơi. Hãy giữ tệp ZIP cho đến khi trò chơi chạy được trên máy của bạn, và vui lòng báo lỗi trên GitHub.",
     "Binary mode (TYPE I)": "Chế độ nhị phân (TYPE I)",
     "Black screen on FW 5.00+?": "Màn hình đen trên FW 5.00+?",
     "Block YouTube updates": "Chặn cập nhật YouTube",
