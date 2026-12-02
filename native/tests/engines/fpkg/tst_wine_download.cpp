@@ -309,6 +309,7 @@ private slots:
         update::setLoopbackAllowedForTests(false);
         setWinePolicyForTests(std::nullopt);
         setWinePinForTests(std::nullopt);
+        setSystemWineCandidatesForTests(std::nullopt);
         qputenv("FW_OFFLINE", "1");
     }
 
@@ -424,9 +425,7 @@ private slots:
         QVERIFY(h.problems.join(u' ').contains(QStringLiteral("install Wine")));
 
         // The probe (registered off Windows in the app; run here everywhere).
-        for (const QString& c : defaultSystemWineCandidates())
-            if (QFileInfo(c).isFile())
-                QSKIP("This computer has a system Wine, which the probe would find");
+        setSystemWineCandidatesForTests(QStringList{}); // as on a Mac without Wine, whatever this computer has
         fpkgtest::EnvVar path("PATH", empty.toUtf8());
         fpkgtest::EnvVar fwWine("FW_WINE", QByteArray());
         fpkgtest::Env env;
@@ -644,6 +643,7 @@ private slots:
         if (asset.isEmpty())
             QSKIP("FW_WINE_ASSET is not set (the real release file is checked by hand)");
         setWinePinForTests(std::nullopt);
+        setSystemWineCandidatesForTests(std::nullopt);
         const WinePin pin = wineDownloadPin();
         QCOMPARE(QFileInfo(asset).size(), pin.size);
         auto hash = sha256File(asset, CancellationSource().token());

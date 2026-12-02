@@ -188,14 +188,6 @@ private:
     QByteArray m_before;
 };
 
-bool systemWineHere()
-{
-    for (const QString& c : fpkg::defaultSystemWineCandidates())
-        if (QFileInfo(c).isFile())
-            return true;
-    return false;
-}
-
 } // namespace
 
 class TstWineDownloadUi : public QObject {
@@ -220,6 +212,7 @@ private slots:
     {
         fpkg::setWinePolicyForTests(std::nullopt);
         fpkg::setWinePinForTests(std::nullopt);
+        fpkg::setSystemWineCandidatesForTests(std::nullopt);
         update::setLoopbackAllowedForTests(false);
         qputenv("FW_OFFLINE", "1");
     }
@@ -252,8 +245,7 @@ private slots:
     // The probe decides: a Mac without Wine offers it, Linux and Windows never.
     void probeOffersTheDownloadOnlyOnAMac()
     {
-        if (systemWineHere())
-            QSKIP("This computer has a system Wine, which the probe would find");
+        fpkg::setSystemWineCandidatesForTests(QStringList{}); // as on a Mac without Wine, whatever this computer has
         const QString empty = m_root.filePath(QStringLiteral("no-path"));
         QDir().mkpath(empty);
         EnvVar path("PATH", empty.toUtf8());
@@ -275,8 +267,7 @@ private slots:
     // tools are checked again and (Linux, macOS) the row turns ready.
     void settingsButtonDownloadsAndTheRowTurnsReady()
     {
-        if (systemWineHere())
-            QSKIP("This computer has a system Wine, which the probe would find");
+        fpkg::setSystemWineCandidatesForTests(QStringList{}); // as on a Mac without Wine, whatever this computer has
         const QString empty = m_root.filePath(QStringLiteral("no-path"));
         QDir().mkpath(empty);
         EnvVar path("PATH", empty.toUtf8());

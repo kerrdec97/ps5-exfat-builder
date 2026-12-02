@@ -36,6 +36,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace fw::fpkg {
 
 inline const QString kWineEnvVar = QStringLiteral("FW_WINE");
@@ -73,6 +75,8 @@ struct WineSearch {
 QStringList bundledWineCandidates(const QString& toolBinDir);
 // The usual install locations of this system (empty on Windows).
 QStringList defaultSystemWineCandidates();
+// Tests: another list (empty: as if no Wine were installed). nullopt: the system's.
+void setSystemWineCandidatesForTests(const std::optional<QStringList>& candidates);
 // The files tried for a configured path, in order.
 QStringList wineCandidatesFor(const QString& configured);
 

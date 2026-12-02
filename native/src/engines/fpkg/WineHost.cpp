@@ -172,8 +172,32 @@ QStringList bundledWineCandidates(const QString& toolBinDir)
     return unique(c);
 }
 
+namespace {
+QMutex& candidatesMutex()
+{
+    static QMutex m;
+    return m;
+}
+std::optional<QStringList>& candidatesOverride()
+{
+    static std::optional<QStringList> c;
+    return c;
+}
+} // namespace
+
+void setSystemWineCandidatesForTests(const std::optional<QStringList>& candidates)
+{
+    QMutexLocker lock(&candidatesMutex());
+    candidatesOverride() = candidates;
+}
+
 QStringList defaultSystemWineCandidates()
 {
+    {
+        QMutexLocker lock(&candidatesMutex());
+        if (candidatesOverride())
+            return *candidatesOverride();
+    }
 #if defined(Q_OS_MACOS)
     return {QStringLiteral("/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine"),
             QStringLiteral("/Applications/Wine Devel.app/Contents/Resources/wine/bin/wine"),
