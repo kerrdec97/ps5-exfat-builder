@@ -103,19 +103,26 @@ QString text(const QJsonObject& o, const char* key)
 
 } // namespace
 
-Result<ApiReply> call(const QString& host, quint16 port, const QString& path, const QJsonObject& request,
-                      const ApiOptions& opt, const CancellationToken& token)
+namespace {
+
+// One HTTP request on a connection of its own. `body` is sent with POST;
+// GET sends none. POST replies must carry "status": 0; GET replies only when
+// they have a "status" at all (Kraken Mount's own routes have none).
+Result<ApiReply> exchange(const QByteArray& method, const QString& host, quint16 port, const QString& path, const QByteArray& body,
+                          const ApiOptions& opt, const CancellationToken& token)
 {
     if (host.trimmed().isEmpty())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("No console address."));
-    const QByteArray body = QJsonDocument(request).toJson(QJsonDocument::Compact);
-    if (body.size() > 4096)
-        return Error(ErrorCode::InvalidArgument, QStringLiteral("The ShadowMount+ API accepts at most 4096 bytes per request."));
+    const bool post = method == "POST";
+    const QString who = opt.service.isEmpty() ? QStringLiteral("ShadowMount+") : opt.service;
     QTcpSocket s;
-    FW_TRY(detail::connectSocket(s, host.trimmed(), port, opt.connectTimeoutMs, token, QStringLiteral("ShadowMount+ API")));
-    const QByteArray req = "POST " + path.toUtf8() + " HTTP/1.1\r\nHost: " + host.trimmed().toUtf8() + ':' + QByteArray::number(port)
-                         + "\r\nContent-Type: application/json\r\nAccept: application/json\r\nConnection: close\r\nContent-Length: "
-                         + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+    FW_TRY(detail::connectSocket(s, host.trimmed(), port, opt.connectTimeoutMs, token, QStringLiteral("%1 API").arg(who)));
+    QByteArray req = method + ' ' + path.toUtf8() + " HTTP/1.1\r\nHost: " + host.trimmed().toUtf8() + ':' + QByteArray::number(port)
+                   + "\r\nAccept: application/json\r\nConnection: close\r\n";
+    if (post)
+        req += "Content-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body;
+    else
+        req += "\r\n";
     s.write(req);
     s.flush();
     // The largest real answer is the log tail; whatever sends more is not the
@@ -131,8 +138,8 @@ Result<ApiReply> call(const QString& host, quint16 port, const QString& path, co
             if (buf.size() > kMaxReplyBytes) {
                 s.abort();
                 return Error(ErrorCode::CorruptData,
-                             QStringLiteral("The answer on the ShadowMount+ API port is not from ShadowMount+. Check the "
-                                            "API port in Settings."));
+                             QStringLiteral("The answer on the %1 API port is not from %1. Check the "
+                                            "API port in Settings.").arg(who));
             }
         }
         const Head h = parseHead(buf);
@@ -157,23 +164,24 @@ Result<ApiReply> call(const QString& host, quint16 port, const QString& path, co
                 QJsonParseError perr{};
                 const QJsonDocument doc = QJsonDocument::fromJson(content, &perr);
                 if (perr.error != QJsonParseError::NoError || !doc.isObject())
-                    return Error(ErrorCode::CorruptData, QStringLiteral("The ShadowMount+ API sent a reply that is not JSON (HTTP %1).").arg(h.status),
+                    return Error(ErrorCode::CorruptData, QStringLiteral("The %1 API sent a reply that is not JSON (HTTP %2).").arg(who).arg(h.status),
                                  QString::fromUtf8(content.left(200)));
                 r.body = doc.object();
-                if (h.status < 200 || h.status >= 300 || r.status() != 0) {
+                const bool statusBad = post || r.body.contains(QStringLiteral("status")) ? r.status() != 0 : false;
+                if (h.status < 200 || h.status >= 300 || statusBad) {
                     const QString why = r.error().isEmpty() ? QStringLiteral("status %1").arg(r.status()) : r.error();
                     const ErrorCode code = h.status == 404 ? ErrorCode::NotFound
                                          : h.status == 409 ? ErrorCode::AlreadyExists
                                          : h.status == 400 ? ErrorCode::InvalidArgument
                                                            : ErrorCode::ExternalToolFailed;
-                    return Error(code, QStringLiteral("ShadowMount+ refused %1: %2").arg(path, why),
+                    return Error(code, QStringLiteral("%1 refused %2: %3").arg(who, path, why),
                                  QStringLiteral("HTTP %1 %2").arg(h.status).arg(QString::fromUtf8(content.left(300))));
                 }
                 return r;
             }
         }
         if (closed)
-            return Error(ErrorCode::IoError, QStringLiteral("The ShadowMount+ API closed the connection without an answer."));
+            return Error(ErrorCode::IoError, QStringLiteral("The %1 API closed the connection without an answer.").arg(who));
         const WaitResult w = waitUntil(
             [&] { return s.bytesAvailable() > 0 || s.state() != QAbstractSocket::ConnectedState; }, 200, token, {&s});
         if (w == WaitResult::Cancelled) {
@@ -182,22 +190,70 @@ Result<ApiReply> call(const QString& host, quint16 port, const QString& path, co
         }
         if (w == WaitResult::Timeout && idle.elapsed() >= opt.replyTimeoutMs) {
             s.abort();
-            return Error(ErrorCode::Timeout, QStringLiteral("The ShadowMount+ API did not answer within %1 s.").arg(opt.replyTimeoutMs / 1000));
+            return Error(ErrorCode::Timeout, QStringLiteral("The %1 API did not answer within %2 s.").arg(who).arg(opt.replyTimeoutMs / 1000));
         }
     }
+}
+
+QString withoutV(const QString& version)
+{
+    const QString v = version.trimmed();
+    return v.size() > 1 && (v.front() == u'v' || v.front() == u'V') && v.at(1).isDigit() ? v.mid(1) : v;
+}
+
+} // namespace
+
+QString mounterName(Mounter mounter)
+{
+    switch (mounter) {
+    case Mounter::ShadowMountPlus: return QStringLiteral("ShadowMount+");
+    case Mounter::KrakenMount: return QStringLiteral("Kraken Mount");
+    case Mounter::None: break;
+    }
+    return {};
+}
+
+QString VersionInfo::label() const
+{
+    return version.isEmpty() ? mounterName(mounter) : QStringLiteral("%1 %2").arg(mounterName(mounter), version);
+}
+
+Result<ApiReply> call(const QString& host, quint16 port, const QString& path, const QJsonObject& request,
+                      const ApiOptions& opt, const CancellationToken& token)
+{
+    const QByteArray body = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    if (body.size() > 4096)
+        return Error(ErrorCode::InvalidArgument, QStringLiteral("The %1 API accepts at most 4096 bytes per request.")
+                                                     .arg(opt.service.isEmpty() ? QStringLiteral("ShadowMount+") : opt.service));
+    return exchange("POST", host, port, path, body, opt, token);
+}
+
+Result<ApiReply> get(const QString& host, quint16 port, const QString& path, const ApiOptions& opt, const CancellationToken& token)
+{
+    return exchange("GET", host, port, path, {}, opt, token);
+}
+
+Result<VersionInfo> parseVersionReply(const QJsonObject& body, const QString& service)
+{
+    VersionInfo v;
+    v.version = text(body, "shadowmount_version");
+    if (v.version.isEmpty()) {
+        v.version = withoutV(text(body, "kraken_mount_version"));
+        if (!v.version.isEmpty())
+            v.mounter = Mounter::KrakenMount;
+    }
+    v.apiVersion = int(number(body, "api_version", 0));
+    for (const QJsonValue& c : body.value(QStringLiteral("capabilities")).toArray())
+        v.capabilities << c.toString();
+    if (v.version.isEmpty())
+        return Error(ErrorCode::CorruptData, QStringLiteral("The %1 API did not say its version.").arg(service));
+    return v;
 }
 
 Result<VersionInfo> version(const QString& host, quint16 port, const ApiOptions& opt, const CancellationToken& token)
 {
     FW_TRY_ASSIGN(ApiReply r, call(host, port, QStringLiteral("/api/v1/version"), {}, opt, token));
-    VersionInfo v;
-    v.version = text(r.body, "shadowmount_version");
-    v.apiVersion = int(number(r.body, "api_version", 0));
-    for (const QJsonValue& c : r.body.value(QStringLiteral("capabilities")).toArray())
-        v.capabilities << c.toString();
-    if (v.version.isEmpty())
-        return Error(ErrorCode::CorruptData, QStringLiteral("The ShadowMount+ API did not say its version."));
-    return v;
+    return parseVersionReply(r.body, opt.service.isEmpty() ? QStringLiteral("ShadowMount+") : opt.service);
 }
 
 Result<std::vector<StorageItem>> storage(const QString& host, quint16 port, const ApiOptions& opt, const CancellationToken& token)
@@ -339,6 +395,58 @@ Result<QJsonObject> settings(const QString& host, quint16 port, const ApiOptions
 {
     FW_TRY_ASSIGN(ApiReply r, call(host, port, QStringLiteral("/api/v1/settings"), {}, opt, token));
     return r.body;
+}
+
+bool isKrakenStateReply(const QJsonObject& o)
+{
+    return o.contains(QStringLiteral("version"))
+        && (o.value(QStringLiteral("games")).isArray() || o.value(QStringLiteral("drives")).isArray());
+}
+
+KrakenState parseKrakenState(const QJsonObject& o)
+{
+    KrakenState s;
+    s.version = withoutV(text(o, "version"));
+    for (const QJsonValue& v : o.value(QStringLiteral("drives")).toArray()) {
+        const QJsonObject d = v.toObject();
+        StorageItem i;
+        i.mountPoint = text(d, "mount");
+        if (i.mountPoint.isEmpty())
+            i.mountPoint = text(d, "mount_point");
+        i.source = text(d, "label");
+        i.filesystem = text(d, "kind");
+        i.totalBytes = number(d, "total");
+        i.availableBytes = number(d, "free");
+        i.ejectable = d.value(QStringLiteral("ejectable")).toBool(false);
+        if (!i.mountPoint.isEmpty())
+            s.drives.push_back(i);
+    }
+    return s;
+}
+
+Result<KrakenState> krakenState(const QString& host, quint16 port, const ApiOptions& optIn, const CancellationToken& token)
+{
+    ApiOptions opt = optIn;
+    if (opt.service == u"ShadowMount+")
+        opt.service = mounterName(Mounter::KrakenMount);
+    FW_TRY_ASSIGN(ApiReply r, get(host, port, QStringLiteral("/api/state"), opt, token));
+    if (!isKrakenStateReply(r.body))
+        return Error(ErrorCode::CorruptData, QStringLiteral("The answer on port %1 is not from Kraken Mount.").arg(port));
+    return parseKrakenState(r.body);
+}
+
+Result<std::vector<StorageItem>> mounterStorage(const QString& host, quint16 port, Mounter mounter, const ApiOptions& opt,
+                                                const CancellationToken& token)
+{
+    switch (mounter) {
+    case Mounter::ShadowMountPlus: return storage(host, port, opt, token);
+    case Mounter::KrakenMount: {
+        FW_TRY_ASSIGN(KrakenState s, krakenState(host, port, opt, token));
+        return s.drives;
+    }
+    case Mounter::None: break;
+    }
+    return Error(ErrorCode::NotFound, QStringLiteral("No mounter API answered."));
 }
 
 } // namespace fw::ps5::smp

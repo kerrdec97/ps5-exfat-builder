@@ -94,7 +94,8 @@ QStringList splitConsoleFolders(const QString& text)
     return out;
 }
 
-Result<ConsoleGameList> listConsoleGames(FtpClient& c, const QStringList& folders, const CancellationToken& token, quint16 smpApiPort)
+Result<ConsoleGameList> listConsoleGames(FtpClient& c, const QStringList& folders, const CancellationToken& token, quint16 smpApiPort,
+                                         quint16 krakenApiPort)
 {
     ConsoleGameList out;
     for (const QString& folderIn : folders) {
@@ -132,17 +133,31 @@ Result<ConsoleGameList> listConsoleGames(FtpClient& c, const QStringList& folder
         smp::ApiOptions api;
         api.connectTimeoutMs = 1500;
         api.replyTimeoutMs = 4000;
-        if (auto items = smp::storage(c.host(), smpApiPort, api, token); items.ok()) {
+        auto items = smp::storage(c.host(), smpApiPort, api, token);
+        smp::Mounter from = smp::Mounter::ShadowMountPlus;
+        // Kraken Mount has no /api/v1/storage: its drives are in /api/state on its web port.
+        if (!items.ok() && !items.error().isCancelled() && krakenApiPort > 0 && krakenApiPort != smpApiPort) {
+            if (auto kraken = smp::krakenState(c.host(), krakenApiPort, api, token); kraken.ok()) {
+                items = kraken->drives;
+                from = smp::Mounter::KrakenMount;
+            } else if (kraken.error().isCancelled()) {
+                return Error::cancelled();
+            }
+        }
+        if (items.ok()) {
             if (const smp::StorageItem* fs = smp::storageFor(items.value(), cleanRemotePath(folders.front())); fs && fs->availableBytes >= 0) {
                 out.freeBytes = fs->availableBytes;
-                out.freeText = FW_TR("%1 free on %2 (ShadowMount+)").arg(formatBytes(fs->availableBytes), fs->mountPoint);
+                out.freeText = from == smp::Mounter::KrakenMount
+                                   ? FW_TR("%1 free on %2 (Kraken Mount)").arg(formatBytes(fs->availableBytes), fs->mountPoint)
+                                   : FW_TR("%1 free on %2 (ShadowMount+)").arg(formatBytes(fs->availableBytes), fs->mountPoint);
+                out.freeFromMounter = true;
             }
         } else if (items.error().isCancelled()) {
             return Error::cancelled();
         }
     }
     if (out.freeBytes) {
-        // known from the ShadowMount+ API
+        // known from the mounter's API
     } else if (auto avail = c.siteAvail(); avail.ok()) {
         out.freeText = avail.value();
         out.freeBytes = parseSiteAvail(avail.value());
