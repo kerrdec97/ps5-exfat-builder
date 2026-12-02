@@ -463,6 +463,11 @@ Result<QString> submitConvert(AppContext& ctx, const QString& image, const QStri
     return enqueue(ctx, QStringLiteral("image.convert"), p, overrides);
 }
 
+Result<QString> submitMakeSmaller(AppContext& ctx, const QJsonObject& params, const QVariantMap& overrides)
+{
+    return enqueue(ctx, QStringLiteral("image.smaller"), params, overrides);
+}
+
 Result<QString> submitCompare(AppContext& ctx, const QString& a, const QString& b, const QString& depth)
 {
     return enqueue(ctx, QStringLiteral("image.compare"),

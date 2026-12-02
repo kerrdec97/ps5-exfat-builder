@@ -41,6 +41,8 @@
 //   (counted in <FAKE_PUBCMD_VERIFY_STARTED's file>.skipped).
 // FAKE_PUBCMD_EXTRACT=fail (after the first file was written)|slow,
 // FAKE_PUBCMD_EXTRACT_PARAM=<param.json text> (instead of the package's own),
+// FAKE_PUBCMD_EXTRACT_FILES=<path>:<bytes>[;<path>:<bytes>...] (more files in
+//   the extracted tree, e.g. language folders),
 // FAKE_DDS2PNG_MODE=fail|wrong,
 // FAKE_PUBCMD_LOG=<file>: one JSON line per run (argv, cwd, TEMP, TMP, start
 //   and end time, CPU count samples, priority class). FAKE_PUBCMD_DELAY_MS:
@@ -791,6 +793,14 @@ int imgExtract(const std::vector<std::string>& args)
     write("Data/base_only.pak", std::string(300, 'B'));
     write("Data/shared.pak", std::string(200, 'O'));
     write("playgo-chunks/001.bin", std::string(1024, '\0'));
+    // More files: "<path>:<bytes>;<path>:<bytes>..." (the bytes are 'L').
+    std::stringstream extra(env("FAKE_PUBCMD_EXTRACT_FILES"));
+    for (std::string spec; std::getline(extra, spec, ';');) {
+        const size_t colon = spec.rfind(':');
+        if (colon == std::string::npos || colon == 0)
+            continue;
+        write(spec.substr(0, colon), std::string(size_t(std::atoll(spec.c_str() + colon + 1)), 'L'));
+    }
     if (mode == "slow")
         for (int i = 0; i < 100; ++i)
             sleepMs(100);

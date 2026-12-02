@@ -15,6 +15,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <map>
 
@@ -222,25 +223,37 @@ QStringList findGameRoots(const QString& folder)
     return out;
 }
 
-Result<LanguageScan> scanLanguages(const QString& gameRoot, const CancellationToken& token)
-{
-    if (!QFileInfo(gameRoot).isDir())
-        return Error(ErrorCode::NotFound, QStringLiteral("The folder %1 does not exist.").arg(QDir::toNativeSeparators(gameRoot)));
-    LanguageScan scan;
-    scan.gameRoot = QDir(gameRoot).absolutePath();
-    const QDir base(scan.gameRoot);
-    const Patterns& pt = patterns();
-    std::map<QString, size_t> byPath; // absolute → index (for .sig pairing)
-    bool cancelled = false;
+namespace {
 
-    auto add = [&](const QString& abs, bool folder, const QString& code, const QString& suffix) {
+// One entry of a folder as the scan sees it.
+struct ScanEntry {
+    QString name;
+    bool isDir = false;
+    bool isLink = false;
+};
+
+// The detection walk over any tree: `list(rel)` gives the entries of the
+// folder `rel` ("" = the game root, '/' separators), sorted by name ignoring
+// case; `measureItem(rel, item)` fills the item's size and file count.
+Result<LanguageScan> scanTree(const QString& rootLabel, const std::function<std::vector<ScanEntry>(const QString&)>& list,
+                              const std::function<void(const QString&, LanguageItem&)>& measureItem,
+                              const CancellationToken& token)
+{
+    LanguageScan scan;
+    scan.gameRoot = rootLabel;
+    const Patterns& pt = patterns();
+    std::map<QString, size_t> byPath; // relative path -> index (for .sig pairing)
+    bool cancelled = false;
+    const auto join = [](const QString& dir, const QString& name) { return dir.isEmpty() ? name : dir + u'/' + name; };
+
+    auto add = [&](const QString& rel, bool folder, const QString& code, const QString& suffix) {
         LanguageItem it;
-        it.relativePath = base.relativeFilePath(abs);
+        it.relativePath = rel;
         it.isFolder = folder;
         it.code = code;
         it.language = languageName(code) + suffix;
-        measure(abs, it);
-        byPath[abs] = scan.items.size();
+        measureItem(rel, it);
+        byPath[rel] = scan.items.size();
         scan.items.push_back(it);
     };
 
@@ -251,22 +264,21 @@ Result<LanguageScan> scanLanguages(const QString& gameRoot, const CancellationTo
             cancelled = true;
             return;
         }
-        const auto entries = QDir(dir).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
-                                                     QDir::Name | QDir::IgnoreCase);
+        const std::vector<ScanEntry> entries = list(dir);
         // How many folders here are named like a known language: a lone
         // two-letter folder ("bg", "id", "it") is more likely game data.
         int languageFolders = 0;
-        for (const QFileInfo& e : entries)
-            if (e.isDir() && !e.isSymLink() && pt.locale.match(e.fileName()).hasMatch()
-                && validCodes().contains(e.fileName().toLower().section(u'-', 0, 0)))
+        for (const ScanEntry& e : entries)
+            if (e.isDir && !e.isLink && pt.locale.match(e.name).hasMatch()
+                && validCodes().contains(e.name.toLower().section(u'-', 0, 0)))
                 ++languageFolders;
-        for (const QFileInfo& e : entries) {
-            const QString name = e.fileName();
+        for (const ScanEntry& e : entries) {
+            const QString& name = e.name;
             const QString low = name.toLower();
-            const QString abs = e.absoluteFilePath();
-            if (skipDirs().contains(low) || e.isSymLink())
+            const QString rel = join(dir, name);
+            if (skipDirs().contains(low) || e.isLink)
                 continue;
-            if (e.isDir()) {
+            if (e.isDir) {
                 if (pt.locale.match(name).hasMatch()) {
                     const QString code = low.section(u'-', 0, 0);
                     const bool known = validCodes().contains(code);
@@ -278,24 +290,26 @@ Result<LanguageScan> scanLanguages(const QString& gameRoot, const CancellationTo
                     if (accepted) {
                         // Grouped by base language like the legacy app (keeping
                         // English keeps en-US and en-GB); the label names the region.
-                        add(abs, true, code, {});
+                        add(rel, true, code, {});
                         scan.items.back().language = languageName(name);
                         continue;
                     }
                 }
                 if (containerDirs().contains(low)) {
-                    walk(abs, depth + 1, true);
+                    walk(rel, depth + 1, true);
                     continue;
                 }
                 if (inContainer && validCodes().contains(low)) {
-                    add(abs, true, low, {});
+                    add(rel, true, low, {});
                     continue;
                 }
                 if (depth < 6)
-                    walk(abs, depth + 1, inContainer);
+                    walk(rel, depth + 1, inContainer);
                 continue;
             }
-            const QString ext = QStringLiteral(".") + e.suffix().toLower();
+            // QFileInfo::suffix(): the part after the last dot.
+            const int dot = name.lastIndexOf(u'.');
+            const QString ext = QStringLiteral(".") + (dot < 0 ? QString() : name.mid(dot + 1).toLower());
             QString code, suffix;
             if (ext == u".pak") {
                 code = firstCapture(pt.pak.match(name));
@@ -312,19 +326,21 @@ Result<LanguageScan> scanLanguages(const QString& gameRoot, const CancellationTo
                 code = firstCapture(pt.audio.match(name));
                 suffix = QStringLiteral(" (audio)");
             } else if (ext == u".sig") {
-                const QString pak = abs.left(abs.size() - 4) + QStringLiteral(".pak");
+                const QString pak = rel.left(rel.size() - 4) + QStringLiteral(".pak");
                 if (auto it = byPath.find(pak); it != byPath.end()) {
-                    const LanguageItem& p = scan.items[it->second];
-                    add(abs, false, p.code, {});
-                    scan.items.back().language = p.language;
+                    // Copies: add() may move the items.
+                    const QString language = scan.items[it->second].language;
+                    const QString pakCode = scan.items[it->second].code;
+                    add(rel, false, pakCode, {});
+                    scan.items.back().language = language;
                 }
                 continue;
             }
             if (!code.isEmpty())
-                add(abs, false, code, suffix);
+                add(rel, false, code, suffix);
         }
     };
-    walk(scan.gameRoot, 0, false);
+    walk(QString(), 0, false);
     if (cancelled)
         return Error::cancelled();
     std::sort(scan.items.begin(), scan.items.end(), [](const LanguageItem& a, const LanguageItem& b) {
@@ -333,6 +349,95 @@ Result<LanguageScan> scanLanguages(const QString& gameRoot, const CancellationTo
     for (const auto& i : scan.items)
         scan.totalBytes += i.bytes;
     return scan;
+}
+
+QString trimSlashes(QString p)
+{
+    while (p.startsWith(u'/'))
+        p.remove(0, 1);
+    while (p.endsWith(u'/'))
+        p.chop(1);
+    return p;
+}
+
+} // namespace
+
+QStringList knownLanguageCodes()
+{
+    QStringList codes = validCodes().values();
+    std::sort(codes.begin(), codes.end());
+    return codes;
+}
+
+Result<LanguageScan> scanLanguages(const QString& gameRoot, const CancellationToken& token)
+{
+    if (!QFileInfo(gameRoot).isDir())
+        return Error(ErrorCode::NotFound, QStringLiteral("The folder %1 does not exist.").arg(QDir::toNativeSeparators(gameRoot)));
+    const QDir base(QDir(gameRoot).absolutePath());
+    const auto list = [&base](const QString& rel) {
+        std::vector<ScanEntry> out;
+        const auto entries = QDir(rel.isEmpty() ? base.path() : base.filePath(rel))
+                                 .entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
+                                                QDir::Name | QDir::IgnoreCase);
+        out.reserve(size_t(entries.size()));
+        for (const QFileInfo& e : entries)
+            out.push_back({e.fileName(), e.isDir(), e.isSymLink()});
+        return out;
+    };
+    const auto measureItem = [&base](const QString& rel, LanguageItem& item) { measure(base.filePath(rel), item); };
+    return scanTree(base.path(), list, measureItem, token);
+}
+
+Result<LanguageScan> scanLanguageList(const QString& rootLabel, const std::vector<ListedFile>& files,
+                                      const CancellationToken& token)
+{
+    // Every folder's entries, folders that show only as a file's parent included.
+    QHash<QString, QHash<QString, ScanEntry>> dirs; // folder -> name (+ '/' for a folder) -> entry
+    dirs.insert(QString(), {});
+    for (const ListedFile& f : files) {
+        QString p = trimSlashes(f.path);
+        bool isDir = f.isDir;
+        while (!p.isEmpty()) {
+            const int slash = p.lastIndexOf(u'/');
+            const QString parent = slash < 0 ? QString() : p.left(slash);
+            const QString name = slash < 0 ? p : p.mid(slash + 1);
+            auto& entries = dirs[parent];
+            const QString key = isDir ? name + u'/' : name;
+            if (entries.contains(key))
+                break; // its parents are there already
+            entries.insert(key, ScanEntry{name, isDir, false});
+            if (isDir)
+                dirs[p];
+            p = parent;
+            isDir = true;
+        }
+    }
+    const auto list = [&dirs](const QString& rel) {
+        std::vector<ScanEntry> out;
+        const auto it = dirs.constFind(rel);
+        if (it == dirs.cend())
+            return out;
+        for (const ScanEntry& e : *it)
+            out.push_back(e);
+        std::sort(out.begin(), out.end(), [](const ScanEntry& a, const ScanEntry& b) {
+            const int c = a.name.compare(b.name, Qt::CaseInsensitive);
+            return c != 0 ? c < 0 : a.name < b.name;
+        });
+        return out;
+    };
+    const auto measureItem = [&files](const QString& rel, LanguageItem& item) {
+        const QString prefix = rel + u'/';
+        for (const ListedFile& f : files) {
+            if (f.isDir)
+                continue;
+            const QString p = trimSlashes(f.path);
+            if (p == rel || (item.isFolder && p.startsWith(prefix))) {
+                item.bytes += f.size;
+                ++item.files;
+            }
+        }
+    };
+    return scanTree(rootLabel, list, measureItem, token);
 }
 
 Result<StripResult> stripLanguages(const StripPlan& plan, const CancellationToken& token, ProgressReporter* progress)

@@ -20,6 +20,12 @@ if(TARGET tst_archive_stream)
     target_compile_definitions(tst_archive_stream PRIVATE FW_LIBARCHIVE_TEST_DATA="${FW_LIBARCHIVE_TEST_DATA}")
 endif()
 
+# tst_make_smaller takes a .pkg through the stand-in prospero-pub-cmd (MOCK).
+if(TARGET tst_make_smaller)
+    target_compile_definitions(tst_make_smaller PRIVATE FW_FAKE_PUBCMD="$<TARGET_FILE:fw_fake_pubcmd>")
+    add_dependencies(tst_make_smaller fw_fake_pubcmd)
+endif()
+
 # tst_archive_stream_more: the PFS and zstd-pack builds that stream (#37), the same way.
 if(TARGET tst_archive_stream_more)
     target_link_libraries(tst_archive_stream_more PRIVATE fw_libarchive_write)
