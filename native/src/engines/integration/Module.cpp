@@ -5,6 +5,7 @@
 #include "connect/ps5/Module.h"
 #include "engines/integration/AmprFtp.h"
 #include "engines/integration/ChildStage.h"
+#include "engines/integration/OneShot.h"
 #include "engines/integration/Smaller.h"
 #include "core/FileUtil.h"
 #include "engines/exfat/ExfatExtract.h"
@@ -642,6 +643,7 @@ void registerModule(ModuleContext& ctx)
     registerAmprFtpJob(ctx);
     registerSmallerJob(ctx);
     registerRuntimeJob(ctx);
+    registerOneShotJob(ctx);
 }
 
 } // namespace fw::integration

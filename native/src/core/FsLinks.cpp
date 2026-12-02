@@ -91,6 +91,26 @@ Status createHardLink(const QString& link, const QString& target)
 #endif
 }
 
+int hardLinkCount(const QString& path)
+{
+#ifdef Q_OS_WIN
+    const std::wstring p = toLongPath(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath())).toStdWString();
+    HANDLE h = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    BY_HANDLE_FILE_INFORMATION info = {};
+    const bool ok = GetFileInformationByHandle(h, &info) != 0;
+    CloseHandle(h);
+    return ok ? int(info.nNumberOfLinks) : 0;
+#else
+    struct stat st;
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0)
+        return 0;
+    return int(st.st_nlink);
+#endif
+}
+
 Status createDirectoryJunction(const QString& link, const QString& target)
 {
     const QFileInfo t(target);

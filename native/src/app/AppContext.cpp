@@ -1,5 +1,6 @@
 #include "app/AppContext.h"
 
+#include "app/backport/BackportJobs.h"
 #include "app/models/LogModel.h"
 #include "core/BuildInfo.h"
 #include "core/Paths.h"
@@ -43,6 +44,10 @@ AppContext::AppContext(QObject* parent) : QObject(parent), m_schema(std::make_sh
     qRegisterMetaType<DependencyInfo>();
     ModuleContext ctx{*m_schema, m_deps, m_factory};
     registerAllModules(ctx);
+    // Jobs of the app's own backport engine host (backport.export, which One
+    // Shot runs): registered before the queue exists, so a restored queue
+    // finds them.
+    bp::registerBackportJobs(m_factory);
     m_settings = std::make_unique<SettingsStore>(m_schema, Paths::settingsFile(), this);
     m_history = std::make_unique<JobHistory>(Paths::historyFile());
     m_queue = std::make_unique<JobQueue>(*m_settings, m_factory, this);

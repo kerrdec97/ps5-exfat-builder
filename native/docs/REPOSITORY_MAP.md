@@ -56,7 +56,7 @@ globbed. `src/registration/Registration.cpp` calls each module's
 | `engines/dlc/` | `fw_engine_dlc` | DLC INIs, DLC conversion through fpkg-cli, region lookup | fpkg, Qt Network | PPR_COMPANION.md |
 | `engines/backport/` | `fw_engine_backport` | Read-only helpers for the Backport page's list: SELF/ELF readers (GPL-3.0 port), SDK table, metadata | — | engines/BACKPORT.md |
 | `engines/tools/` | `fw_engine_tools` | Language Stripper, dlc_emu editor, dump check, problem reports | gameinfo, backport, exfat | engines/TOOLS.md |
-| `engines/integration/` | `fw_engine_integration` | Cross-engine jobs: `image.convert`, `image.compare`, `image.build.zstd`, `game.extract`, FPKG image stagers, `ImageFiles` (read any image or folder), AMPR over FTP | exfat, ufs2, pfs, fpkg, general, ampr, connect/ps5 | ARCHITECTURE.md, ZSTD_PACKS.md |
+| `engines/integration/` | `fw_engine_integration` | Cross-engine jobs: `image.convert`, `image.compare`, `image.build.zstd`, `game.extract`, `oneshot.run` (One Shot, with its hard-link staging tree), FPKG image stagers, `ImageFiles` (read any image or folder), AMPR over FTP | exfat, ufs2, pfs, fpkg, general, ampr, connect/ps5 | ARCHITECTURE.md, ZSTD_PACKS.md |
 | `connect/ps5/` | `fw_connect_ps5` | FTP client and transfers, payloads, kernel log, discovery, DPI install, Y2JB, ShadowMount+ / MicroMount configs, Fakelib, autoloader, crash dumps, console games | Qt Network, Sql, gameinfo | engines/PS5_CONNECT.md |
 | `connect/update/` | `fw_connect_update` | Release check and verified download from GitHub | Qt Network | — |
 | `connect/notify/` | `fw_connect_notify` | Discord webhook message when the queue finishes | Qt Network | — |
@@ -71,7 +71,7 @@ globbed. `src/registration/Registration.cpp` calls each module's
 | `main.cpp` | Command line, paths, language, single-instance lock, crash handler, `AppContext`, `MainWindow` |
 | `AppContext.*` | Settings store, schema, dependency registry, job factory, queue, history, log buffer |
 | `MainWindow.*` | The shell: pages (`addPage`), sidebar, header chips, status bar, toasts, after-queue countdown, update banner, `screenshotAllPages` |
-| `pages/` | One class per destination: Home, Build image, Image tools, Backport, DLC, Queue, PS5 connect (`pages/ps5/` tabs), Library, Logs, Settings, About; sheets (compare result, hex preview, dump check) |
+| `pages/` | One class per destination: Home, Build image, Image tools, Backport, One Shot, DLC, Queue, PS5 connect (`pages/ps5/` tabs), Library, Logs, Settings, About; sheets (compare result, hex preview, dump check) |
 | `ui/` | The design system: `Theme` (all tokens and the generated style sheet), `Style`, `Widgets`, `Components`, `Shell`, `Sheet`, `SettingRow`, `DependencyRow`, `JobRows`, `JobMonitor`, `LogView`, `LibraryGrid`, `Icons`, `HomeKit`, `Motion`, `Accessible` |
 | `services/` | `JobSubmit` (the only path from pages to the queue; kinds and parameters listed in the header), `ConsoleSession`, `GameInfo`, `ImageInfo`, `ImageTree`, `HexPreview`, `AppStores`, `SetupChecklist`, `Language`, `LauncherIdentity`, `PortableMode` |
 | `models/` | `JobQueueModel`, `LogModel` / `LogFilterModel` |

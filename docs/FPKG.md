@@ -131,6 +131,10 @@ game and press **Make a package…** under Activity (or right-click it ›
 **Package as an installable update (FPKG)…**). Build image opens with the game
 and its backport ZIP filled in.
 
+The **One Shot** tab does all of it in one go from the game folder: it backports the game for
+the firmware you choose, then builds a clean base package and the backport package (both firmware
+groups if you ask), without changing the game folder.
+
 The result is `<TITLEID>-backport-4xx.pkg` and/or
 `<TITLEID>-backport-5xxplus.pkg`. The two are alternatives: install the base
 package first, then the one update that fits your firmware. An update only

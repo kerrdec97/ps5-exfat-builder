@@ -2,6 +2,7 @@
 
 #include "app/AppContext.h"
 #include "app/backport/BackportDlc.h"
+#include "app/backport/EngineLock.h"
 #include "app/services/DumpRepair.h"
 #include "app/ui/Icons.h"
 #include "app/ui/Sheet.h"
@@ -54,6 +55,11 @@ using namespace ui;
 using namespace theme;
 
 namespace {
+
+// The page's names for the engine lock (app/backport/EngineLock.h): its runs
+// (from the destination check to Idle again) and the engine's selftest.
+const QString kLockOwner = QStringLiteral("page");
+const QString kSelftestLockOwner = QStringLiteral("page-selftest");
 
 // ---- texts (PS5 Backport GUI 0.3.4, gui.py / pssr2_text.py) ------------------------------
 
@@ -589,6 +595,19 @@ BackportPage::BackportPage(AppContext& ctx, JobQueueModel&, LogModel&, LibrarySt
     if (mayReadSharedFiles())
         m_settings = bp::loadSettings(&settingsState, &settingsError);
     m_settingsMissing = settingsState == bp::SettingsFile::Missing;
+    // A queue job (One Shot) takes and gives back the engine: the selftest
+    // that waited for it starts, and the badge says who has the engine.
+    connect(bp::EngineLockNotifier::instance(), &bp::EngineLockNotifier::changed, this, [this] {
+        const QString owner = bp::engineLockOwner();
+        if (m_engineWaiting && owner.isEmpty())
+            prepareEngine();
+        if (!isIdle() || m_engine == Engine::Preparing || m_engineWaiting)
+            return;
+        if (!owner.isEmpty() && owner != kLockOwner && owner != kSelftestLockOwner)
+            setState(FW_TR("Engine in use by the queue"), Tone::Info);
+        else
+            showEngineState();
+    });
     m_model = new BackportGameModel(this);
     m_proxy = new BackportFilterModel(this);
     m_proxy->setSourceModel(m_model);
@@ -664,6 +683,8 @@ BackportPage::~BackportPage()
 {
     if (m_scanCancel)
         m_scanCancel->store(true);
+    bp::unlockEngine(kLockOwner);
+    bp::unlockEngine(kSelftestLockOwner);
 }
 
 void BackportPage::buildLibraryCard()
@@ -1351,6 +1372,14 @@ bool BackportPage::setRunState(RunState state)
     }
     if (!allowed)
         return false;
+    // The engine lock (EngineLock.h) is the page's from the moment it leaves
+    // Idle (a run's destination check included) until it is Idle again: a
+    // queue job's worker never runs beside one of the page's.
+    if (m_runState == RunState::Idle && state != RunState::Idle && bp::engineLockOwner() != kLockOwner
+        && !bp::tryLockEngine(kLockOwner, FW_TR("the Backport tab")))
+        return false;
+    if (state == RunState::Idle)
+        bp::unlockEngine(kLockOwner);
     m_runState = state;
     updateButtons();
     updateLibraryState();
@@ -1570,6 +1599,14 @@ void BackportPage::prepareEngine()
     }
     if (qEnvironmentVariableIsSet("FW_OFFLINE") && !qEnvironmentVariableIsSet("FW_BACKPORT_ENGINE"))
         return; // tests and screenshot runs never start the engine on their own
+    // A queue job's worker is running: the selftest waits for it (every
+    // worker job clears the engine's work folders).
+    if (!bp::tryLockEngine(kSelftestLockOwner, FW_TR("the Backport tab"))) {
+        m_engineWaiting = true;
+        setState(FW_TR("Engine in use by the queue"), Tone::Info);
+        return;
+    }
+    m_engineWaiting = false;
     m_engine = Engine::Preparing;
     setState(FW_TR("Preparing engine\u2026"), Tone::Info);
     m_engineLine->setText(bp::kEngineIsTestingBuild
@@ -1583,6 +1620,7 @@ void BackportPage::prepareEngine()
     });
     connect(w, &bp::Worker::finished, this, [this, w](const QJsonObject& r) {
         w->deleteLater();
+        bp::unlockEngine(kSelftestLockOwner);
         if (r.value(QStringLiteral("status")).toString() == QLatin1String("DONE")) {
             m_engineRevision = r.value(QStringLiteral("revision")).toString();
             engineReady();
@@ -1604,6 +1642,7 @@ void BackportPage::prepareEngine()
     QString err;
     if (!w->start(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("selftest")}}, &err)) {
         w->deleteLater();
+        bp::unlockEngine(kSelftestLockOwner);
         m_engine = Engine::Failed;
         m_engineError = err;
         setState(FW_TR("Engine unavailable"), Tone::Err);
@@ -1642,6 +1681,14 @@ bool BackportPage::engineUsable()
     case Engine::Unknown:
     case Engine::Ready:
         break;
+    }
+    if (const QString owner = bp::engineLockOwner(); !owner.isEmpty() && owner != kLockOwner && owner != kSelftestLockOwner) {
+        Sheet::message(window(), QStringLiteral("Backport"),
+                       FW_TR("The backport engine is busy with a job in the queue (%1). Wait for it to finish, or cancel it on the "
+                             "Queue page.")
+                           .arg(bp::engineLockHolder()),
+                       Sheet::Icon::Warning);
+        return false;
     }
     return true;
 }
