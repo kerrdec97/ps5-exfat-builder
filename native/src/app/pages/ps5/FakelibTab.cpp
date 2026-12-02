@@ -37,6 +37,12 @@ FakelibTab::FakelibTab(AppContext& ctx, EndpointFn endpointFn, QWidget* parent)
     warn->setToolTip(FW_TR("Overlays cannot replace eboot.bin, game content or files inside images; rebuild those. "
                                     "libkernel.sprx is refused: ShadowMount+ deletes it from fakelib folders."));
     l->addWidget(warn);
+    m_krakenNote = new InfoBar(Tone::Warn, this);
+    m_krakenNote->setTitle(FW_TR("Kraken Mount answers on this console"));
+    m_krakenNote->setMessage(FW_TR("This folder is ShadowMount+'s. Kraken Mount lays the files of /data/krakenmount/ampr/ over every "
+                                   "game instead: see Mounters › Kraken Mount."));
+    m_krakenNote->hide();
+    l->addWidget(m_krakenNote);
     m_legacy = new InfoBar(Tone::Warn, this);
     m_legacy->setTitle(FW_TR("Disabled overlays inside the overlay folder"));
     m_legacy->setMessage(FW_TR("fakelib/disabled is copied into every game by ShadowMount+ 1.7. Move them to fakelib.disabled."));
@@ -109,6 +115,16 @@ FakelibTab::FakelibTab(AppContext& ctx, EndpointFn endpointFn, QWidget* parent)
     });
     m_table->hide();
     updateActions();
+}
+
+void FakelibTab::setMounter(ps5::smp::Mounter mounter)
+{
+    m_krakenNote->setVisible(mounter == ps5::smp::Mounter::KrakenMount);
+}
+
+bool FakelibTab::krakenNoteShown() const
+{
+    return !m_krakenNote->isHidden();
 }
 
 void FakelibTab::refresh()

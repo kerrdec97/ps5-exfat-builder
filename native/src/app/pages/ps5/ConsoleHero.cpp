@@ -26,6 +26,16 @@ ServiceChip::ServiceChip(const QString& key, const QString& icon, const QString&
     setAttribute(Qt::WA_Hover);
 }
 
+void ServiceChip::setName(const QString& name)
+{
+    if (name == m_name)
+        return;
+    m_name = name;
+    setAccessibleName(name);
+    updateGeometry();
+    update();
+}
+
 void ServiceChip::setState(Tone tone, const QString& detail, const QString& tooltip)
 {
     m_tone = tone;
@@ -197,7 +207,7 @@ ConsoleHero::ConsoleHero(AppContext& ctx, QWidget* parent) : QWidget(parent), m_
     }
     sh->addWidget(m_chipRow, 1);
     m_check = new IconButton(QStringLiteral("refresh"), FW_TR("Check the services again"), IconButton::Size::Small, services);
-    m_check->setToolTip(FW_TR("Check the kernel log, installer and ShadowMount+ ports again"));
+    m_check->setToolTip(FW_TR("Check the kernel log, installer and mounter (ShadowMount+ or Kraken Mount) ports again"));
     connect(m_check, &QToolButton::clicked, this, &ConsoleHero::checkServicesRequested);
     sh->addWidget(m_check, 0, Qt::AlignTop);
     outer->addWidget(services);
@@ -291,6 +301,12 @@ void ConsoleHero::setChip(const QString& key, Tone tone, const QString& detail, 
 {
     if (auto* c = m_chips.value(key))
         c->setState(tone, detail, tooltip);
+}
+
+void ConsoleHero::setChipName(const QString& key, const QString& name)
+{
+    if (auto* c = m_chips.value(key))
+        c->setName(name);
 }
 
 void ConsoleHero::setChecking(bool on)

@@ -17,6 +17,13 @@
 //   /api/v1/debug-log           {"max_bytes"} bounded tail of debug.log (<= 256 KiB)
 //   /api/v1/kernel-log          {"max_bytes"} kernel-log snapshot
 //
+// Kraken Mount (quer3q/kraken-mount; only talked to over HTTP) answers the
+// same /api/v1 routes on its web port 8097 since 0.3.2 (and on
+// 127.0.0.1:10101, loopback only, since 0.4.1): /api/v1/version names it with
+// "kraken_mount_version" instead of "shadowmount_version". It has no
+// /api/v1/storage, eject or log routes; its free space is in GET /api/state
+// ("drives": mount, total, free, ejectable), read by krakenState().
+//
 // Everything is optional: callers fall back to FTP/klog when the API does not
 // answer (older ShadowMount+, api_enabled=0, api_bind_address=127.0.0.1).
 // Blocking; use from a Qt-started thread (queue worker, QtConcurrent).
@@ -33,10 +40,17 @@
 namespace fw::ps5::smp {
 
 inline constexpr quint16 kDefaultApiPort = 10101;
+// Kraken Mount's web page and API (also its /api/v1 routes).
+inline constexpr quint16 kKrakenWebPort = 8097;
+
+// Which program answered the API.
+enum class Mounter { None, ShadowMountPlus, KrakenMount };
+QString mounterName(Mounter mounter); // "ShadowMount+", "Kraken Mount", ""
 
 struct ApiOptions {
     int connectTimeoutMs = 3000;
     int replyTimeoutMs = 8000;
+    QString service = QStringLiteral("ShadowMount+"); // who the error messages name
 };
 
 struct ApiReply {
@@ -50,13 +64,22 @@ struct ApiReply {
 // is success; anything else is an error naming the API's own message.
 Result<ApiReply> call(const QString& host, quint16 port, const QString& path, const QJsonObject& request = {},
                       const ApiOptions& options = {}, const CancellationToken& token = {});
+// One GET <path> (Kraken Mount's own routes). HTTP 2xx with a JSON object is
+// success; a "status" in it, when there is one, must be 0.
+Result<ApiReply> get(const QString& host, quint16 port, const QString& path, const ApiOptions& options = {},
+                     const CancellationToken& token = {});
 
 struct VersionInfo {
-    QString version;          // "1.7", "1.7beta11"
+    QString version;          // "1.7", "1.7beta11"; Kraken Mount: "0.4.3"
     int apiVersion = 0;
     QStringList capabilities; // "storage_eject", "read_debug_log", "pkg_install", ...
+    Mounter mounter = Mounter::ShadowMountPlus;
     bool has(const QString& capability) const { return capabilities.contains(capability); }
+    QString label() const; // "ShadowMount+ 1.7beta11", "Kraken Mount 0.4.3"
 };
+// The /api/v1/version reply: "shadowmount_version" is ShadowMount+,
+// "kraken_mount_version" Kraken Mount (a leading "v" is dropped).
+Result<VersionInfo> parseVersionReply(const QJsonObject& reply, const QString& service = QStringLiteral("ShadowMount+"));
 Result<VersionInfo> version(const QString& host, quint16 port, const ApiOptions& options = {}, const CancellationToken& token = {});
 
 struct StorageItem {
@@ -99,5 +122,25 @@ Result<QString> kernelLog(const QString& host, quint16 port, int maxBytes = 1310
                           const CancellationToken& token = {});
 
 Result<QJsonObject> settings(const QString& host, quint16 port, const ApiOptions& options = {}, const CancellationToken& token = {});
+
+// ---- Kraken Mount ---------------------------------------------------------------------
+
+// GET /api/state on Kraken Mount's web port: its version and the drives it
+// sees ("drives": [{mount, label, kind, total, free, ejectable}]).
+struct KrakenState {
+    QString version;                 // "0.4.3" (a leading "v" dropped); "" when it did not say
+    std::vector<StorageItem> drives; // mountPoint, totalBytes, availableBytes, ejectable
+};
+// True when `reply` looks like Kraken Mount's /api/state (a version and a
+// game or drive list), so another web server on the port is not taken for it.
+bool isKrakenStateReply(const QJsonObject& reply);
+KrakenState parseKrakenState(const QJsonObject& reply);
+Result<KrakenState> krakenState(const QString& host, quint16 port, const ApiOptions& options = {},
+                                const CancellationToken& token = {});
+
+// The mounted filesystems from whichever mounter answered: ShadowMount+'s
+// /api/v1/storage, Kraken Mount's /api/state drives.
+Result<std::vector<StorageItem>> mounterStorage(const QString& host, quint16 port, Mounter mounter,
+                                                const ApiOptions& options = {}, const CancellationToken& token = {});
 
 } // namespace fw::ps5::smp

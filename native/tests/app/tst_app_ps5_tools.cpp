@@ -9,6 +9,7 @@
 #include "app/pages/ps5/AutoloaderTab.h"
 #include "app/pages/ps5/ConsoleHero.h"
 #include "app/pages/ps5/FakelibTab.h"
+#include "app/pages/ps5/KrakenTab.h"
 #include "app/pages/ps5/ManagerTab.h"
 #include "app/pages/ps5/ShadowMountTab.h"
 #include "app/pages/ps5/TransferPanel.h"
@@ -19,11 +20,13 @@
 #include "connect/ps5/FakePs5.h"
 #include "connect/ps5/Module.h"
 #include "connect/ps5/MountConfig.h"
+#include "engines/ampr/Runtime.h"
 #include "support/TestSupport.h"
 
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QTabBar>
@@ -125,6 +128,81 @@ private slots:
     }
 
     void cleanupTestCase() { m_ctx.reset(); }
+
+    // Kraken Mount: the runtime slot is read and compared, config.toml is
+    // loaded, checked as it is typed and saved (MOCK: the stand-in FTP server).
+    void krakenTabRuntimeAndConfig()
+    {
+        const QString root = fresh(QStringLiteral("kraken-tab"));
+        const QString slot = root + QStringLiteral("/data/krakenmount/ampr/libSceAmpr.sprx");
+        const QString config = root + QStringLiteral("/data/krakenmount/config.toml");
+        QVERIFY(writeBytes(slot, kElf + QByteArray("ampr-emu-ng 0.3.3") + QByteArray(16, '\0')));
+        QVERIFY(writeBytes(config, "inject_ampr = true\n"));
+        FakeFtpServer::Options o;
+        o.root = root;
+        FakeFtpServer srv(o);
+        pages::KrakenTab tab(*m_ctx, fakeConsole(srv.port()));
+        tab.resize(1100, 900);
+        QVERIFY(!tab.isDetected());
+
+        QVERIFY(tab.checkRuntime());
+        QTRY_VERIFY_WITH_TIMEOUT(!tab.isBusy() && tab.lastRuntime().has_value(), 15000);
+        QCOMPARE(tab.lastRuntime()->verdict, integration::SlotRuntime::Verdict::Older);
+        QVERIFY2(tab.runtimeText().contains(QStringLiteral("0.3.3")), qPrintable(tab.runtimeText()));
+
+        QVERIFY(tab.loadConfig());
+        QTRY_VERIFY_WITH_TIMEOUT(!tab.isBusy() && tab.isConfigLoaded(), 15000);
+        QCOMPARE(tab.editor()->toPlainText(), QStringLiteral("inject_ampr = true\n"));
+        tab.editor()->setPlainText(QStringLiteral("inject_ampr = \n"));
+        QVERIFY2(tab.validationText().contains(QStringLiteral("Line 1")), qPrintable(tab.validationText()));
+        tab.editor()->setPlainText(QStringLiteral("inject_ampr = false\n"));
+        QVERIFY2(tab.validationText().contains(QStringLiteral("no problems")), qPrintable(tab.validationText()));
+        QVERIFY(tab.saveConfig());
+        QTRY_VERIFY_WITH_TIMEOUT(!tab.isBusy(), 15000);
+        QCOMPARE(readAll(config), QByteArray("inject_ampr = false\n"));
+
+        if (ampr::loadBundledRuntime().ok()) {
+            QVERIFY(tab.installRuntime());
+            QTRY_VERIFY_WITH_TIMEOUT(!tab.isBusy() && tab.lastRuntime()->verdict == integration::SlotRuntime::Verdict::Bundled, 15000);
+            QCOMPARE(readAll(slot), ampr::loadBundledRuntime().value());
+        }
+    }
+
+    // The service check finds Kraken Mount: the mounter chip, the status line,
+    // the Kraken Mount tab and the Fakelib note say so (MOCK: a Kraken-style API).
+    void mounterChipShowsKrakenMount()
+    {
+        fake::FakeHttpApi kraken(fake::FakeHttpApi::krakenHandler(QStringLiteral("0.4.3")));
+        MainWindow window(*m_ctx);
+        window.resize(1440, 920);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* page = qobject_cast<pages::Ps5ConnectPage*>(window.page(QStringLiteral("ps5")));
+        QVERIFY(page);
+        window.navigate(QStringLiteral("ps5"));
+        // The API port set to the stand-in by hand (so the Kraken port is not tried on this PC).
+        QVERIFY(m_ctx->settings().setValue(ps5::keys::kSmpApiPort, int(kraken.port())).ok());
+        QVERIFY(m_ctx->settings().setValue(ps5::keys::kConsoleIp, QStringLiteral("127.0.0.1")).ok());
+        emit page->hero()->checkServicesRequested();
+        QTRY_COMPARE_WITH_TIMEOUT(page->hero()->chip(QStringLiteral("shadowmount"))->name(), QStringLiteral("Kraken Mount"), 15000);
+        QCOMPARE(page->hero()->chip(QStringLiteral("shadowmount"))->detail(), QStringLiteral("0.4.3"));
+        QVERIFY(page->krakenTab()->isDetected());
+        QVERIFY2(page->krakenTab()->detectionText().contains(QStringLiteral("0.4.3")), qPrintable(page->krakenTab()->detectionText()));
+        QVERIFY(page->fakelibTab()->krakenNoteShown());
+        QVERIFY2(page->statusContext().contains(QStringLiteral("Kraken Mount 0.4.3")), qPrintable(page->statusContext()));
+        emit page->hero()->chipClicked(QStringLiteral("shadowmount"));
+        QCOMPARE(page->currentTool(), QStringLiteral("kraken"));
+
+        // Back to a console where nothing answers: ShadowMount+ again, no note.
+        QVERIFY(fwtest::closeConsoleServices(m_ctx->settings()));
+        emit page->hero()->checkServicesRequested();
+        QTRY_COMPARE_WITH_TIMEOUT(page->hero()->chip(QStringLiteral("shadowmount"))->name(), QStringLiteral("ShadowMount+"), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(!page->krakenTab()->isDetected(), 15000);
+        QVERIFY(!page->fakelibTab()->krakenNoteShown());
+        emit page->hero()->chipClicked(QStringLiteral("shadowmount"));
+        QCOMPARE(page->currentTool(), QStringLiteral("mount"));
+        (void)m_ctx->settings().setValue(ps5::keys::kConsoleIp, QString());
+    }
 
     // A9: work that throws ends the step with an Internal error instead of
     // leaving the tab busy for the rest of the session.
@@ -408,12 +486,12 @@ private slots:
         QStringList titles;
         for (int i = 0; i < tabs->count(); ++i)
             titles << tabs->tabText(i);
-        QCOMPARE(titles, (QStringList{QStringLiteral("Files"), QStringLiteral("Payloads"), QStringLiteral("Logs"), QStringLiteral("ShadowMount+"),
+        QCOMPARE(titles, (QStringList{QStringLiteral("Files"), QStringLiteral("Payloads"), QStringLiteral("Logs"), QStringLiteral("Mounters"),
                                       QStringLiteral("Console tools")}));
         QCOMPARE(page->currentTool(), QStringLiteral("ftp"));
         // Every stable key other pages use still opens its tool (Home: "payloads", "diagnostics"; Backport: "klog").
         const QStringList keys = {QStringLiteral("ftp"), QStringLiteral("manager"), QStringLiteral("payloads"), QStringLiteral("klog"),
-                                  QStringLiteral("smplog"), QStringLiteral("crashdumps"), QStringLiteral("mount"), QStringLiteral("fakelib"),
+                                  QStringLiteral("smplog"), QStringLiteral("crashdumps"), QStringLiteral("mount"), QStringLiteral("fakelib"), QStringLiteral("kraken"),
                                   QStringLiteral("autoloader"), QStringLiteral("ampr"), QStringLiteral("y2jb"), QStringLiteral("install"),
                                   QStringLiteral("diagnostics")};
         for (const QString& key : keys) {
@@ -427,7 +505,7 @@ private slots:
 
         QStringList states = page->demoStates();
         QCOMPARE(states.removeDuplicates(), qsizetype(0));
-        for (const QString& key : {QStringLiteral("manager"), QStringLiteral("fakelib"), QStringLiteral("autoloader"), QStringLiteral("ampr"),
+        for (const QString& key : {QStringLiteral("manager"), QStringLiteral("fakelib"), QStringLiteral("kraken"), QStringLiteral("autoloader"), QStringLiteral("ampr"),
                                    QStringLiteral("mount"), QStringLiteral("smplog"), QStringLiteral("crashdumps"), QStringLiteral("install")}) {
             QVERIFY2(states.contains(key), qPrintable(key));
             page->applyDemoState(key);

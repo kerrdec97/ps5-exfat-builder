@@ -19,7 +19,8 @@ struct ConsoleEndpoint {
     quint16 microMountPort = 9021;   // MicroMount ELF
     quint16 klogPort = 3232;
     quint16 dpiPort = 12800;         // etaHEN Direct Package Installer V2
-    quint16 smpApiPort = 10101;      // ShadowMount+ 1.7 HTTP API
+    quint16 smpApiPort = 10101;      // ShadowMount+ 1.7 HTTP API (or a mounter API set by hand)
+    quint16 krakenApiPort = 0;       // Kraken Mount web port tried after it (8097 from the settings); 0 = none
     int connectTimeoutMs = 10000;
     int idleTimeoutMs = 30000;       // no progress for this long = stalled
     bool passive = true;

@@ -638,7 +638,7 @@ private slots:
             return out;
         };
         const QStringList tools{QStringLiteral("ftp"),        QStringLiteral("manager"), QStringLiteral("payloads"),   QStringLiteral("klog"),
-                                QStringLiteral("smplog"),     QStringLiteral("crashdumps"), QStringLiteral("mount"),  QStringLiteral("fakelib"),
+                                QStringLiteral("smplog"),     QStringLiteral("crashdumps"), QStringLiteral("mount"),  QStringLiteral("fakelib"), QStringLiteral("kraken"),
                                 QStringLiteral("autoloader"), QStringLiteral("ampr"),     QStringLiteral("y2jb"),       QStringLiteral("install"),
                                 QStringLiteral("diagnostics")};
         for (const QString& tool : tools) {
@@ -702,7 +702,8 @@ private slots:
         page.show();
         using State = pages::ConsoleHero::State;
         for (const QString& demo : {QStringLiteral("manager"), QStringLiteral("fakelib"), QStringLiteral("ampr"), QStringLiteral("smplog"),
-                                    QStringLiteral("crashdumps"), QStringLiteral("install"), QStringLiteral("diagnostics"), QStringLiteral("mount")}) {
+                                    QStringLiteral("crashdumps"), QStringLiteral("install"), QStringLiteral("diagnostics"), QStringLiteral("mount"),
+                                    QStringLiteral("kraken")}) {
             page.applyDemoState(demo);
             QVERIFY2(page.hero()->state() == State::Connected, qPrintable(demo));
             QCOMPARE(page.hero()->chip(QStringLiteral("payload"))->detail(), QStringLiteral("9021 · sent"));

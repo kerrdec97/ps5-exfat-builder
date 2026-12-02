@@ -450,7 +450,7 @@ QWidget* sectionHeading(const QString& text, bool first, QWidget* parent)
 
 BuildImagePage::BuildImagePage(AppContext& ctx, JobQueueModel& queueModel, QWidget* parent)
     : JobFormPage(ctx, queueModel, QStringLiteral("build"), FW_TR("Build image"),
-                  FW_TR("Turn a game dump into an exFAT image that ShadowMount+ and PCs can mount."),
+                  FW_TR("Turn a game dump into an exFAT image that ShadowMount+, Kraken Mount and PCs can mount."),
                   FW_TR("Build image"), FW_TR("Image building"), parent)
 {
     setNewJobText(FW_TR("New build"));
@@ -587,9 +587,9 @@ void BuildImagePage::buildFormatCard()
     card->setTitle(FW_TR("Format"), step);
     auto* tiles = new OptionTiles(card);
     m_formatTiles = tiles;
-    tiles->addTile(QStringLiteral("exFAT"), FW_TR("Fastest to build. Mounts with ShadowMount+ and on a PC."),
+    tiles->addTile(QStringLiteral("exFAT"), FW_TR("Fastest to build. Mounts with ShadowMount+ or Kraken Mount, and on a PC."),
                    QStringLiteral("drive"), jobs::kFormatExfat, FW_TR("Popular"));
-    tiles->addTile(QStringLiteral("FFPKG"), FW_TR("UFS2 image (.ffpkg) that ShadowMount+ mounts as it is."),
+    tiles->addTile(QStringLiteral("FFPKG"), FW_TR("UFS2 image (.ffpkg) that ShadowMount+ and Kraken Mount mount as it is."),
                    QStringLiteral("package"), jobs::kFormatFfpkg);
     tiles->addTile(QStringLiteral("PFS"), FW_TR("Compressed .ffpfsc or a plain .ffpfs."),
                    QStringLiteral("compress"), jobs::kFormatFfpfsc);
@@ -1284,9 +1284,9 @@ void BuildImagePage::onFormatChanged()
     m_summaryCard->setVisible(pkg);
     m_saveStep->setText(pkg ? FW_TR("Step 4") : FW_TR("Step 3"));
     if (t == jobs::kFormatExfat)
-        header()->setCaption(FW_TR("Turn a game dump into an exFAT image that ShadowMount+ and PCs can mount."));
+        header()->setCaption(FW_TR("Turn a game dump into an exFAT image that ShadowMount+, Kraken Mount and PCs can mount."));
     else if (t == jobs::kFormatFfpkg)
-        header()->setCaption(FW_TR("Turn a game dump into an FFPKG (UFS2) image that ShadowMount+ mounts as it is."));
+        header()->setCaption(FW_TR("Turn a game dump into an FFPKG (UFS2) image that ShadowMount+ and Kraken Mount mount as it is."));
     else if (t == jobs::kFormatFfpfsc)
         header()->setCaption(FW_TR("Turn a game dump into a PFS image, compressed (.ffpfsc) or not (.ffpfs)."));
     else if (folder)

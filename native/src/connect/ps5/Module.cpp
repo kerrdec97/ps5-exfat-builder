@@ -1013,7 +1013,9 @@ void registerModule(ModuleContext& ctx)
     addPort(s, keys::kDpiPort, QStringLiteral("Services"), QStringLiteral("Package installer port"),
             QStringLiteral("Port of etaHEN's Direct Package Installer V2 (12800; off by default: set DPI_v2=1 in /data/etaHEN/config.ini), used by Y2JB installs."), 12800, order++);
     addPort(s, keys::kSmpApiPort, QStringLiteral("Services"), QStringLiteral("ShadowMount+ API port"),
-            QStringLiteral("Port of the ShadowMount+ 1.7 HTTP API (10101): version, free space, USB eject and logs. Optional; FTP and the kernel log are used when it does not answer."), 10101, order++);
+            QStringLiteral("Port of the ShadowMount+ 1.7 HTTP API (10101): version, free space, USB eject and logs. While it is "
+                           "10101, Kraken Mount's port 8097 is also tried when nothing answers there. Optional; FTP and the "
+                           "kernel log are used when no API answers."), 10101, order++);
     {
         SettingDef d;
         d.key = keys::kConnectTimeout;

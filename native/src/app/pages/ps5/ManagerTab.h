@@ -37,7 +37,8 @@ public:
 private:
     void showGames();
     void showReport();
-    void setStats(int remote, int local, std::optional<qint64> freeBytes, const QString& freeText, qint64 imageBytes);
+    void setStats(int remote, int local, std::optional<qint64> freeBytes, const QString& freeText, qint64 imageBytes,
+                  bool fromMounter = false);
     int selectedGameRow() const; // index into m_rows, or -1
     void updateActions();
     void uploadSelected();

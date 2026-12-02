@@ -1254,8 +1254,8 @@ void ImageToolsPage::rebuildConvertChoices()
         QString title, text, icon, value, tag;
     };
     const QList<Target> all = {
-        {QStringLiteral("exFAT"), FW_TR("Mounts with ShadowMount+, any loader and on a PC."), QStringLiteral("drive"), jobs::kFormatExfat, {}},
-        {QStringLiteral("FFPKG"), FW_TR("UFS2 image. ShadowMount+ mounts it without extracting."), QStringLiteral("package"), jobs::kFormatFfpkg, {}},
+        {QStringLiteral("exFAT"), FW_TR("Mounts with ShadowMount+, Kraken Mount, any loader and on a PC."), QStringLiteral("drive"), jobs::kFormatExfat, {}},
+        {QStringLiteral("FFPKG"), FW_TR("UFS2 image. ShadowMount+ and Kraken Mount mount it without extracting."), QStringLiteral("package"), jobs::kFormatFfpkg, {}},
         {QStringLiteral("FFPFSC"), FW_TR("Compressed PFS image. Saves space; how much depends on the game."), QStringLiteral("compress"), jobs::kFormatFfpfsc, {}},
         {QStringLiteral("FFPFS"), FW_TR("Uncompressed PFS image. Fastest to read."), QStringLiteral("layers"), jobs::kFormatFfpfs, {}},
     };

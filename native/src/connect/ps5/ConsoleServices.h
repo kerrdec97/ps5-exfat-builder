@@ -7,7 +7,9 @@
 //                    etaHEN, zftpd), never re-probed here.
 //   * Kernel log   — TCP connect to the klog port (klogsrv 3232, etaHEN 9081).
 //   * Installer    — TCP connect to etaHEN's DPIv2 port (12800, off by default).
-//   * ShadowMount+ — POST /api/v1/version on its API port (10101, 1.7+).
+//   * Mounter      — POST /api/v1/version on the API port (ShadowMount+ 1.7+,
+//                    10101); when nothing answers there, Kraken Mount's web
+//                    port (8097: its /api/v1 routes, else GET /api/state).
 //
 // The payload loader port is deliberately NOT probed: elfldr treats every
 // connection as an incoming payload, so an empty connection could make it
@@ -37,8 +39,10 @@ struct ServiceState {
 struct ConsoleServices {
     ServiceState klog;
     ServiceState installer;
-    ServiceState shadowMount;
-    std::optional<smp::VersionInfo> smpVersion; // when the API answered
+    ServiceState shadowMount;                   // the mounter's API (ShadowMount+ or Kraken Mount)
+    std::optional<smp::VersionInfo> smpVersion; // when an API answered; its mounter says which
+    quint16 mounterApiPort = 0;                 // the port that answered
+    smp::Mounter mounter() const { return smpVersion ? smpVersion->mounter : smp::Mounter::None; }
 };
 
 struct ServiceProbeOptions {
@@ -46,7 +50,17 @@ struct ServiceProbeOptions {
     bool klog = true;
     bool installer = true;
     bool shadowMount = true;
+    bool kraken = true; // also try Kraken Mount's port (endpoint.krakenApiPort) when the first gives nothing
 };
+
+// Which mounter answers, and on which port (the API port first, then Kraken
+// Mount's when the endpoint names one). why gets the first port's error.
+struct MounterProbe {
+    smp::VersionInfo version;
+    quint16 port = 0;
+};
+std::optional<MounterProbe> probeMounter(const ConsoleEndpoint& endpoint, int connectTimeoutMs = 1500,
+                                         const CancellationToken& token = {}, QString* why = nullptr);
 
 ConsoleServices probeConsoleServices(const ConsoleEndpoint& endpoint, const ServiceProbeOptions& options = {},
                                      const CancellationToken& token = {});

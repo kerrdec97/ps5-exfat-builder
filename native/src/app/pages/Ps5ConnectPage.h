@@ -6,12 +6,13 @@
 //   Files         Browser (FTP file manager + transfer queue) · Games on the console
 //   Payloads      the payload library and where to send it
 //   Logs          Kernel log · ShadowMount+ log · Crash dumps
-//   ShadowMount+  Settings · Fakelib · Autoloader · AMPR index (+ unplug / eject)
+//   Mounters      ShadowMount+ settings · Fakelib · Kraken Mount · Autoloader ·
+//                 AMPR index (+ unplug / eject)
 //   Console tools Y2JB · Install package · Diagnostics
 //
 // Other pages open a tool by its stable key through navigateWith({"tab": key}):
 // files, ftp, manager, payloads, logs, klog, smplog, crashdumps, shadowmount,
-// mount, fakelib, autoloader, ampr, tools, y2jb, install, diagnostics.
+// mount, fakelib, kraken, autoloader, ampr, tools, y2jb, install, diagnostics.
 // Transfers, payloads, installs, Y2JB, Safe to unplug, eject and diagnostics
 // are queue jobs.
 
@@ -52,6 +53,7 @@ class DiagnosticsTab;
 class FakelibTab;
 class FindConsoleButton;
 class InstallTab;
+class KrakenTab;
 class Ps5ManagerTab;
 class ShadowMountTab;
 class SmpLogTab;
@@ -117,6 +119,8 @@ public:
     ConsoleHero* hero() { return m_hero; }
     TransferPanel* transfers() { return m_transfers; }
     ShadowMountTab* shadowMountTab() { return m_smp; }
+    KrakenTab* krakenTab() { return m_kraken; }
+    FakelibTab* fakelibTab() { return m_fakelib; }
     QTabBar* groupBar() { return m_groups; }
     QString currentGroup() const;
     QString currentTool() const; // the stable key of the visible tool
@@ -217,6 +221,8 @@ private:
     bool m_probing = false;
     std::vector<ps5::smp::StorageItem> m_storage;
     QString m_smpVersion;
+    ps5::smp::Mounter m_mounter = ps5::smp::Mounter::None; // who answered the last service check
+    QString m_mounterLabel;                                // "Kraken Mount 0.4.3" (status line)
     QString m_payloadSendId;
     QString m_payloadSendPath; // the payload that job sends
     // ftp
@@ -324,6 +330,7 @@ private:
     SmpLogTab* m_smpLog = nullptr;
     CrashDumpsTab* m_crash = nullptr;
     InstallTab* m_installTab = nullptr;
+    KrakenTab* m_kraken = nullptr;
 };
 
 } // namespace fw::pages

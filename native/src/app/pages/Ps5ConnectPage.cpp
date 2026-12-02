@@ -9,6 +9,7 @@
 #include "app/pages/ps5/DiagnosticsTab.h"
 #include "app/pages/ps5/FakelibTab.h"
 #include "app/pages/ps5/FindConsole.h"
+#include "app/pages/ps5/KrakenTab.h"
 #include "app/pages/ps5/ManagerTab.h"
 #include "app/pages/ps5/ShadowMountTab.h"
 #include "app/pages/ps5/ToolStack.h"
@@ -307,7 +308,7 @@ QString youtubeHelp(const QString& firmware)
 
 Ps5ConnectPage::Ps5ConnectPage(AppContext& ctx, JobQueueModel& queueModel, PayloadStore& payloads, QWidget* parent)
     : Page(ctx, QStringLiteral("ps5"), FW_TR("PS5 connect"),
-           FW_TR("Your console's files, payloads, logs and ShadowMount+ in one place."), parent),
+           FW_TR("Your console's files, payloads, logs and mounter (ShadowMount+ or Kraken Mount) in one place."), parent),
       m_payloads(payloads)
 {
     Q_UNUSED(queueModel);
@@ -356,7 +357,9 @@ Ps5ConnectPage::Ps5ConnectPage(AppContext& ctx, JobQueueModel& queueModel, Paylo
         static const QHash<QString, QString> target = {{QStringLiteral("ftp"), QStringLiteral("ftp")}, {QStringLiteral("klog"), QStringLiteral("klog")},
                                                        {QStringLiteral("payload"), QStringLiteral("payloads")}, {QStringLiteral("shadowmount"), QStringLiteral("mount")},
                                                        {QStringLiteral("installer"), QStringLiteral("install")}};
-        showTool(target.value(key, QStringLiteral("ftp")));
+        // The mounter chip opens the tools of the mounter that answered.
+        showTool(key == u"shadowmount" && m_mounter == ps5::smp::Mounter::KrakenMount ? QStringLiteral("kraken")
+                                                                                      : target.value(key, QStringLiteral("ftp")));
     });
     connect(m_hero, &ConsoleHero::checkServicesRequested, this, &Ps5ConnectPage::checkServices);
     // One gradient button per view: the card's Connect until a console is
@@ -393,10 +396,11 @@ Ps5ConnectPage::Ps5ConnectPage(AppContext& ctx, JobQueueModel& queueModel, Paylo
     m_smpLog = new SmpLogTab(ctx, endpointFn, this);
     m_crash = new CrashDumpsTab(ctx, endpointFn, this);
     m_installTab = new InstallTab(ctx, endpointFn, this);
+    m_kraken = new KrakenTab(ctx, endpointFn, this);
     m_diagnostics = new DiagnosticsTab(ctx, {[this] { return host(); }, [this] { return ftpPort(); }, [this] { return m_remoteDir; }}, this);
     for (ConsoleToolTab* tool : {static_cast<ConsoleToolTab*>(m_manager), static_cast<ConsoleToolTab*>(m_fakelib), static_cast<ConsoleToolTab*>(m_autoloader),
                                  static_cast<ConsoleToolTab*>(m_ampr), static_cast<ConsoleToolTab*>(m_smp), static_cast<ConsoleToolTab*>(m_smpLog),
-                                 static_cast<ConsoleToolTab*>(m_crash), static_cast<ConsoleToolTab*>(m_installTab)})
+                                 static_cast<ConsoleToolTab*>(m_crash), static_cast<ConsoleToolTab*>(m_installTab), static_cast<ConsoleToolTab*>(m_kraken)})
         connect(tool, &ConsoleToolTab::toastRequested, this, &Page::toastRequested);
 
     addGroup(QStringLiteral("files"), FW_TR("Files"), QStringLiteral("folder_tree"),
@@ -408,9 +412,11 @@ Ps5ConnectPage::Ps5ConnectPage(AppContext& ctx, JobQueueModel& queueModel, Paylo
              {{QStringLiteral("klog"), FW_TR("Kernel log"), QStringLiteral("klog"), buildKlog(this)},
               {QStringLiteral("smplog"), FW_TR("ShadowMount+ log"), QStringLiteral("file_text"), m_smpLog},
               {QStringLiteral("crashdumps"), FW_TR("Crash dumps"), QStringLiteral("bug"), m_crash}});
-    addGroup(QStringLiteral("shadowmount"), QStringLiteral("ShadowMount+"), QStringLiteral("layers"),
-             {{QStringLiteral("mount"), FW_TR("Settings"), QStringLiteral("sliders"), m_smp},
+    // ShadowMount+ or Kraken Mount: the ShadowMount+-only tools say so in their names.
+    addGroup(QStringLiteral("shadowmount"), FW_TR("Mounters"), QStringLiteral("layers"),
+             {{QStringLiteral("mount"), FW_TR("ShadowMount+ settings"), QStringLiteral("sliders"), m_smp},
               {QStringLiteral("fakelib"), QStringLiteral("Fakelib"), QStringLiteral("layers_2"), m_fakelib},
+              {QStringLiteral("kraken"), QStringLiteral("Kraken Mount"), QStringLiteral("package"), m_kraken},
               {QStringLiteral("autoloader"), FW_TR("Autoloader"), QStringLiteral("list"), m_autoloader},
               {QStringLiteral("ampr"), FW_TR("AMPR index"), QStringLiteral("hash"), m_ampr}});
     addGroup(QStringLiteral("tools"), FW_TR("Console tools"), QStringLiteral("wrench"),
@@ -452,7 +458,7 @@ Ps5ConnectPage::Ps5ConnectPage(AppContext& ctx, JobQueueModel& queueModel, Paylo
             m_payloads.markSent(m_payloadSendPath);
     });
     connect(m_smp, &ShadowMountTab::loaded, this, [this] {
-        if (!m_smp->loadedValues().isEmpty() && m_smpVersion.isEmpty())
+        if (!m_smp->loadedValues().isEmpty() && m_smpVersion.isEmpty() && m_mounter != ps5::smp::Mounter::KrakenMount)
             m_hero->setChip(QStringLiteral("shadowmount"), Tone::Ok, FW_TR("config loaded"));
     });
     rebuildPayloads();
@@ -650,7 +656,7 @@ void Ps5ConnectPage::checkServices()
         if (s.smpVersion) {
             ps5::smp::ApiOptions api;
             api.connectTimeoutMs = 1500;
-            if (auto st = ps5::smp::storage(ep.host, ep.smpApiPort, api); st.ok())
+            if (auto st = ps5::smp::mounterStorage(ep.host, s.mounterApiPort, s.mounter(), api); st.ok())
                 storage = st.value();
         }
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, s, storage] {
@@ -672,17 +678,37 @@ void Ps5ConnectPage::showServices(const ps5::ConsoleServices& s)
     m_hero->setChip(QStringLiteral("installer"), s.installer.reachable ? Tone::Ok : Tone::Neutral, QString::number(ep.dpiPort),
                     s.installer.reachable ? FW_TR("etaHEN's Direct Package Installer V2 answers.")
                                           : FW_TR("Off by default: set DPI_v2=1 in /data/etaHEN/config.ini."));
-    if (s.smpVersion) {
+    m_mounter = s.mounter();
+    m_mounterLabel = s.smpVersion ? s.smpVersion->label() : QString();
+    if (m_mounter == ps5::smp::Mounter::KrakenMount) {
+        // Kraken Mount answers the ShadowMount+ routes it shares; the ShadowMount+ tools keep their own state.
+        m_smpVersion.clear();
+        m_hero->setChipName(QStringLiteral("shadowmount"), QStringLiteral("Kraken Mount"));
+        const QString caps = s.smpVersion->capabilities.join(QStringLiteral(", "));
+        m_hero->setChip(QStringLiteral("shadowmount"), Tone::Ok, s.smpVersion->version.isEmpty() ? FW_TR("running") : s.smpVersion->version,
+                        caps.isEmpty() ? FW_TR("Web page and API on port %1.").arg(s.mounterApiPort)
+                                       : FW_TR("Web page and API on port %1: %2").arg(s.mounterApiPort).arg(caps));
+        m_kraken->setDetected(s.smpVersion->version, s.mounterApiPort);
+    } else if (s.smpVersion) {
         m_smpVersion = s.smpVersion->version;
+        m_hero->setChipName(QStringLiteral("shadowmount"), QStringLiteral("ShadowMount+"));
         m_hero->setChip(QStringLiteral("shadowmount"), Tone::Ok, m_smpVersion,
-                        FW_TR("HTTP API on port %1: %2").arg(ep.smpApiPort).arg(s.smpVersion->capabilities.join(QStringLiteral(", "))));
+                        FW_TR("HTTP API on port %1: %2").arg(s.mounterApiPort).arg(s.smpVersion->capabilities.join(QStringLiteral(", "))));
         m_smp->setApiVersion(m_smpVersion);
+        m_kraken->setDetected({}, 0);
     } else {
         m_smpVersion.clear();
+        m_hero->setChipName(QStringLiteral("shadowmount"), QStringLiteral("ShadowMount+"));
         m_hero->setChip(QStringLiteral("shadowmount"), Tone::Neutral, FW_TR("no API"),
-                        FW_TR("The ShadowMount+ 1.7 API did not answer on port %1. Older versions and api_enabled=0 have none; the tools use FTP then.").arg(ep.smpApiPort));
+                        ep.krakenApiPort != 0
+                            ? FW_TR("Neither the ShadowMount+ 1.7 API (port %1) nor Kraken Mount (port %2) answered. Older versions "
+                                    "and api_enabled=0 have none; the tools use FTP then.").arg(ep.smpApiPort).arg(ep.krakenApiPort)
+                            : FW_TR("The ShadowMount+ 1.7 API did not answer on port %1. Older versions and api_enabled=0 have none; the tools use FTP then.").arg(ep.smpApiPort));
+        m_kraken->setDetected({}, 0);
     }
+    m_fakelib->setMounter(m_mounter);
     updateFooter();
+    emit statusContextChanged();
 }
 
 void Ps5ConnectPage::updatePayloadChip()
@@ -927,6 +953,7 @@ void Ps5ConnectPage::rebuildPlaces()
         {"hard_drive", FW_TR("Extended storage"), QStringLiteral("/mnt/ext0")},
         {"hard_drive", QStringLiteral("M.2 SSD"), QStringLiteral("/mnt/ext1")},
         {"layers", QStringLiteral("ShadowMount+"), QStringLiteral("/data/shadowmount")},
+        {"package", QStringLiteral("Kraken Mount"), QStringLiteral("/data/krakenmount")},
         {"folder", QStringLiteral("etaHEN"), QStringLiteral("/data/etaHEN")},
         {"database", FW_TR("Internal data"), QStringLiteral("/data")},
         {"folder_tree", FW_TR("Root"), QStringLiteral("/")},
@@ -2561,6 +2588,8 @@ QString Ps5ConnectPage::statusContext() const
         return FW_TR("No console address");
     QStringList parts;
     parts << (m_session->isConnected() ? FW_TR("Connected to %1 · FTP %2").arg(browserHost()).arg(browserPort()) : QStringLiteral("%1 · FTP %2").arg(host()).arg(ftpPort()));
+    if (!m_mounterLabel.isEmpty())
+        parts << m_mounterLabel; // "Kraken Mount 0.4.3", "ShadowMount+ 1.7beta11"
     if (m_klogClient)
         parts << FW_TR("Kernel log: %1 lines").arg(formatCount(m_klog->rowCount()));
     return parts.join(QStringLiteral(" · "));
@@ -2569,7 +2598,7 @@ QString Ps5ConnectPage::statusContext() const
 QStringList Ps5ConnectPage::demoStates() const
 {
     return {QStringLiteral("ftp"),       QStringLiteral("manager"),     QStringLiteral("payloads"), QStringLiteral("klog"),
-            QStringLiteral("smplog"),    QStringLiteral("crashdumps"),  QStringLiteral("mount"),    QStringLiteral("fakelib"),
+            QStringLiteral("smplog"),    QStringLiteral("crashdumps"),  QStringLiteral("mount"),    QStringLiteral("fakelib"),  QStringLiteral("kraken"),
             QStringLiteral("autoloader"), QStringLiteral("ampr"),       QStringLiteral("y2jb"),     QStringLiteral("install"),
             QStringLiteral("diagnostics"), QStringLiteral("find")};
 }
@@ -2702,6 +2731,12 @@ void Ps5ConnectPage::applyDemoState(const QString& name)
                                             QStringLiteral("install"),    QStringLiteral("diagnostics")};
     if (fromConsole.contains(name))
         exampleConsole();
+    if (name == QLatin1String("kraken")) {
+        // A console that runs Kraken Mount instead of ShadowMount+.
+        exampleConsole();
+        m_hero->setChipName(QStringLiteral("shadowmount"), QStringLiteral("Kraken Mount"));
+        m_hero->setChip(QStringLiteral("shadowmount"), Tone::Ok, QStringLiteral("0.4.3"));
+    }
     if (name == QLatin1String("klog") && m_klog->rowCount() == 0) {
         // Specimen lines so the viewer's tags are visible in the evidence.
         for (const QString& t : {QStringLiteral("[KERNEL] sceKernelLoadStartModule: libSceNpTrophy2.sprx"), QStringLiteral("[SHUTDOWN] requested by STOP file /data/shadowmount/STOP"),
@@ -2740,6 +2775,8 @@ void Ps5ConnectPage::clearDemoState()
         rebuildBreadcrumb();
     }
     applyConnectionState(m_session->state(), {});
+    m_hero->setChipName(QStringLiteral("shadowmount"), m_mounter == ps5::smp::Mounter::KrakenMount ? QStringLiteral("Kraken Mount")
+                                                                                                  : QStringLiteral("ShadowMount+"));
     for (const char* k : {"klog", "shadowmount", "installer"})
         m_hero->setChip(QLatin1String(k), Tone::Neutral, QStringLiteral("—"));
     updatePayloadChip();
