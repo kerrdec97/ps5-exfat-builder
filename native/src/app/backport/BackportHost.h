@@ -2,9 +2,10 @@
 
 // Host side of the bundled PS5 Backport engine (the owner's PS5 Backport GUI,
 // run as `<engine> --worker job.json`). Which release is bundled is chosen in
-// cmake/BackportEngine.cmake: the 0.3.5-test5 testing build by default (it has
-// Windows, Linux and macOS builds of the same engine); on Windows also
-// 0.3.5-test4 or 0.3.4 with -DFW_BACKPORT_ENGINE_VERSION=<version>.
+// cmake/BackportEngine.cmake: the 0.3.5-test7 testing build by default (it has
+// Windows, Linux and macOS builds of the same engine), or 0.3.5-test5 (the same
+// platforms); on Windows also 0.3.5-test4 or 0.3.4 with
+// -DFW_BACKPORT_ENGINE_VERSION=<version>.
 //
 // The Backport page replaces that program's window; every build, rebuild,
 // switch and restore runs in the owner's worker exactly as in the original
@@ -58,10 +59,10 @@ namespace fw::bp {
 // One source for the engine version: cmake/BackportEngine.cmake
 // (FW_BACKPORT_ENGINE_VERSION; the fallbacks are its default).
 #ifndef FW_BACKPORT_ENGINE_VERSION_STR
-#define FW_BACKPORT_ENGINE_VERSION_STR "0.3.5-test5"
+#define FW_BACKPORT_ENGINE_VERSION_STR "0.3.5-test7"
 #endif
 #ifndef FW_BACKPORT_ENGINE_REVISION_STR
-#define FW_BACKPORT_ENGINE_REVISION_STR "3e08eda5-19422409a6"
+#define FW_BACKPORT_ENGINE_REVISION_STR "3e08eda5-69525da297"
 #endif
 #ifndef FW_BACKPORT_ENGINE_TESTING
 #define FW_BACKPORT_ENGINE_TESTING 1

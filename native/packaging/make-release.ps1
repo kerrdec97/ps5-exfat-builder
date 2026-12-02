@@ -44,7 +44,7 @@ param(
     [string]$BuildDir = '',
     [string]$OutDir = '',
     [string[]]$Extra = @(),
-    # The bundled PS5 Backport engine (PS5BackportGUI-0.3.4.exe, hash-pinned in
+    # The bundled PS5 Backport engine (PS5BackportGUI-0.3.5-test7.exe, hash-pinned in
     # native\cmake\BackportEngine.cmake). Empty: CMake downloads the official
     # release and checks its SHA-256.
     [string]$BackportEngine = '',
