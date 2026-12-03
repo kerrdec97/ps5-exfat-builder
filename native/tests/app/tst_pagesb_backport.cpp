@@ -1440,6 +1440,23 @@ private slots:
         QVERIFY(activity().contains(QStringLiteral("Crash explained: The game called a system function that this firmware does not have.")));
     }
 
+    // Backups & support › Report a problem: the bug report form's values are
+    // percent-encoded, so "FW 4.00+" keeps its '+' (QUrlQuery left it bare
+    // and GitHub read it as a space). MOCK.
+    void bugReportKeepsThePlusSign()
+    {
+        pages::BackportPage* p = page();
+        QVERIFY(p);
+        const QUrl url = p->bugReportUrl();
+        QCOMPARE(url.host(), QStringLiteral("github.com"));
+        const QString encoded = url.toString(QUrl::FullyEncoded);
+        QVERIFY2(encoded.contains(QStringLiteral(".00%2B")), qPrintable(encoded));
+        QVERIFY2(!encoded.contains(QStringLiteral(".00+")), qPrintable(encoded));
+        const QUrlQuery q(url);
+        QCOMPARE(q.queryItemValue(QStringLiteral("template")), QStringLiteral("bug_report.yml"));
+        QVERIFY(q.queryItemValue(QStringLiteral("sdk"), QUrl::FullyDecoded).contains(QStringLiteral(".00+)")));
+    }
+
     // 0.3.5-test8 "Report a test result…": the GitHub Test result form with
     // the game, the engine and the options its build was made with, every
     // value encoded ('+' too), no path; opened from the game's menu. MOCK.

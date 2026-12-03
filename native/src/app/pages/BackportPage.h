@@ -236,6 +236,8 @@ public:
     // A GitHub "new issue" link with these fields, each value fully encoded
     // (a '+' as %2B: GitHub reads a bare '+' as a space).
     static QUrl issueFormUrl(const QList<QPair<QString, QString>>& fields);
+    // Backups & support › Report a problem: the bug report form, filled in.
+    QUrl bugReportUrl() const;
 
     // What the user chose for one package in the Add DLC dialog.
     struct DlcChoice {
