@@ -1309,8 +1309,13 @@ private slots:
     {
         if (!pages::BackportPage::engineHasTest8Tools())
             QSKIP("the bundled engine has no smplus job (0.3.5-test8 and later)");
-        const QJsonObject job = pages::BackportPage::smplusJob(QStringLiteral("E:/out/a.zip"), QString(), QStringLiteral("PPSA1"), QStringLiteral("T"));
-        QCOMPARE(job.value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(QStringLiteral("E:/out")));
+#ifdef Q_OS_WIN
+        const QString outDir = QStringLiteral("E:/out");
+#else
+        const QString outDir = QStringLiteral("/media/e/out");
+#endif
+        const QJsonObject job = pages::BackportPage::smplusJob(outDir + QStringLiteral("/a.zip"), QString(), QStringLiteral("PPSA1"), QStringLiteral("T"));
+        QCOMPARE(job.value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(outDir)); // beside the ZIP
         QVERIFY(listed());
         pages::BackportRow* row = rowOf(QStringLiteral("PPSA10002"));
         QVERIFY(row);
