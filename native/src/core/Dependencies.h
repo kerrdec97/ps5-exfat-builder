@@ -4,8 +4,9 @@
 //
 // Every external tool or runtime the app can use registers a probe. Probes run
 // off the UI thread and report what was found, where, which version, and what
-// the user can do about it. Nothing is downloaded or bundled: Sony tools are
-// always user-supplied.
+// the user can do about it. A probe never downloads anything: Sony tools are
+// always user-supplied, and the one download the app offers (Wine on a Mac)
+// is a job the user starts from the probe's fixJob.
 
 #include <QJsonObject>
 #include <QMetaType>
@@ -35,6 +36,10 @@ struct DependencyInfo {
     QString howToFix;    // user-facing next step
     bool required = false; // required for the app to start (none are today)
     QString settingKey;  // the setting that holds its path, if any
+    // A job the app can queue to fix it (macOS: "tools.wine.download") and
+    // the button that offers it ("Download Wine (about 64 MB)"); empty: none.
+    QString fixJob;
+    QString fixJobLabel;
 
     QJsonObject toJson() const;
 };

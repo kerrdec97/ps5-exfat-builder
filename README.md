@@ -110,8 +110,10 @@ Found a security problem? Please report it privately ([SECURITY.md](SECURITY.md)
 * **Windows** 10 1809+ or 11, 64-bit.
 * **Linux**, 64-bit x86: Ubuntu 22.04 or a distribution of the same age or
   newer, X11 or Wayland. FPKG packages need your distribution's `wine`.
-* **macOS** 13.3 or later, Apple Silicon or Intel. On Apple Silicon, FPKG
-  packages need Rosetta 2 (macOS offers to install it).
+* **macOS** 13.3 or later, Apple Silicon or Intel. FPKG packages run through
+  Wine, which the app downloads once when you first need it (about 64 MB,
+  checked before use). On Apple Silicon they need Rosetta 2 (macOS offers to
+  install it).
 * Optional: your own **Sony Publishing Tools** (`prospero-pub-cmd.exe`) for
   FPKG packages (backport updates need a verified SDK Fix release). Nothing
   from Sony is included or downloaded.
@@ -159,6 +161,12 @@ This app stands on the work of these people and projects — thank you.
 | DLC package builder | Lapy | — |
 | fpkg-cli (PSVIETHOA FPKG Builder) | PSVIETHOA — Nguyễn Thanh Sơn, Ngô Phi Phương | [thanhsondev/PSVIETHOA-FPKG-Builder](https://github.com/thanhsondev/PSVIETHOA-FPKG-Builder) |
 | LibProsperoPkg (the engine behind fpkg-cli) | drakmor | [drakmor/LibProsperoPkg](https://github.com/drakmor/LibProsperoPkg) |
+
+**Downloaded by the app on a Mac, once, when FPKG packages need it**
+
+| What | By | Where |
+|---|---|---|
+| Wine 11.17 for macOS (LGPL 2.1), unmodified builds as trimmed by PSVIETHOA FPKG Builder | The Wine project; Gcenx (macOS builds); PSVIETHOA | [winehq.org](https://www.winehq.org), source [gitlab.winehq.org/wine/wine](https://gitlab.winehq.org/wine/wine), [Gcenx/macOS_Wine_builds](https://github.com/Gcenx/macOS_Wine_builds) |
 
 **Code ported or formats followed**
 

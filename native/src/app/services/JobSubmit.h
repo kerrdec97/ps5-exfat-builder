@@ -85,6 +85,9 @@
 //   Updates        update.check     {apiUrl?}            → details = ReleaseInfo (+ newer, upToDate, canDownload, note)
 //                  update.download  {release: <details>} → outputs[0] = the verified program file, left in the
 //                                   cache folder (details + file, sha256); nothing starts or replaces it
+//   Wine (macOS)   tools.wine.download     {} → outputs[0] = <local data>/wine/<version> (engines/fpkg/
+//                                          WineDownload.h: the pinned file, size and SHA-256 checked, unpacked,
+//                                          marked complete; refused off macOS and while FW_OFFLINE is set)
 //   Tools          tools.languages.scan    {folder, batch}
 //                  tools.languages.strip   {gameRoot, remove: [..], backupFolder?}
 //                  tools.languages.restore {backupZip, gameRoot}
@@ -162,6 +165,11 @@ Result<QString> submitPayload(AppContext& ctx, const QString& host, int port, co
 // `apiUrl`: empty = GitHub (the job refuses any other address outside tests).
 Result<QString> submitUpdateCheck(AppContext& ctx, const QString& apiUrl = {});
 Result<QString> submitUpdateDownload(AppContext& ctx, const QJsonObject& release);
+// tools.wine.download (macOS: engines/fpkg/WineDownload.h), the fixJob of the
+// Wine and Publishing Tools rows. One at a time: a download already in the
+// queue is returned instead of a second one. When it succeeds the tools are
+// checked again, so those rows (and the Build page) turn ready without a restart.
+Result<QString> submitWineDownload(AppContext& ctx);
 Result<QString> submitLanguageScan(AppContext& ctx, const QString& folder, bool batch);
 Result<QString> submitLanguageStrip(AppContext& ctx, const QString& gameRoot, const QStringList& remove,
                                     const QString& backupFolder);

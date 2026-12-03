@@ -2,6 +2,7 @@
 
 #include "core/Paths.h"
 #include "core/Tr.h"
+#include "engines/fpkg/WineDownload.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -171,8 +172,32 @@ QStringList bundledWineCandidates(const QString& toolBinDir)
     return unique(c);
 }
 
+namespace {
+QMutex& candidatesMutex()
+{
+    static QMutex m;
+    return m;
+}
+std::optional<QStringList>& candidatesOverride()
+{
+    static std::optional<QStringList> c;
+    return c;
+}
+} // namespace
+
+void setSystemWineCandidatesForTests(const std::optional<QStringList>& candidates)
+{
+    QMutexLocker lock(&candidatesMutex());
+    candidatesOverride() = candidates;
+}
+
 QStringList defaultSystemWineCandidates()
 {
+    {
+        QMutexLocker lock(&candidatesMutex());
+        if (candidatesOverride())
+            return *candidatesOverride();
+    }
 #if defined(Q_OS_MACOS)
     return {QStringLiteral("/Applications/Wine Stable.app/Contents/Resources/wine/bin/wine"),
             QStringLiteral("/Applications/Wine Devel.app/Contents/Resources/wine/bin/wine"),
@@ -252,6 +277,12 @@ WineHost locateWine(const WineSearch& search, const QString& prefix)
                 break;
             }
     if (h.wine.isEmpty())
+        for (const QString& c : search.downloaded)
+            if (isProgram(c)) {
+                found(c, QStringLiteral("downloaded"));
+                break;
+            }
+    if (h.wine.isEmpty())
         for (const QString& c : search.system)
             if (isProgram(c)) {
                 found(c, QStringLiteral("system"));
@@ -263,6 +294,14 @@ WineHost locateWine(const WineSearch& search, const QString& prefix)
                 found(p, QStringLiteral("PATH"));
                 break;
             }
+    if (h.wine.isEmpty() && search.downloadOffered) {
+        h.downloadOffered = true;
+        note(h.problems, h.shownProblems,
+             FW_TR_NOOP("Wine is not downloaded yet. Sony's Publishing Tools are Windows programs: download Wine once "
+                        "(about %1 MB) in Settings > Tools, or choose your own wine program there."),
+             wineDownloadMegabytes());
+        return h;
+    }
     if (h.wine.isEmpty()) {
         note(h.problems, h.shownProblems,
              FW_TR_NOOP("Wine was not found. Sony's Publishing Tools are Windows programs: install Wine (Linux: "
@@ -286,6 +325,11 @@ WineHost locateWineFor(const QString& toolBinDir, const QString& configured)
     s.configured = configured;
     s.envValue = qEnvironmentVariable(kWineEnvVar.toLatin1().constData());
     s.bundled = bundledWineCandidates(toolBinDir);
+    if (winePolicy() == WinePolicy::Download) {
+        if (const QString downloaded = downloadedWineProgram(); !downloaded.isEmpty())
+            s.downloaded << downloaded;
+        s.downloadOffered = true;
+    }
     s.system = defaultSystemWineCandidates();
     return locateWine(s);
 }

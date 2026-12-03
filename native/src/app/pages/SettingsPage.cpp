@@ -2,6 +2,7 @@
 
 #include "app/AppContext.h"
 #include "app/backport/BackportHost.h"
+#include "app/services/JobSubmit.h"
 #include "app/services/Language.h"
 #include "app/services/PortableMode.h"
 #include "app/ui/Components.h"
@@ -722,6 +723,7 @@ void SettingsPage::buildSection(const QString& section)
         connect(m_deps, &DependencyList::fixRequested, this, [this](const QString&, const QString& how, const QString& settingKey) {
             navigateWith({{QStringLiteral("key"), settingKey}, {QStringLiteral("howToFix"), how}});
         });
+        connect(m_deps, &DependencyList::fixJobRequested, this, &SettingsPage::startFixJob);
         m_deps->refresh();
         m_cardsLayout->insertWidget(0, card);
     } else if (!depIds.isEmpty()) {
@@ -737,6 +739,7 @@ void SettingsPage::buildSection(const QString& section)
         connect(list, &DependencyList::fixRequested, this, [this](const QString&, const QString& how, const QString& settingKey) {
             navigateWith({{QStringLiteral("section"), QStringLiteral("Tools")}, {QStringLiteral("key"), settingKey}, {QStringLiteral("howToFix"), how}});
         }, Qt::QueuedConnection);
+        connect(list, &DependencyList::fixJobRequested, this, &SettingsPage::startFixJob);
         m_cardsLayout->addWidget(card);
     }
     if (!advanced.empty()) {
@@ -1203,6 +1206,21 @@ void SettingsPage::refreshRow(const QString& key)
     row->editor()->setValue(m_ctx.settings().value(key));
     if (m_errors.contains(key))
         row->setMessage(refusalText(m_errors.value(key)), Tone::Err);
+}
+
+void SettingsPage::startFixJob(const QString& id, const QString& kind)
+{
+    Q_UNUSED(id);
+    if (kind != QLatin1String("tools.wine.download"))
+        return; // the only job a tool row offers
+    auto r = jobs::submitWineDownload(m_ctx);
+    if (!r.ok()) {
+        emit toastRequested(Tone::Err, FW_TR("Download not started"), i18n::translate(r.error().message));
+        return;
+    }
+    emit toastRequested(Tone::Info, FW_TR("Downloading Wine"),
+                        FW_TR("Once, from this project's GitHub release, and checked before use. The Wine row turns ready "
+                              "when it is done; you can keep working."));
 }
 
 void SettingsPage::refreshDependencyStates()

@@ -12,6 +12,9 @@
 // when the checksum is missing. The verified file stays in the cache folder:
 // this module never starts it and never replaces the running program.
 
+#include "core/Cancellation.h"
+#include "core/Progress.h"
+#include "core/Result.h"
 #include "jobs/Module.h"
 
 #include <QJsonObject>
@@ -64,6 +67,22 @@ QString findChecksum(const QByteArray& sums, const QString& fileName);
 // Tests only: also accept http://127.0.0.1 addresses, so a local server can
 // stand in for GitHub. Off by default.
 void setLoopbackAllowedForTests(bool allowed);
+
+// One file of a release of this repository whose size and SHA-256 the caller
+// pins (the Wine a Mac downloads, engines/fpkg/WineDownload.h): fetched from
+// GitHub's own hosts only (the update download's address rules) into
+// `destination` through a PartFile, never more bytes than `size`, then its
+// size and SHA-256 checked on the file as it is on disk. Nothing is left under
+// either name when a check fails or the token is cancelled. The caller
+// declares the phases; `downloadPhase` gets the bytes and `verifyPhase` the
+// hashing (-1: none).
+struct PinnedAsset {
+    QString url;
+    qint64 size = 0;
+    QString sha256; // hex, either case
+};
+Status downloadPinnedAsset(const PinnedAsset& asset, const QString& destination, const CancellationToken& token,
+                           ProgressReporter* progress = nullptr, int downloadPhase = -1, int verifyPhase = -1);
 
 // Job kinds:
 //   update.check     params {apiUrl?}                 → outcome.details = ReleaseInfo JSON

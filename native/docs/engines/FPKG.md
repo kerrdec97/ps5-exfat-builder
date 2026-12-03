@@ -36,6 +36,7 @@ formats (GP5, scenario and `param.json`) are checked against goldens written by 
 | `FpkgBuilder.h/.cpp` | requests (job JSON), `planBuild()` (pure: reads the dump, runs nothing, writes nothing), `runBuild/Addon/Verify/Extract`, output-conflict policy, same-package lock |
 | `Jobs.h/.cpp` | `fw::Job` adapters |
 | `WineHost.h/.cpp` | Linux and macOS: Wine search, the app's prefix, Z: paths, the wrapped command line, `wineserver -k` on cancel, Rosetta 2 check |
+| `WineDownload.h/.cpp` | macOS: the pinned Wine download (`tools.wine.download`), where the copy lives, when it counts as complete, `winePolicy()` |
 
 `CMakeLists.txt` now depends on `fw_engine_general` only (it used to name `fw_engine_gameinfo`; the engine reads
 `param.json` itself and depends on no other feature module).
@@ -132,8 +133,11 @@ control on the running job).
   attaches the Wine to the toolchain; `ToolRunOptions::wine` / `runToolProcess()` (prospero-dds2png) use it. Search
   order: `fpkg.wineExecutable` (the program, its folder, a Wine folder or `.app`; a configured place without Wine is
   an error), `FW_WINE`, `wine/bin/wine` in the toolkit folder and four folders above it (PSVIETHOA's `.app` keeps one
-  in `Contents/Resources/wine`) and in the app's resource folder, the usual install folders
-  (`defaultSystemWineCandidates()`), then `wine` / `wine64` on PATH. The app's own prefix `<local data>/wine-prefix`
+  in `Contents/Resources/wine`) and in the app's resource folder, on macOS the copy the app downloaded
+  (`<local data>/wine/11.17`, only once complete: `WineDownload.h`), the usual install folders
+  (`defaultSystemWineCandidates()`), then `wine` / `wine64` on PATH. A Mac without any Wine is offered the
+  download (job `tools.wine.download`, probes' `fixJob`; `native/docs/PLATFORMS.md` "Wine on a Mac"); Linux is told
+  to install the distribution's `wine`. The app's own prefix `<local data>/wine-prefix`
   is created once (`wine wineboot.exe --init`, then `wineserver -w`; ready when `system.reg` exists), one creation at
   a time. Every run: `WINEPREFIX`, `WINEDEBUG=-all`, `WINEDLLOVERRIDES=mscoree,mshtml=;winemenubuilder.exe=d`; every
   absolute argument, `TEMP`/`TMP` and every GP5 `src_path` in Z: form (`toWinePath()`, symlinks kept; the ASCII links
@@ -285,5 +289,10 @@ control on the running job).
   failed and a cancelled prefix creation, `wineserver -k` only when idle; off Windows also the search order, the
   setting and probes, PSVIETHOA layouts, and build / cancel / failure-line runs through the fake wine (a source with
   a space and non-ASCII characters reached through a symlink; GP5 `src_path` values in Z: form).
+* `tst_wine_download` — the Mac's Wine download (MOCK, a local HTTP server and a 7z the test makes): the pin, a
+  downloaded copy counted only when complete, the search order (off Windows), the offer only where the policy
+  downloads, the job's success (links and execute bits kept off Windows), wrong checksum, too long an answer,
+  cancel, a good copy never replaced, an incomplete one replaced, FW_OFFLINE and other systems refused, and the link
+  rules of `extractProgramArchive()`. `tests/app/tst_wine_download_ui` covers the button and the re-check.
 * `extra.cmake` builds `fw_fake_pubcmd` and `fw_fake_wine` and passes their paths as `FW_FAKE_PUBCMD` / `FW_FAKE_WINE`; regenerate goldens with
   `python3 native/tests/data/fpkg/make_goldens.py`.

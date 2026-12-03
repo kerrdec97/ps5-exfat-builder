@@ -16,7 +16,7 @@ proven where.
 | Queue, history, settings, 42 languages | yes | yes | yes | |
 | After the queue: sleep, hibernate, shut down, restart; keep awake | yes | yes (systemd: `systemctl`, `systemd-inhibit`) | yes, no hibernate (`pmset`, System Events, `caffeinate`) | `core/Power.cpp` |
 | Backport tab | yes | yes | yes | Each system bundles that system's build of the PS5 Backport engine (0.3.5-test7 by default; test5 and later have all three) |
-| FPKG packages (Sony Publishing Tools) | yes | through Wine | through Wine (Rosetta 2 on Apple Silicon) | The user's own tools; PSVIETHOA FPKG Builder's Linux/macOS downloads show the same approach |
+| FPKG packages (Sony Publishing Tools) | yes | through Wine (the distribution's) | through Wine, downloaded once by the app (Rosetta 2 on Apple Silicon) | The user's own tools; PSVIETHOA FPKG Builder's Linux/macOS downloads show the same approach |
 | DLC packages (fpkg-cli) | yes | yes | yes | PSVIETHOA FPKG Builder ships a native fpkg-cli for each system |
 | Update check | yes | yes | yes | Each system is offered only its own file (`connect/update`) |
 | Portable mode | `portable.txt` next to the exe | next to the AppImage, or in the folder edition | no (the app bundle keeps its files in Application Support) | |
@@ -120,16 +120,19 @@ Windows, and never a public download or part of the repository:
   not bundled on Linux: users install their distribution's `wine` for FPKG
   builds (the DLC page needs nothing).
 * **macOS**: `make-private-macos.sh --app-zip exFAT-Image-Builder-macos-<arch>.app.zip
-  --private-tools <dir>` (runs on Linux/WSL or a Mac). The app zip is what
-  `make-release-unix.sh` leaves next to the `.dmg` on a Mac (in CI: the
-  `native-macos-<arch>-packages` artefact). `<dir>` adds `wine/`, the x86-64
-  Wine from PSVIETHOA's macOS app (Rosetta 2 on Apple Silicon), and the macOS
-  `fpkg-cli/` for that processor. The app is not changed, so its signature
-  stays valid: the result is `exFAT-Image-Builder-macos-<arch>-private.zip`
-  holding a folder with the app and `tools/` next to it.
-  `Paths::bundledToolsDir()` finds that folder, and the app clears the
-  quarantine flag from it at start (a zip unpacked by Archive Utility marks
-  every file, and Gatekeeper would refuse to start Wine or fpkg-cli from it).
+  --private-tools <dir> [--with-wine]` (runs on Linux/WSL or a Mac). The app
+  zip is what `make-release-unix.sh` leaves next to the `.dmg` on a Mac (in
+  CI: the `native-macos-<arch>-packages` artefact). `<dir>` adds
+  `fpkg-toolkit/` and the macOS `fpkg-cli/` for that processor. From 5.3.0
+  Wine is **not** copied (it was 396 MB of every edition): the app downloads
+  it once, on first need (below). `--with-wine` still copies `<dir>/wine/`,
+  for an edition that must work offline. The app is not changed, so its
+  signature stays valid: the result is
+  `exFAT-Image-Builder-macos-<arch>-private.zip` holding a folder with the
+  app and `tools/` next to it. `Paths::bundledToolsDir()` finds that folder,
+  and the app clears the quarantine flag from it at start (a zip unpacked by
+  Archive Utility marks every file, and Gatekeeper would refuse to start Wine
+  or fpkg-cli from it).
 * The private notices (`private-notices.py`) leave out the public-edition
   parts and list what the edition carries, as on Windows.
 
@@ -137,6 +140,58 @@ On the owner's PC the staged tool folders are in WSL under
 `/root/fwprivate/tools-{linux-x86_64,macos-arm64,macos-x86_64}` (from
 PSVIETHOA FPKG Builder 3.2.0, checked against its published SHA-256, and the
 Windows private build's `fpkg-toolkit`).
+
+### Wine on a Mac: downloaded once
+
+Owner's decision of 2 December 2026 (a tester found 400 MB per release
+heavy). `engines/fpkg/WineDownload.h/.cpp`:
+
+* **The file.** `wine-11.17-macos-x86_64.7z` (64,272,284 bytes, SHA-256
+  `76c543de42f30b8e8b9d8f26aa7079fb543ead1a6752f55f6355e07061abdd39`,
+  414,562,588 bytes unpacked): the `wine/` folder the 5.2.0 Mac editions
+  carried (Wine 11.17 for macOS x86-64, Gcenx's builds unmodified, trimmed by
+  PSVIETHOA; `README-PSVIETHOA.txt` inside), packed with 7-Zip (LZMA2, BCJ2,
+  symbolic links as links, POSIX modes). 7z, not `.tar.xz`: the app's
+  libarchive is built with the 7z and RAR readers only (`cmake/ArchiveLibs.cmake`),
+  and a tar would need the tar reader and the xz filter added to it. It is an
+  asset of the release **`wine-macos-11.17`** of this repository, published
+  as a **pre-release** so that `releases/latest` (the update check) never
+  returns it; the tag is not `v5.*`. The version, address, size, SHA-256 and
+  unpacked size are pinned in `WineDownload.cpp` (`pinnedWine()`); a new
+  Wine is a new tag, a new file and a new pin.
+* **Where it goes.** `<local data>/wine/11.17/wine/bin/wine` (on a Mac
+  `~/Library/Application Support/exFAT Image Builder/wine/11.17`), with
+  `fw-complete.json` (version, file, SHA-256) written last. A copy counts
+  only with a marker that names the pin.
+* **The search** (`locateWineFor()`): the setting, `FW_WINE`, a bundled
+  `wine/` (toolkit folder or `tools/`), **the downloaded copy** (only where
+  `winePolicy()` is `Download`: macOS), the usual install places, PATH. With
+  no Wine found on a Mac the probes `sony.wine` and `sony.pubcmd` carry
+  `fixJob = "tools.wine.download"` and a button text; Settings › Tools and the
+  Build page's FPKG row show **Download Wine (about 64 MB)**.
+* **The job** `tools.wine.download` (registered on every system, refused
+  where `winePolicy()` is not `Download` and while `FW_OFFLINE` is set):
+  a complete copy is left alone ("already downloaded"); otherwise the file
+  goes to the job's temporary folder through `update::downloadPinnedAsset()`
+  (GitHub's hosts only, never more bytes than pinned, size and SHA-256 checked
+  on disk), is unpacked by `archive::extractProgramArchive()` (links that
+  stay below their folder, execute bits, nothing written through a link) into
+  `<local data>/wine/.fw-unpack-11.17`, gets its quarantine flag cleared
+  (`xattr -dr com.apple.quarantine`, as for a private edition's `tools/`)
+  and its marker, then one `renameWithoutCopying()` to `11.17`. A failure or
+  a cancel leaves nothing; an interrupted unpack folder is removed by the
+  next run; an incomplete copy under the final name is replaced. When the job
+  ends the UI checks the tools again (`jobs::submitWineDownload()`), so the
+  rows turn ready without a restart.
+* **Tests** (MOCK, local HTTP server, a small 7z made by the test):
+  `tst_wine_download` (pin, search order, offer, success with links and
+  modes, wrong checksum, too long an answer, cancel, good copy kept,
+  incomplete copy replaced, offline and other systems refused, link rules)
+  and `tst_wine_download_ui` (the button only when offered, the queued job,
+  the re-check, the Build page). `FW_WINE_ASSET=<the real .7z>
+  tst_wine_download realAssetUnpacks` unpacks the real file (by hand).
+  HARDWARE REQUIRED: the real download on a Mac, Gatekeeper, Rosetta 2 and
+  the first FPKG build with the downloaded Wine.
 
 ## CI
 

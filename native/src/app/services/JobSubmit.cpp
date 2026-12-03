@@ -294,6 +294,28 @@ Result<QString> submitUpdateDownload(AppContext& ctx, const QJsonObject& release
     return enqueue(ctx, QStringLiteral("update.download"), QJsonObject{{QStringLiteral("release"), release}}, {});
 }
 
+Result<QString> submitWineDownload(AppContext& ctx)
+{
+    const QString kind = QStringLiteral("tools.wine.download");
+    for (const JobRecord& r : ctx.queue().records())
+        if (r.kind == kind && !isTerminal(r.state))
+            return r.id;
+    auto id = enqueue(ctx, kind, {}, {});
+    if (!id.ok())
+        return id;
+    const QString jobId = id.value();
+    auto* conn = new QMetaObject::Connection;
+    *conn = QObject::connect(&ctx.queue(), &JobQueue::jobFinished, &ctx, [&ctx, jobId, conn](const QString& fin) {
+        if (fin != jobId)
+            return;
+        QObject::disconnect(*conn);
+        delete conn;
+        // Also after a failure or a cancel: the rows say again what is missing.
+        ctx.checkDependenciesAsync();
+    });
+    return id;
+}
+
 Result<QString> submitLanguageScan(AppContext& ctx, const QString& folder, bool batch)
 {
     return enqueue(ctx, QStringLiteral("tools.languages.scan"),

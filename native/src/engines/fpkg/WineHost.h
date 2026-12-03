@@ -8,8 +8,10 @@
 // directly, as before. Wine is looked for in this order: the
 // fpkg.wineExecutable setting, the FW_WINE environment variable, a Wine
 // bundled beside the toolkit (PSVIETHOA FPKG Builder's .app keeps one in
-// Contents/Resources/wine) or beside this app, the usual install locations,
-// then wine / wine64 on PATH. Nothing is downloaded.
+// Contents/Resources/wine) or beside this app, on a Mac the copy the app
+// downloaded (WineDownload.h; only once it is complete), the usual install
+// locations, then wine / wine64 on PATH. Nothing is downloaded here: a Mac
+// without Wine is offered the download (WineHost::downloadOffered).
 //
 // Every run uses the app's own prefix (<local data>/wine-prefix, never
 // ~/.wine), created once with "wine wineboot.exe --init" (one at a time; it
@@ -34,6 +36,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace fw::fpkg {
 
 inline const QString kWineEnvVar = QStringLiteral("FW_WINE");
@@ -57,9 +61,12 @@ struct WineSearch {
     QString configured; // fpkg.wineExecutable: the program, its bin folder, a Wine folder or a Wine .app
     QString envValue;   // FW_WINE
     QStringList bundled; // bundledWineCandidates()
+    QStringList downloaded; // the app's own download (macOS: downloadedWineProgram(), once complete)
     QStringList system;  // defaultSystemWineCandidates()
     QStringList pathNames{QStringLiteral("wine"), QStringLiteral("wine64")};
     QStringList pathDirs; // where pathNames are looked for; empty = PATH
+    // When none is found: offer the download (macOS) rather than an install.
+    bool downloadOffered = false;
 };
 
 // wine/bin/wine in the toolkit folder and up to four folders above it (a
@@ -68,6 +75,8 @@ struct WineSearch {
 QStringList bundledWineCandidates(const QString& toolBinDir);
 // The usual install locations of this system (empty on Windows).
 QStringList defaultSystemWineCandidates();
+// Tests: another list (empty: as if no Wine were installed). nullopt: the system's.
+void setSystemWineCandidatesForTests(const std::optional<QStringList>& candidates);
 // The files tried for a configured path, in order.
 QStringList wineCandidatesFor(const QString& configured);
 
@@ -75,17 +84,20 @@ struct WineHost {
     QString wine;       // absolute path of the wine program ("" = not found)
     QString wineserver; // next to wine, else on PATH ("" = not found)
     QString prefix;     // WINEPREFIX
-    QString foundBy;    // "setting" | "FW_WINE" | "bundled" | "system" | "PATH"
+    QString foundBy;    // "setting" | "FW_WINE" | "bundled" | "downloaded" | "system" | "PATH"
     QStringList problems;      // English (a job's error text)
     QStringList shownProblems; // the interface language (Settings > Tools)
     bool rosettaMissing = false;
+    // None was found and this system downloads one (tools.wine.download).
+    bool downloadOffered = false;
     bool ok() const { return !wine.isEmpty() && problems.isEmpty(); }
 };
 
 // <Paths local data>/wine-prefix.
 QString defaultWinePrefix();
 WineHost locateWine(const WineSearch& search, const QString& prefix = defaultWinePrefix());
-// The search for a tool in `toolBinDir` with the setting's value and FW_WINE.
+// The search for a tool in `toolBinDir` with the setting's value and FW_WINE
+// (and, where winePolicy() is Download, the downloaded copy and the offer).
 WineHost locateWineFor(const QString& toolBinDir, const QString& configured);
 
 // Apple Silicon without Rosetta 2 (macOS only; false elsewhere).

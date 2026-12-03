@@ -34,3 +34,8 @@ endforeach()
 if(TARGET tst_backport_update)
     target_link_libraries(tst_backport_update PRIVATE fw_libarchive_write)
 endif()
+# tst_wine_download makes the 7z it serves as the Mac's Wine download (a fake
+# wine/bin/wine with its links) with the same writer.
+if(TARGET tst_wine_download)
+    target_link_libraries(tst_wine_download PRIVATE fw_libarchive_write)
+endif()

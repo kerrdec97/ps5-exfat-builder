@@ -15,6 +15,30 @@ drives your own copy of Sony's Publishing Tools, which do the packing.
 | For backport packages: a verified SDK Fix toolchain (`sdk-fpkg279-fix15` recommended; `fix13` and `fix12` accepted, but they write SDK version 0 into packages) | Updates against a base package need it. The app checks the files and says what is wrong. |
 | Free space on the output drive | About 1.1 times the game's size (twice that for an update), plus the game's size again when the source is an image. |
 
+### On Linux and macOS
+
+Sony's Publishing Tools are Windows programs, so on Linux and macOS the app
+runs them through **Wine** (the Visual C++ row above does not apply there).
+
+* **Linux:** install your distribution's `wine` package. The app finds it by
+  itself.
+* **macOS:** you do not need to install anything. The first time you build a
+  package, the Build page's FPKG row (and **Settings › Tools › Wine**) offers
+  **Download Wine (about 64 MB)**. The app downloads it once from this
+  project's GitHub release (`wine-macos-11.17`), checks its size and SHA-256
+  before using it and keeps it in its own data folder
+  (`~/Library/Application Support/exFAT Image Builder/wine/11.17`), so later
+  builds and updates of the app reuse it. It is Wine 11.17 for macOS
+  (Gcenx's builds as trimmed by PSVIETHOA FPKG Builder, LGPL 2.1; source at
+  https://gitlab.winehq.org/wine/wine). On Apple Silicon it needs Rosetta 2
+  (macOS offers to install it, or in Terminal: `softwareupdate
+  --install-rosetta`). If the app already finds a Wine of your own (Wine
+  Stable from WineHQ, Homebrew), it uses that and offers no download; a wine
+  program chosen in **Settings › Tools** always comes first.
+
+The first FPKG build after that takes about a minute longer: the app sets up
+its own Wine prefix once.
+
 ## Building a package
 
 1. On the **Build** page choose the source and the format **FPKG**.
