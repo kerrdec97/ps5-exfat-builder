@@ -4,6 +4,7 @@
 #include "app/backport/BackportDlc.h"
 #include "app/backport/EngineLock.h"
 #include "app/services/DumpRepair.h"
+#include "app/services/LiveKlog.h"
 #include "app/ui/Icons.h"
 #include "app/ui/Sheet.h"
 #include "core/FileUtil.h"
@@ -22,11 +23,13 @@
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QShortcut>
 #include <QMenu>
 #include <QMouseEvent>
@@ -178,6 +181,27 @@ const QString kProConsoleTip =
 const QString kProConsoleGta =
     FW_TR_NOOP("GTA VI (PPSA38500, 01.002.001) is built from its proven package: with this ticked, the PS5 Pro package (V24 PRO: Pro "
                "mode and PSSR, firmware 9.05 and later); without it, the base package (V24).");
+
+// PS5 Backport GUI 0.3.5-test8 (gui.py EXTRA_*, SMPLUS_WHAT; smplus.py
+// BACKPORTS_DIR, BACKPORK_NOTE), in this window's words.
+const QString kExtraLabel = FW_TR_NOOP("Extra builds (other SDKs, PS5 Pro)");
+const QString kExtraTip =
+    FW_TR_NOOP("After each game's backport, also make the builds you choose here from it: an SDK N build for each Target SDK "
+               "ticked (it loads on FW N.00 and later; only from a Target SDK 4 run, whose FW 4xx ZIP they are made from) and a "
+               "PS5 Pro build for a PS5 Pro on FW 9.00 and later. Each is the same job as the game's menu offers, so one run "
+               "gives a ZIP for a low firmware and for the newer ones. An SDK above the game's own SDK is skipped unless \"Allow a "
+               "Target SDK above a game's own SDK\" is on. Off again at every start.");
+const QString kSmplusWhat =
+    FW_TR_NOOP("The same backport files in ShadowMountPlus 1.7's layout: one folder named after the title ID, to copy to %1 on "
+               "the console, so the game folder stays unmodified. Not yet tested on a console.");
+const QString kBackporkNote =
+    FW_TR_NOOP("With ShadowMountPlus 1.7's fakelib integration on, turn the standalone BackPork payload off: ShadowMountPlus says "
+               "running both is unsupported because their fakelib mounts conflict.");
+const QString kBackportsDir = QStringLiteral("/data/homebrew/backports/");
+const QString kExplainTip =
+    FW_TR_NOOP("Read a console log (PS5 connect's kernel log, a saved kernel log, or a PS5_logs ZIP) with the engine's record of "
+               "the build, and say what stopped the game: the exception in plain words, the console's firmware and model, and "
+               "for PRX_NOT_RESOLVED_FUNCTION which system function. Offline and read-only.");
 
 // Backups & support's engine line once the engine is ready. A testing build
 // (the owner's published 0.3.5-test4) says so.
@@ -990,6 +1014,16 @@ void BackportPage::buildSideColumn(QVBoxLayout* into)
         m_sdk->addItem(FW_TR("SDK %1  \u00b7  loads on FW %1.00+").arg(n), n);
     m_sdk->setToolTip(tip(kSdkTip));
     m_sdk->setAccessibleName(FW_TR("Target SDK"));
+    // Extra builds (0.3.5-test8): a small button beside the Target SDK.
+    auto* sdkRow = new QWidget(opts);
+    auto* sdkRowLayout = hbox(sdkRow, space::sm);
+    sdkRowLayout->addWidget(m_sdk, 1);
+    m_extraBtn = new IconButton(QStringLiteral("plus"), i18n::translate(kExtraLabel), IconButton::Size::Regular, sdkRow);
+    m_extraBtn->setCheckable(true); // shown checked while extra builds are chosen
+    m_extraBtn->setToolTip(QStringLiteral("<p><b>%1</b></p>").arg(i18n::translate(kExtraLabel).toHtmlEscaped()) + tip(kExtraTip));
+    m_extraBtn->setVisible(engineHasTest8Tools());
+    sdkRowLayout->addWidget(m_extraBtn);
+    connect(m_extraBtn, &QToolButton::clicked, this, &BackportPage::chooseExtraBuilds);
     // What firmware means here (#92): only a game that needs a newer firmware
     // than the console has needs a backport at all.
     // (Two texts, so the first keeps its translations.)
@@ -998,7 +1032,7 @@ void BackportPage::buildSideColumn(QVBoxLayout* into)
                            opts);
     m_sdkCaption->setToolTip(tip(kSdkTip));
     opts->body()->addWidget(sdkLabel);
-    opts->body()->addWidget(m_sdk);
+    opts->body()->addWidget(sdkRow);
     opts->body()->addWidget(m_sdkCaption);
     opts->body()->addWidget(hairline(opts));
     auto addSwitch = [opts](const QString& text, const QString& desc, const QString& tooltip, Switch*& sw) -> QWidget* {
@@ -1087,6 +1121,12 @@ void BackportPage::buildSideColumn(QVBoxLayout* into)
     restore->setToolTip(FW_TR("Puts back the original files of a game folder this program applied a backport to, and removes "
                                        "the files it added (only if they are unchanged)."));
     sup->body()->addWidget(restore);
+    // 0.3.5-test8: More tools › Explain a console crash.
+    m_explainBtn = button(FW_TR("Explain a console crash…"), ButtonVariant::Secondary, QStringLiteral("microscope"), sup);
+    m_explainBtn->setToolTip(tip(kExplainTip));
+    m_explainBtn->setVisible(engineHasTest8Tools());
+    sup->body()->addWidget(m_explainBtn);
+    connect(m_explainBtn, &QPushButton::clicked, this, [this] { explainCrash({}); });
     auto* grid = new QWidget(sup);
     auto* gh = hbox(grid, space::sm);
     auto* exportBtn = button(FW_TR("Export logs"), ButtonVariant::Secondary, QStringLiteral("archive"), grid);
@@ -1336,6 +1376,14 @@ void BackportPage::updateModeLine()
         parts << FW_TR("Offline mode");
     if (sdkRaiseAllowed())
         parts << FW_TR("SDK above the game's own allowed");
+    if (engineHasTest8Tools() && m_extra.any()) {
+        QStringList extra;
+        for (int sdk : m_extra.sdks)
+            extra << QStringLiteral("SDK %1").arg(sdk);
+        if (m_extra.pro)
+            extra << FW_TR("PS5 Pro");
+        parts << FW_TR("extra builds: %1").arg(extra.join(QStringLiteral(", ")));
+    }
     m_modeLine->setText(FW_TR("Next run: %1").arg(parts.join(QStringLiteral(" \u00b7 "))));
     publishOptions();
 }
@@ -1438,6 +1486,13 @@ bool BackportPage::engineHasSdkRaise()
     return engineHasDlc() && QLatin1String(bp::kEngineVersion) != QLatin1String("0.3.5-test5");
 }
 
+bool BackportPage::engineHasTest8Tools()
+{
+    // The explain and smplus jobs (and the window's Extra builds and test
+    // result report) came with 0.3.5-test8; of the pins before it, none.
+    return engineHasSdkRaise() && QLatin1String(bp::kEngineVersion) != QLatin1String("0.3.5-test7");
+}
+
 bool BackportPage::sdkRaiseAllowed() const { return engineHasSdkRaise() && m_sdkRaise && m_sdkRaise->isChecked(); }
 
 // The one gate into Running: from Idle, or from the destination check of this
@@ -1478,8 +1533,10 @@ void BackportPage::updateButtons()
     m_addBtn->setEnabled(!busy);
     m_rootsBtn->setEnabled(!busy);
     // The destinations too: a run keeps the folders its check approved.
-    for (QWidget* w : std::initializer_list<QWidget*>{m_sdk, m_apply, m_proFix, m_proBuild, m_offline, m_sdkRaise, m_outField, m_bakField})
+    for (QWidget* w : std::initializer_list<QWidget*>{m_sdk, m_apply, m_proFix, m_proBuild, m_offline, m_sdkRaise, m_outField, m_bakField,
+                                                       m_extraBtn})
         w->setEnabled(!busy);
+    m_explainBtn->setEnabled(!busy && !m_explainReading);
     m_rootsBtn->setText(FW_TR("Locations (%1)").arg(m_settings.scanRoots.size()));
     updateStartTip();
     updatePackageButton();
@@ -2425,6 +2482,11 @@ void BackportPage::beginRun(const QStringList& keys)
     // without the key is refused above the game's own SDK as before.
     if (sdkRaiseAllowed())
         m_runOptions.insert(QStringLiteral("allow_sdk_raise"), true);
+    // The extra builds are the window's: each is a job of its own after the
+    // game's backport, so the backport job never sees them.
+    m_runExtra = engineHasTest8Tools() ? m_extra : ExtraBuilds{};
+    m_extraQueue.clear();
+    m_inExtra = false;
     m_runKeys = keys;
     m_runIndex = 0;
     for (const QString& k : keys)
@@ -2451,6 +2513,8 @@ void BackportPage::beginRun(const QStringList& keys)
         msg += QStringLiteral(", Target SDK above a game's own SDK allowed (untested)");
     if (m_apply->isChecked())
         msg += QStringLiteral(", apply to game folders");
+    for (const QString& p : extraParts(m_runExtra))
+        msg += QStringLiteral(", ") + p;
     log(QStringLiteral("INFO"), msg);
     m_lastOutputRoot = m_runOutputDir;
     runNext();
@@ -2530,7 +2594,9 @@ void BackportPage::runNext()
                                                   {int(Kind::ProBuild), FW_TR_NOOP("PS5 Pro build")},
                                                   {int(Kind::Fakelib), FW_TR_NOOP("Switch AMPR / PlayGo")},
                                                   {int(Kind::Dlc), FW_TR_NOOP("Add DLC")},
-                                                  {int(Kind::Restore), FW_TR_NOOP("Restore")}};
+                                                  {int(Kind::Restore), FW_TR_NOOP("Restore")},
+                                                  {int(Kind::Explain), FW_TR_NOOP("Explain a console crash")},
+                                                  {int(Kind::SmPlus), FW_TR_NOOP("ShadowMountPlus package")}};
         QString kind = i18n::translate(kinds.value(int(m_kind)));
         if (m_kind == Kind::Sdk)
             kind = kind.arg(m_sdkPair);
@@ -2541,6 +2607,11 @@ void BackportPage::runNext()
             m_rowSavedDetail = r->detail;
         }
     }
+    startWorker(job);
+}
+
+void BackportPage::startWorker(const QJsonObject& job)
+{
     if (m_worker && m_worker->isRunning())
         return; // one worker at a time; its end continues the run
     m_lastLabel.clear();
@@ -2606,8 +2677,14 @@ void BackportPage::onFinished(const QJsonObject& result)
     if (!err.isEmpty())
         log(QStringLiteral("ERROR"), err.right(600), false);
     if (m_kind == Kind::Backport) {
+        if (m_inExtra) {
+            extraBuildFinished(result);
+            return;
+        }
         if (auto* r = m_model->rowByKey(m_runRowKey))
             rowResult(*r, result);
+        if (beginExtraBuilds(result))
+            return; // the game's extra builds first
         ++m_runIndex;
         runNext();
         return;
@@ -2618,7 +2695,8 @@ void BackportPage::onFinished(const QJsonObject& result)
         r->detail = m_rowSavedDetail;
         r->pct = 0;
         const QString status = result.value(QStringLiteral("status")).toString();
-        if (status == QLatin1String("DONE")) {
+        // An explanation and a ShadowMountPlus copy change nothing of the game's build.
+        if (status == QLatin1String("DONE") && m_kind != Kind::Explain && m_kind != Kind::SmPlus) {
             const char* mergeKey = m_kind == Kind::Sdk        ? "sdk_rebuild"
                                    : m_kind == Kind::ProBuild ? "pssr2_test"
                                    : m_kind == Kind::Dlc      ? "dlc"
@@ -3013,6 +3091,13 @@ void BackportPage::startBatch(Kind kind, std::vector<Item> items)
     case Kind::Restore:
         setState(FW_TR("Restoring original files\u2026"), Tone::Info);
         break;
+    case Kind::Explain:
+        setState(FW_TR("Explaining a console crash\u2026"), Tone::Info);
+        break;
+    case Kind::SmPlus:
+        setState(FW_TR("Making ShadowMountPlus packages\u2026"), Tone::Info);
+        log(QStringLiteral("INFO"), QStringLiteral("ShadowMountPlus 1.7 package: %1").arg(counted(qsizetype(m_items.size()), QStringLiteral("backport ZIP"), QStringLiteral("backport ZIPs"))));
+        break;
     case Kind::Backport:
         break;
     }
@@ -3028,16 +3113,24 @@ void BackportPage::batchFinished()
     updateButtons();
     showEngineState();
     m_stage->setFullText({});
+    if (kind == Kind::Explain && !m_explainTemp.isEmpty()) {
+        QFile::remove(m_explainTemp); // the PS5 connect kernel log, written for the worker
+        m_explainTemp.clear();
+    }
     if (cancelled) {
         static const QHash<int, QString> what = {{int(Kind::Sdk), QStringLiteral("SDK rebuild")},
                                                  {int(Kind::ProBuild), QStringLiteral("PS5 Pro build")},
                                                  {int(Kind::Fakelib), QStringLiteral("AMPR / PlayGo switch")},
-                                                 {int(Kind::Dlc), QStringLiteral("Adding DLC")}};
+                                                 {int(Kind::Dlc), QStringLiteral("Adding DLC")},
+                                                 {int(Kind::Explain), QStringLiteral("Explain a console crash")},
+                                                 {int(Kind::SmPlus), QStringLiteral("ShadowMountPlus package")}};
         // What the page shows: one whole sentence per kind (the log above keeps the English).
         static const QHash<int, QString> cancelledText = {{int(Kind::Sdk), FW_TR_NOOP("SDK rebuild cancelled")},
                                                           {int(Kind::ProBuild), FW_TR_NOOP("PS5 Pro build cancelled")},
                                                           {int(Kind::Fakelib), FW_TR_NOOP("AMPR / PlayGo switch cancelled")},
-                                                          {int(Kind::Dlc), FW_TR_NOOP("Adding DLC cancelled")}};
+                                                          {int(Kind::Dlc), FW_TR_NOOP("Adding DLC cancelled")},
+                                                          {int(Kind::Explain), FW_TR_NOOP("Explaining the crash cancelled")},
+                                                          {int(Kind::SmPlus), FW_TR_NOOP("ShadowMountPlus package cancelled")}};
         int made = 0;
         for (const auto& [item, res] : m_batchResults)
             if (res.value(QStringLiteral("status")).toString() == QLatin1String("DONE")) {
@@ -3095,10 +3188,15 @@ void BackportPage::batchFinished()
         rescan();
         return;
     }
+    if (kind == Kind::Explain) {
+        explainFinished(m_batchResults.empty() ? QJsonObject() : m_batchResults.front().second);
+        return;
+    }
     static const QHash<int, QString> doneLabel = {{int(Kind::Sdk), FW_TR_NOOP("SDK rebuild finished")},
                                                   {int(Kind::ProBuild), FW_TR_NOOP("PS5 Pro build finished")},
                                                   {int(Kind::Fakelib), FW_TR_NOOP("AMPR / PlayGo switch finished")},
-                                                  {int(Kind::Dlc), FW_TR_NOOP("Adding DLC finished")}};
+                                                  {int(Kind::Dlc), FW_TR_NOOP("Adding DLC finished")},
+                                                  {int(Kind::SmPlus), FW_TR_NOOP("ShadowMountPlus packages finished")}};
     m_current->setFullText(i18n::translate(doneLabel.value(int(kind))));
     QStringList lines;
     int ok = 0, failed = 0;
@@ -3113,7 +3211,10 @@ void BackportPage::batchFinished()
                 log(QStringLiteral("OK"), QStringLiteral("    ZIP: %1  (%2)").arg(output, modeNote(res)));
             else
                 log(QStringLiteral("OK"), QStringLiteral("    ZIP: %1").arg(output));
-            lines << QStringLiteral("\u2714 %1").arg(QFileInfo(output).fileName());
+            if (kind == Kind::SmPlus && !res.value(QStringLiteral("folder")).toString().isEmpty()) // the folder the console wants (smplus result "folder")
+                lines << FW_TR("\u2714 %1\n    folder: %2").arg(QFileInfo(output).fileName(), res.value(QStringLiteral("folder")).toString());
+            else
+                lines << QStringLiteral("\u2714 %1").arg(QFileInfo(output).fileName());
         } else {
             ++failed;
             log(QStringLiteral("ERROR"), QStringLiteral("%1: %2").arg(item.name, headline));
@@ -3139,6 +3240,9 @@ void BackportPage::batchFinished()
                 + FW_TR("Install these only on a PS5 Pro with firmware 9.00 or later. Base PS5 consoles keep the normal backport.");
         } else if (kind == Kind::Dlc) {
             text += QStringLiteral("\n\n") + i18n::translate(kDlcAfter);
+        } else if (kind == Kind::SmPlus) {
+            text += QStringLiteral("\n\n") + FW_TR("Copy each folder to %1 on the console.").arg(kBackportsDir) + u' '
+                + i18n::translate(kBackporkNote);
         } else {
             text += QStringLiteral("\n\n")
                 + FW_TR("Test the result on the console. If the game still fails, try another library, or switch back by using "
@@ -3152,6 +3256,7 @@ void BackportPage::batchFinished()
         const QString note = kind == Kind::Sdk ? QStringLiteral("SDK rebuild failures")
                              : kind == Kind::ProBuild ? QStringLiteral("PS5 Pro build failures")
                              : kind == Kind::Dlc      ? QStringLiteral("Add DLC failures")
+                             : kind == Kind::SmPlus   ? QStringLiteral("ShadowMountPlus package failures")
                                                       : QStringLiteral("AMPR / PlayGo switch failures");
         if (Sheet::confirm(window(), title, text + QStringLiteral("\n\n") + FW_TR("Save a ZIP with the full logs to send?"), FW_TR("No"),
                            FW_TR("Save logs ZIP"), false, Sheet::Icon::Warning))
@@ -3265,20 +3370,24 @@ void BackportPage::rebuildWithSdk(const QStringList& keys)
     startBatch(Kind::Sdk, std::move(items));
 }
 
+QJsonObject BackportPage::proBuildJob(const QString& src, const QString& outputRoot, const BackportRow* r, const QString& gameDir)
+{
+    return {{QStringLiteral("cmd"), QStringLiteral("pssr2")},
+            {QStringLiteral("package"), QDir::toNativeSeparators(src)},
+            {QStringLiteral("output_root"), outputRoot.isEmpty() ? QDir::toNativeSeparators(QFileInfo(src).absolutePath()) : outputRoot},
+            {QStringLiteral("title_id"), r ? r->game.titleId : QString()},
+            {QStringLiteral("title"), r ? r->game.title : QString()},
+            {QStringLiteral("version"), r ? r->game.version : QString()},
+            {QStringLiteral("game_dir"), gameDir}};
+}
+
 void BackportPage::makeProBuild(const QStringList& keys)
 {
     if (!idleForNewWork() || !engineUsable() || !standaloneEngineIdle())
         return;
     std::vector<Item> items;
     auto item = [this](const QString& src, const QString& key, const BackportRow* r, const QString& gameDir) {
-        return Item{{{QStringLiteral("cmd"), QStringLiteral("pssr2")},
-                     {QStringLiteral("package"), QDir::toNativeSeparators(src)},
-                     {QStringLiteral("output_root"), outputRoot().isEmpty() ? QDir::toNativeSeparators(QFileInfo(src).absolutePath()) : outputRoot()},
-                     {QStringLiteral("title_id"), r ? r->game.titleId : QString()},
-                     {QStringLiteral("title"), r ? r->game.title : QString()},
-                     {QStringLiteral("version"), r ? r->game.version : QString()},
-                     {QStringLiteral("game_dir"), gameDir}},
-                    key, QFileInfo(src).fileName()};
+        return Item{proBuildJob(src, outputRoot(), r, gameDir), key, QFileInfo(src).fileName()};
     };
     for (const QString& k : keys) {
         const BackportRow* r = m_model->rowByKey(k);
@@ -3940,6 +4049,22 @@ void BackportPage::showRowMenu(const QPoint& globalPos)
                            [this, sel] { addDlc(sel); });
             menu.addAction(FW_TR("Add DLC to a backport ZIP or folder\u2026"), this, [this] { addDlc({}); });
         }
+        // 0.3.5-test8: the ShadowMountPlus 1.7 package of its ZIP, and the crash explanation.
+        if (engineHasTest8Tools()) {
+            if (!backportZipOf(*row).isEmpty())
+                menu.addAction(icon(QStringLiteral("folder_in"), color::fg_3), FW_TR("Make a ShadowMountPlus 1.7 package of its ZIP\u2026"),
+                               this, [this, sel] { makeSmplus(sel); });
+            menu.addAction(FW_TR("Make a ShadowMountPlus 1.7 package of a backport ZIP\u2026"), this, [this] { makeSmplus({}); });
+            if (row->result.contains(QStringLiteral("engine")))
+                menu.addAction(icon(QStringLiteral("microscope"), color::fg_3), FW_TR("Explain a console crash of this game\u2026"), this,
+                               [this, key] { explainCrash(key); });
+        }
+    }
+    // 0.3.5-test8: the GitHub Test result form, for a game this session built.
+    if (engineHasTest8Tools() && (row->result.contains(QStringLiteral("engine")) || !backportZipOf(*row).isEmpty())) {
+        menu.addSeparator();
+        menu.addAction(icon(QStringLiteral("github"), color::fg_3), FW_TR("Report a test result\u2026"), this,
+                       [this, key] { reportTestResult(key); });
     }
     menu.addSeparator();
     menu.addAction(icon(QStringLiteral("copy"), color::fg_3), FW_TR("Copy source path"), this, [this, key] {
@@ -4030,6 +4155,20 @@ void BackportPage::showDetails(const QString& key)
                                                     : FW_TR("not built: %1").arg(pssr2.value(QStringLiteral("reason")).toString()));
         for (const auto& [label, note] : newerEngineDetails(res))
             kv(i18n::translate(label), note);
+        // Extra builds (0.3.5-test8): each one's words and its ZIP.
+        if (const QJsonArray extra = res.value(QStringLiteral("extra_builds")).toArray(); !extra.isEmpty()) {
+            QStringList extraLines;
+            for (const QJsonValue& v : extra) {
+                const QJsonObject e = v.toObject();
+                const QString headline = e.value(QStringLiteral("headline")).toString();
+                QString line = QStringLiteral("%1: %2").arg(e.value(QStringLiteral("what")).toString(),
+                                                            headline.isEmpty() ? e.value(QStringLiteral("status")).toString() : headline);
+                if (const QString out = e.value(QStringLiteral("output")).toString(); !out.isEmpty())
+                    line += QStringLiteral("\n    ") + QFileInfo(out).fileName();
+                extraLines << line;
+            }
+            kv(i18n::translate(kExtraLabel), extraLines.join(u'\n'));
+        }
         const QString zip = res.value(QStringLiteral("zip")).toObject().value(QStringLiteral("path")).toString();
         const QString ozip = res.value(QStringLiteral("originals_zip")).toObject().value(QStringLiteral("path")).toString();
         if (!zip.isEmpty())
@@ -4275,16 +4414,555 @@ void BackportPage::cancelAndWait(int ms)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
 }
 
+// ---- 0.3.5-test8: extra builds ---------------------------------------------------------------
+
+namespace {
+
+// The Extra builds chooser (gui.ask_extra_builds): SDK 5-13 and a PS5 Pro
+// build; Cancel (0), None (1), Use these (2).
+Sheet* extraBuildsSheet(QWidget* host, const BackportPage::ExtraBuilds& current, QList<QCheckBox*>* boxes, QCheckBox** pro)
+{
+    auto* s = new Sheet(host, i18n::translate(kExtraLabel));
+    s->addText(FW_TR("After each game's backport, also make these builds from it. SDK builds are made from the FW 4xx build, so "
+                     "keep Target SDK at 4 for them."));
+    auto* grid = new QWidget(s);
+    auto* g = new QGridLayout(grid);
+    g->setContentsMargins(0, 0, 0, 0);
+    g->setHorizontalSpacing(space::xl);
+    for (int n = 5; n <= 13; ++n) {
+        auto* c = new QCheckBox(FW_TR("SDK %1  (FW %1.00+)").arg(n), grid);
+        c->setProperty("sdk", n);
+        c->setChecked(current.sdks.contains(n));
+        g->addWidget(c, (n - 5) % 3, (n - 5) / 3);
+        *boxes << c;
+    }
+    s->body()->addWidget(grid);
+    *pro = s->addCheckbox(FW_TR("Also a PS5 Pro build, for a PS5 Pro on FW 9.00 and later"));
+    (*pro)->setChecked(current.pro);
+    (*pro)->setToolTip(tip(kProConsoleTip));
+    s->addText(FW_TR("An SDK above a game's own SDK is skipped unless \"Allow a Target SDK above a game's own SDK\" is on. Off again "
+                     "at every start."));
+    s->addButton(FW_TR("Cancel"), Sheet::Role::Safe);
+    s->addButton(FW_TR("None"), Sheet::Role::Safe);
+    s->addButton(FW_TR("Use these"), Sheet::Role::Primary);
+    return s;
+}
+
+} // namespace
+
+BackportPage::ExtraPlan BackportPage::extraJobs(const ExtraBuilds& extra, int mainSdk, bool mainPro, const QString& gameSdk, bool raiseOk)
+{
+    ExtraPlan plan;
+    QList<int> sdks = extra.sdks;
+    std::sort(sdks.begin(), sdks.end());
+    sdks.erase(std::unique(sdks.begin(), sdks.end()), sdks.end());
+    for (int n : sdks) {
+        if (n <= 4 || n == mainSdk)
+            continue;
+        const QString what = QStringLiteral("SDK %1").arg(n);
+        if (mainSdk != 4)
+            plan.skipped.append({what, QStringLiteral("extra SDK builds are made from a Target SDK 4 (FW 4xx) build")});
+        else if (bp::sdkCeiling(gameSdk, n, raiseOk))
+            plan.skipped.append({what, QStringLiteral("above this game's own SDK (%1)").arg(gameSdk)});
+        else
+            plan.run.append({false, n, what});
+    }
+    if (extra.pro) {
+        if (mainPro)
+            plan.skipped.append({QStringLiteral("PS5 Pro build"), QStringLiteral("the main build is already a PS5 Pro build")});
+        else
+            plan.run.append({true, 0, QStringLiteral("PS5 Pro build")});
+    }
+    return plan;
+}
+
+QStringList BackportPage::extraParts(const ExtraBuilds& extra)
+{
+    QList<int> sdks = extra.sdks;
+    std::sort(sdks.begin(), sdks.end());
+    QStringList names;
+    for (int n : sdks)
+        names << QStringLiteral("SDK %1").arg(n);
+    QStringList out;
+    if (!names.isEmpty())
+        out << QStringLiteral("also ") + names.join(QStringLiteral(", "));
+    if (extra.pro)
+        out << QStringLiteral("also a PS5 Pro build");
+    return out;
+}
+
+void BackportPage::updateExtraButton()
+{
+    if (!m_extraBtn)
+        return;
+    m_extraBtn->setChecked(m_extra.any());
+    const QStringList parts = extraParts(m_extra);
+    m_extraBtn->setAccessibleDescription(parts.join(QStringLiteral(", ")));
+}
+
+bool BackportPage::askExtraBuilds(ExtraBuilds* chosen)
+{
+    QList<QCheckBox*> boxes;
+    QCheckBox* pro = nullptr;
+    QPointer<BackportPage> self(this);
+    Sheet* s = extraBuildsSheet(window(), m_extra, &boxes, &pro);
+    // Read before exec() returns: the sheet deletes itself after its answer.
+    ExtraBuilds picked;
+    connect(s, &Sheet::finished, this, [&picked, boxes, pro](int) {
+        for (QCheckBox* c : boxes)
+            if (c->isChecked())
+                picked.sdks << c->property("sdk").toInt();
+        picked.pro = pro->isChecked();
+    });
+    const int r = s->exec();
+    if (!self || r <= 0)
+        return false; // Cancel or Esc: as it was
+    *chosen = r == 1 ? ExtraBuilds{} : picked;
+    return true;
+}
+
+void BackportPage::chooseExtraBuilds()
+{
+    updateExtraButton(); // a click toggles the button: it shows the choice, not the click
+    if (!isIdle() || !engineHasTest8Tools())
+        return;
+    ExtraBuilds picked;
+    if (!askExtraBuilds(&picked))
+        return;
+    m_extra = picked;
+    updateExtraButton();
+    log(QStringLiteral("INFO"), QStringLiteral("Extra builds: %1")
+                                    .arg(m_extra.any() ? extraParts(m_extra).join(QStringLiteral(", ")) : QStringLiteral("off")));
+    updateModeLine();
+}
+
+bool BackportPage::beginExtraBuilds(const QJsonObject& mainResult)
+{
+    m_extraQueue.clear();
+    m_extraDone = {};
+    if (!m_runExtra.any() || isCancelling() || mainResult.value(QStringLiteral("status")).toString() != QLatin1String("DONE"))
+        return false;
+    BackportRow* r = m_model->rowByKey(m_runRowKey);
+    if (!r)
+        return false;
+    const ExtraPlan plan = extraJobs(m_runExtra, m_runOptions.value(QStringLiteral("target_sdk")).toInt(),
+                                     m_runOptions.value(QStringLiteral("pssr2")).toBool(), r->game.sdk,
+                                     m_runOptions.value(QStringLiteral("allow_sdk_raise")).toBool());
+    for (const auto& [what, why] : plan.skipped) {
+        m_extraDone.append(QJsonObject{{QStringLiteral("what"), what}, {QStringLiteral("status"), QStringLiteral("SKIPPED")},
+                                       {QStringLiteral("headline"), why}});
+        log(QStringLiteral("INFO"), QStringLiteral("    Extra build %1 skipped: %2").arg(what, why));
+    }
+    m_extraZip = mainResult.value(QStringLiteral("zip")).toObject().value(QStringLiteral("path")).toString();
+    m_extraQueue = plan.run;
+    if (m_extraZip.isEmpty() || !QFileInfo(m_extraZip).isFile()) {
+        log(QStringLiteral("WARN"), QStringLiteral("    Extra builds skipped: this game's backport ZIP is not there"));
+        m_extraQueue.clear();
+    }
+    if (m_extraQueue.isEmpty()) {
+        if (!m_extraDone.isEmpty())
+            r->result.insert(QStringLiteral("extra_builds"), m_extraDone);
+        return false;
+    }
+    startNextExtraBuild();
+    return true;
+}
+
+void BackportPage::startNextExtraBuild()
+{
+    BackportRow* r = m_model->rowByKey(m_runRowKey);
+    if (!r || m_extraQueue.isEmpty() || isCancelling()) {
+        finishExtraBuilds();
+        return;
+    }
+    // The standalone program, started meanwhile, would share the engine's
+    // work folder with this job: the run stops, as after a cancel.
+    if (bp::foreignEngineRunning()) {
+        log(QStringLiteral("WARN"), QStringLiteral("Run stopped: PS5 Backport GUI was started meanwhile"));
+        emit toastRequested(Tone::Warn, FW_TR("Run stopped"),
+                            FW_TR("PS5 Backport GUI was started during the run. Close it, then start the remaining games again."));
+        setRunState(RunState::Cancelling);
+        finishExtraBuilds();
+        return;
+    }
+    const ExtraJob next = m_extraQueue.takeFirst();
+    const QJsonObject job = next.pro
+        ? proBuildJob(m_extraZip, m_runOutputDir, r, QFileInfo(r->game.path).isDir() ? r->game.path : QString())
+        : sdkJob(next.sdk, m_extraZip, m_runOutputDir, r, m_runOptions.value(QStringLiteral("allow_sdk_raise")).toBool());
+    m_extraWhat = next.what;
+    m_inExtra = true;
+    // The row keeps its own result; the extra build's progress shows on it meanwhile.
+    m_rowSavedStatus = r->status;
+    m_rowSavedTone = r->tone;
+    m_rowSavedDetail = r->detail;
+    m_current->setFullText(FW_TR("Extra build (%1): %2  —  game %3 of %4")
+                               .arg(next.what, nameOr(*r))
+                               .arg(m_runIndex + 1)
+                               .arg(m_runKeys.size()));
+    startWorker(job);
+}
+
+void BackportPage::extraBuildFinished(const QJsonObject& result)
+{
+    m_inExtra = false;
+    if (auto* r = m_model->rowByKey(m_runRowKey)) {
+        r->status = m_rowSavedStatus;
+        r->tone = m_rowSavedTone;
+        r->detail = m_rowSavedDetail;
+        r->pct = 0;
+        m_model->rowChanged(m_runRowKey);
+    }
+    const QString status = result.value(QStringLiteral("status")).toString();
+    const QString headline = result.value(QStringLiteral("headline")).toString();
+    const QString output = result.value(QStringLiteral("output")).toString();
+    QJsonObject done{{QStringLiteral("what"), m_extraWhat}, {QStringLiteral("status"), status}, {QStringLiteral("headline"), headline}};
+    if (!output.isEmpty())
+        done.insert(QStringLiteral("output"), output);
+    m_extraDone.append(done);
+    const bool ok = status == QLatin1String("DONE");
+    log(ok ? QStringLiteral("OK") : QStringLiteral("WARN"),
+        QStringLiteral("    Extra build %1: %2").arg(m_extraWhat, headline.isEmpty() ? status : headline));
+    if (ok && !output.isEmpty())
+        log(QStringLiteral("OK"), QStringLiteral("        ZIP: %1").arg(output));
+    startNextExtraBuild();
+}
+
+void BackportPage::finishExtraBuilds()
+{
+    m_inExtra = false;
+    m_extraQueue.clear();
+    if (auto* r = m_model->rowByKey(m_runRowKey); r && !m_extraDone.isEmpty())
+        r->result.insert(QStringLiteral("extra_builds"), m_extraDone);
+    m_extraDone = {};
+    ++m_runIndex;
+    runNext();
+}
+
+// ---- 0.3.5-test8: ShadowMountPlus package, test result ---------------------------------------
+
+QJsonObject BackportPage::smplusJob(const QString& zip, const QString& outputRoot, const QString& titleId, const QString& title)
+{
+    return {{QStringLiteral("cmd"), QStringLiteral("smplus")},
+            {QStringLiteral("package"), QDir::toNativeSeparators(zip)},
+            {QStringLiteral("output_root"), outputRoot.isEmpty() ? QDir::toNativeSeparators(QFileInfo(zip).absolutePath()) : outputRoot},
+            {QStringLiteral("title_id"), titleId},
+            {QStringLiteral("title"), title}};
+}
+
+void BackportPage::makeSmplus(const QStringList& keys)
+{
+    if (!idleForNewWork() || !engineUsable() || !standaloneEngineIdle())
+        return;
+    std::vector<Item> items;
+    for (const QString& k : keys)
+        if (const BackportRow* r = m_model->rowByKey(k))
+            if (const QString zip = backportZipOf(*r); !zip.isEmpty())
+                items.push_back({smplusJob(zip, outputRoot(), r->game.titleId, r->game.title), k, QFileInfo(zip).fileName()});
+    if (items.empty()) {
+        const QStringList files = QFileDialog::getOpenFileNames(this, FW_TR("Choose the backport ZIP(s) for ShadowMountPlus 1.7"),
+                                                                m_outField->path(),
+                                                                FW_TR("Backport ZIP") + QStringLiteral(" (*.zip);;") + FW_TR("All files") + QStringLiteral(" (*)"));
+        // The worker reads the title ID from the ZIP's name.
+        for (const QString& f : files)
+            items.push_back({smplusJob(f, outputRoot(), QString(), QString()), QString(), QFileInfo(f).fileName()});
+    }
+    if (items.empty())
+        return;
+    QPointer<BackportPage> self(this);
+    const bool go = Sheet::confirm(window(), FW_TR("ShadowMountPlus 1.7 package"),
+                                   i18n::translate(kSmplusWhat).arg(kBackportsDir) + QStringLiteral("\n\n") + i18n::translate(kBackporkNote),
+                                   FW_TR("Cancel"), FW_TR("Make the package"), false, Sheet::Icon::Info);
+    if (!self || !go || !isIdle())
+        return;
+    startBatch(Kind::SmPlus, std::move(items));
+}
+
+QUrl BackportPage::issueFormUrl(const QList<QPair<QString, QString>>& fields)
+{
+    QStringList parts;
+    for (const auto& [k, v] : fields)
+        parts << QString::fromLatin1(QUrl::toPercentEncoding(k)) + u'=' + QString::fromLatin1(QUrl::toPercentEncoding(v));
+    QUrl url(QString::fromLatin1(bp::kIssuesUrl));
+    url.setQuery(parts.join(u'&'), QUrl::StrictMode);
+    return url;
+}
+
+QString BackportPage::resultOptions(const QJsonObject& result)
+{
+    const QJsonObject used = result.value(QStringLiteral("options")).toObject();
+    int sdk = used.value(QStringLiteral("target_sdk")).toInt();
+    if (sdk <= 0)
+        sdk = 4;
+    QString text = QStringLiteral("Target SDK %1 (FW %1.00+)").arg(sdk);
+    if (used.value(QStringLiteral("pro_fix")).toBool())
+        text += QStringLiteral(", PS5 Pro fix");
+    if (used.value(QStringLiteral("pssr2")).toBool())
+        text += QStringLiteral(", PS5 Pro console (Pro FW 9.00+ only)");
+    if (used.value(QStringLiteral("offline_mode")).toBool())
+        text += QStringLiteral(", Offline mode (skip PSN sign-in)");
+    if (result.contains(QStringLiteral("sdk_raised_above_own")))
+        text += QStringLiteral(", above the game's own SDK (allowed, untested)");
+    // The jobs run on its backport since (this session's menu and header).
+    QStringList since;
+    for (const auto& [key, name] : {std::pair{"sdk_rebuild", "rebuilt with another SDK"}, std::pair{"pssr2_test", "PS5 Pro build"},
+                                    std::pair{"fakelib_swap", "AMPR / PlayGo switched"}, std::pair{"dlc", "DLC added"}})
+        if (result.value(QLatin1String(key)).toObject().value(QStringLiteral("status")).toString() == QLatin1String("DONE"))
+            since << QLatin1String(name);
+    return since.isEmpty() ? text : text + QStringLiteral(" + ") + since.join(QStringLiteral(", "));
+}
+
+QUrl BackportPage::testResultUrl(const BackportRow& row, const QString& revision)
+{
+    const bp::Game& g = row.game;
+    // Never the folder's name: it is the user's, not the game's.
+    const QString name = !g.title.isEmpty() ? g.title : !g.titleId.isEmpty() ? g.titleId : QStringLiteral("unknown game");
+    QString title = QStringLiteral("[Result]: ") + name;
+    if (!g.title.isEmpty() && !g.titleId.isEmpty())
+        title += QStringLiteral(" (%1)").arg(g.titleId);
+    QList<QPair<QString, QString>> fields{
+        {QStringLiteral("template"), QStringLiteral("test_result.yml")},
+        {QStringLiteral("title"), title},
+        {QStringLiteral("tool_version"), QStringLiteral("%1 (backend %2) in exFAT Image Builder")
+                                             .arg(QLatin1String(bp::kEngineVersion), revision.isEmpty() ? QStringLiteral("not ready") : revision)},
+        {QStringLiteral("options"), resultOptions(row.result)}};
+    for (const auto& [k, v] : {std::pair{QStringLiteral("game_title"), g.title}, std::pair{QStringLiteral("ppsa"), g.titleId},
+                               std::pair{QStringLiteral("game_version"), g.version}})
+        if (!v.isEmpty())
+            fields.append({k, v});
+    return issueFormUrl(fields);
+}
+
+void BackportPage::reportTestResult(const QString& key)
+{
+    const BackportRow* r = m_model->rowByKey(key);
+    if (!r)
+        return;
+    const QUrl url = testResultUrl(*r, m_engineRevision);
+    log(QStringLiteral("INFO"), QStringLiteral("Opening the GitHub test result form for %1: %2")
+                                    .arg(r->game.title.isEmpty() ? idOr(*r) : r->game.title, QString::fromLatin1(bp::kIssuesUrl)));
+    QDesktopServices::openUrl(url);
+}
+
+// ---- 0.3.5-test8: explain a console crash ----------------------------------------------------
+
+void BackportPage::explainCrash(const QString& key)
+{
+    if (m_explainReading || !idleForNewWork() || !engineUsable() || !standaloneEngineIdle())
+        return;
+    QPointer<BackportPage> self(this);
+    // The log: PS5 connect's kernel log, when it holds one, or a file.
+    QStringList logs;
+    QString temp;
+    const QStringList live = services::liveKlogLines();
+    bool useLive = false;
+    if (!live.isEmpty()) {
+        auto* s = new Sheet(window(), FW_TR("Explain a console crash"), Sheet::Icon::Info);
+        s->addText(FW_TR("Read the kernel log of PS5 connect (%1 lines), or a console log saved earlier?").arg(QLocale().toString(live.size())));
+        s->addButton(FW_TR("Cancel"), Sheet::Role::Safe);
+        s->addButton(FW_TR("Choose a file…"), Sheet::Role::Safe);
+        s->addButton(FW_TR("Use the kernel log"), Sheet::Role::Primary);
+        const int choice = s->exec();
+        if (!self || choice <= 0 || !isIdle())
+            return;
+        useLive = choice == 2;
+    }
+    if (useLive) {
+        QString err;
+        if (!bp::ensureFolders(&err)) {
+            Sheet::message(window(), FW_TR("Explain a console crash"), err, Sheet::Icon::Error);
+            return;
+        }
+        temp = QDir(bp::folders().jobsDir)
+                   .filePath(QStringLiteral("live_klog_%1_%2.txt").arg(QCoreApplication::applicationPid()).arg(QDateTime::currentMSecsSinceEpoch()));
+        QFile f(temp);
+        if (!f.open(QIODevice::WriteOnly) || f.write((live.join(u'\n') + u'\n').toUtf8()) < 0) {
+            Sheet::message(window(), FW_TR("Explain a console crash"), FW_TR("%1 cannot be written: %2").arg(QDir::toNativeSeparators(temp), f.errorString()),
+                           Sheet::Icon::Error);
+            f.remove();
+            return;
+        }
+        f.close();
+        logs << temp;
+    } else {
+        logs = QFileDialog::getOpenFileNames(this, FW_TR("Choose the console log of the crash (a kernel log, or a PS5_logs ZIP)"), QString(),
+                                             FW_TR("Console log") + QStringLiteral(" (*.txt *.log *.klog *.zip);;") + FW_TR("All files")
+                                                 + QStringLiteral(" (*)"));
+        if (!self || logs.isEmpty())
+            return;
+    }
+    // Reading a log of several MB and the engine's run records: off the UI thread.
+    const BackportRow* row = m_model->rowByKey(key);
+    const QJsonObject rowResult = row ? row->result : QJsonObject();
+    const QString rowZip = row ? backportZipOf(*row) : QString();
+    const QString runsDir = bp::folders().runsDir;
+    const bool readRecords = mayReadSharedFiles();
+    m_explainTemp = temp;
+    m_explainReading = true;
+    updateButtons();
+    setState(FW_TR("Reading the console log…"), Tone::Info);
+    (void)QtConcurrent::run([self, logs, key, rowResult, rowZip, runsDir, readRecords] {
+        ExplainInput in;
+        if (auto r = bp::crash::readLogs(logs); !r.ok()) {
+            in.error = r.error().message;
+        } else {
+            in.logs = r.value();
+            QStringList texts;
+            for (const auto& l : in.logs)
+                texts << l.text;
+            const QString text = texts.join(u'\n');
+            in.titles = bp::crash::titles(text);
+            const QStringList sdks = bp::crash::titleSdks(text);
+            in.ran = sdks.isEmpty() ? QString() : bp::crash::sdkWordFirmware(sdks.last());
+            for (const auto& b : bp::crash::fatalBlocks(text))
+                in.anyException = in.anyException || b.hasException;
+            if (!rowResult.isEmpty())
+                in.build = bp::crash::buildFromResult(rowResult, QStringLiteral("this session"));
+            if (!in.build && !in.titles.isEmpty() && readRecords)
+                in.build = bp::crash::pickBuild(bp::crash::localBuilds(runsDir, in.titles.last()), in.titles.last(), in.ran);
+        }
+        QMetaObject::invokeMethod(qApp, [self, in, logs, key, rowZip] {
+            if (self)
+                self->explainRead(in, logs, key, rowZip);
+        });
+    });
+}
+
+void BackportPage::explainRead(const ExplainInput& in, const QStringList& logPaths, const QString& rowKey, const QString& rowZip)
+{
+    m_explainReading = false;
+    showEngineState();
+    updateButtons();
+    auto dropTemp = [this] {
+        if (!m_explainTemp.isEmpty())
+            QFile::remove(m_explainTemp);
+        m_explainTemp.clear();
+    };
+    if (!in.error.isEmpty()) {
+        dropTemp();
+        Sheet::message(window(), FW_TR("Explain a console crash"), in.error, Sheet::Icon::Warning);
+        return;
+    }
+    if (in.logs.isEmpty()) {
+        dropTemp();
+        Sheet::message(window(), FW_TR("Explain a console crash"),
+                       FW_TR("No console log was found in that file. Choose the kernel log text file, or the ZIP that the crash "
+                             "dump capture (PS5 connect) or the Log Sender wrote."));
+        return;
+    }
+    std::optional<bp::crash::Build> build = in.build;
+    QPointer<BackportPage> self(this);
+    if (!build && in.anyException) {
+        const QString first = in.titles.isEmpty() ? FW_TR("The log does not say which game crashed.")
+                                                   : FW_TR("No build of %1 was found in the PS5 Backport engine's records.").arg(in.titles.last());
+        const bool choose = Sheet::confirm(window(), FW_TR("Explain a console crash"),
+                                           first + QStringLiteral("\n\n")
+                                               + FW_TR("Choose the build's record now (its result.json or BACKPORT_MANIFEST.json, or an "
+                                                       "Export logs ZIP)? Without it the crash is still explained, but the missing "
+                                                       "function cannot be named."),
+                                           FW_TR("No"), FW_TR("Choose the record…"), false, Sheet::Icon::Info);
+        if (!self)
+            return;
+        if (choose) {
+            const QStringList files = QFileDialog::getOpenFileNames(
+                this, FW_TR("Choose the build record (result.json, BACKPORT_MANIFEST.json or a logs ZIP)"), QString(),
+                FW_TR("Build record") + QStringLiteral(" (*.json *.zip);;") + FW_TR("All files") + QStringLiteral(" (*)"));
+            if (!self)
+                return;
+            const QList<bp::crash::Build> found = bp::crash::readBuilds(files);
+            if (!found.isEmpty())
+                build = bp::crash::pickBuild(found, in.titles.isEmpty() ? QString() : in.titles.last(), in.ran).value_or(found.last());
+        }
+    }
+    if (!isIdle()) {
+        dropTemp();
+        idleForNewWork();
+        return;
+    }
+    QString package = build ? build->zip : QString();
+    if (package.isEmpty() || !QFileInfo(package).isFile())
+        package = rowZip;
+    if (!package.isEmpty() && !QFileInfo(package).isFile())
+        package.clear();
+    QStringList names;
+    for (const QString& p : logPaths)
+        names << (p == m_explainTemp ? QStringLiteral("PS5 connect kernel log") : QFileInfo(p).fileName());
+    log(QStringLiteral("INFO"), QStringLiteral("Explain a console crash: %1").arg(names.join(QStringLiteral(", ")))
+                                    + (build ? QStringLiteral(" · build %1 SDK %2").arg(build->titleId).arg(build->targetSdk > 0 ? build->targetSdk : 4)
+                                             : QStringLiteral(" · no build record"))
+                                    + (package.isEmpty() ? QString() : QStringLiteral(" · with its backport ZIP")));
+    m_explainLogs = in.logs;
+    m_explainBuild = build;
+    startBatch(Kind::Explain, {{bp::crash::explainJob(logPaths, package), rowKey, names.join(QStringLiteral(", "))}});
+    if (!isRunning())
+        dropTemp(); // refused (PS5 Backport GUI started meanwhile)
+}
+
+void BackportPage::explainFinished(const QJsonObject& result)
+{
+    if (result.value(QStringLiteral("status")).toString() != QLatin1String("DONE")) {
+        // The worker failed: the log and the build record still explain most of it.
+        const QString headline = result.value(QStringLiteral("headline")).toString();
+        log(QStringLiteral("WARN"), QStringLiteral("Explain a console crash: %1").arg(headline.isEmpty() ? QStringLiteral("the worker stopped") : headline));
+    }
+    for (const auto& [key, label] : {std::pair{"identity_error", "identity error"}, std::pair{"named_error", "named error"}})
+        if (const QString e = result.value(QLatin1String(key)).toString(); !e.isEmpty())
+            log(QStringLiteral("INFO"), QStringLiteral("    %1: %2").arg(QLatin1String(label), e));
+    const auto ex = bp::crash::explain(m_explainLogs, {}, result.value(QStringLiteral("identity")).toObject(),
+                                       result.value(QStringLiteral("named")).toArray(), m_explainBuild);
+    m_explainLogs.clear();
+    m_explainBuild.reset();
+    const QStringList lines = bp::crash::reportText(ex);
+    log(QStringLiteral("INFO"), QStringLiteral("Crash explained: %1").arg(ex.verdict));
+    m_current->setFullText(FW_TR("Crash explained"));
+    QPointer<BackportPage> self(this);
+    const int choice = explanationSheet(lines)->exec();
+    if (self && choice == 1)
+        reportProblem();
+}
+
+Sheet* BackportPage::explanationSheet(const QStringList& lines)
+{
+    auto* s = new Sheet(window(), FW_TR("Explain a console crash"), Sheet::Icon::None, size::dialogWide);
+    s->addText(FW_TR("What stopped the game, from the console log and the PS5 Backport engine's record of the build. Nothing was "
+                     "sent anywhere. The text is in English, ready to paste into a report."));
+    auto* text = new QTextEdit(s);
+    text->setReadOnly(true);
+    text->setAccessibleName(FW_TR("Explanation"));
+    text->setMinimumHeight(320);
+    text->setPlainText(lines.join(u'\n'));
+    text->setStyleSheet(QStringLiteral("QTextEdit{background:%1;border:1px solid %2;border-radius:10px;}").arg(hex(color::field_bg), hex(color::border_2)));
+    keepLeftToRight(text); // English report text in any language
+    s->body()->addWidget(text);
+    const QString copied = lines.join(u'\n') + QStringLiteral("\n\n")
+        + QStringLiteral("(Explained by exFAT Image Builder with the PS5 Backport engine %1)").arg(QLatin1String(bp::kEngineVersion));
+    auto* copy = s->addButton(FW_TR("Copy text"), Sheet::Role::Aside);
+    connect(copy, &QPushButton::clicked, s, [this, copy, copied] {
+        if (auto* cb = QApplication::clipboard())
+            cb->setText(copied);
+        copy->setText(FW_TR("Copied"));
+        QTimer::singleShot(1500, copy, [copy] { copy->setText(FW_TR("Copy text")); });
+        log(QStringLiteral("OK"), QStringLiteral("Crash explanation copied: paste it into your GitHub report."));
+    });
+    s->addButton(FW_TR("Report a problem…"), Sheet::Role::Safe); // 1
+    s->addButton(FW_TR("Close"), Sheet::Role::Close);
+    return s;
+}
+
 // ---- screenshots -----------------------------------------------------------------------------
 
 QStringList BackportPage::demoStates() const
 {
-    return {QStringLiteral("library"), QStringLiteral("running")};
+    QStringList states{QStringLiteral("library"), QStringLiteral("running")};
+    if (engineHasTest8Tools())
+        states << QStringLiteral("crash-explained") << QStringLiteral("extra-builds");
+    return states;
 }
 
 void BackportPage::applyDemoState(const QString& name)
 {
     leaveDemoRun();
+    if (auto* s = qobject_cast<Sheet*>(m_demoSheet.data()))
+        s->close(-1);
     m_demo = true;
     ++m_scanGen;
     if (m_scanCancel)
@@ -4342,6 +5020,61 @@ void BackportPage::applyDemoState(const QString& name)
         log(QStringLiteral("OK"), QStringLiteral("    Backport ZIP: D:\\Backports\\FW 4xx PPSA27500 ONE PIECE (01.003.000) backport files.zip"));
         log(QStringLiteral("INFO"), QStringLiteral("PPSA09232: Patching, signing and packaging"));
     }
+    if (name == QLatin1String("crash-explained")) {
+        // The explanation of a specimen console log: a game that called a
+        // function its firmware lacks, the call stack naming it (as the
+        // engine's explain job names it), the build's record ranking the rest.
+        const QString klog = QStringLiteral(
+            "<118>[Syscore App] createApp PPSA09232\n"
+            "<118>SDK vesion: PS4:00000000 PPR:04000031\n"
+            "[PFAuthClient][ERROR] 0x80410131\n"
+            "# A user thread receives a fatal signal\n"
+            "# signal: 11 (SIGSEGV)\n"
+            "# exception: 0xa0020101 (PRX_NOT_RESOLVED_FUNCTION)\n"
+            "# thread name: GameMain\n"
+            "# proc name: eboot.bin\n"
+            "# backtrace:\n"
+            "# 0000000800012345\n"
+            "# dynamic libraries:\n"
+            "# /app0/eboot.bin\n"
+            "#   xotext: 0000000800000000:0000000800100000\n");
+        const QJsonArray missing{
+            QJsonObject{{QStringLiteral("nid"), QStringLiteral("La9uyZv4Kvw")}, {QStringLiteral("name"), QStringLiteral("sceKernelGetLowEnergyCpuMask")},
+                        {QStringLiteral("library"), QStringLiteral("libkernel")}, {QStringLiteral("missing_from"), QStringLiteral("4.00")},
+                        {QStringLiteral("missing_to"), QStringLiteral("12.60")}, {QStringLiteral("used_by"), QJsonArray{QStringLiteral("eboot.bin")}}},
+            QJsonObject{{QStringLiteral("nid"), QStringLiteral("q3XgFm0vYVM")}, {QStringLiteral("name"), QStringLiteral("sceAudioOut2PortSetAttributes")},
+                        {QStringLiteral("library"), QStringLiteral("libSceAudioOut2")}, {QStringLiteral("missing_from"), QStringLiteral("4.00")},
+                        {QStringLiteral("missing_to"), QStringLiteral("7.61")}, {QStringLiteral("used_by"), QJsonArray{QStringLiteral("sce_module/libfmod.prx")}}}};
+        bp::crash::Build b;
+        b.source = QStringLiteral("this session");
+        b.titleId = QStringLiteral("PPSA09232");
+        b.title = QStringLiteral("Ghost Song");
+        b.version = QStringLiteral("01.005.000");
+        b.targetSdk = 4;
+        b.missing = missing;
+        const QJsonObject identity{{QStringLiteral("firmware"), QJsonObject{{QStringLiteral("value"), QStringLiteral("7.61")}}},
+                                   {QStringLiteral("model"), QJsonObject{{QStringLiteral("value"), QStringLiteral("BASE")}}}};
+        const QJsonArray named{QJsonObject{{QStringLiteral("member"), QStringLiteral("eboot.bin")}, {QStringLiteral("offset"), QStringLiteral("0x12345")},
+                                           {QStringLiteral("nid"), QStringLiteral("La9uyZv4Kvw")}, {QStringLiteral("via"), QStringLiteral("call into the import stub")},
+                                           {QStringLiteral("name"), QStringLiteral("sceKernelGetLowEnergyCpuMask")}}};
+        const auto ex = bp::crash::explain({{QStringLiteral("klog.txt"), klog}}, {}, identity, named, b);
+        auto* s = explanationSheet(bp::crash::reportText(ex));
+        s->open();
+        m_demoSheet = s;
+    } else if (name == QLatin1String("extra-builds")) {
+        // The chooser, with two SDK builds and the PS5 Pro build ticked.
+        ExtraBuilds pick;
+        pick.sdks = {9, 12};
+        pick.pro = true;
+        m_extra = pick;
+        updateExtraButton();
+        updateModeLine();
+        QList<QCheckBox*> boxes;
+        QCheckBox* pro = nullptr;
+        auto* s = extraBuildsSheet(window(), pick, &boxes, &pro);
+        s->open();
+        m_demoSheet = s;
+    }
     setScanText(FW_TR("Last scan %1").arg(QTime(14, 2).toString(QStringLiteral("HH:mm")))); // the live line's words
     updateButtons();
     updateLibraryState();
@@ -4362,9 +5095,14 @@ void BackportPage::leaveDemoRun()
 
 void BackportPage::clearDemoState()
 {
+    if (auto* s = qobject_cast<Sheet*>(m_demoSheet.data()))
+        s->close(-1);
     if (!m_demo)
         return;
     leaveDemoRun();
+    m_extra = {}; // the chooser's demo ticked some
+    updateExtraButton();
+    updateModeLine();
     m_model->clear();
     m_settings = mayReadSharedFiles() ? bp::loadSettings() : bp::Settings();
     m_suppressSave = true;

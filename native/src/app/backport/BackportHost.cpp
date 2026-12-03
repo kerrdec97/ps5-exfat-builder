@@ -409,6 +409,9 @@ bool Worker::killable() const
 {
     if (m_cmd == QLatin1String("restore"))
         return false;
+    // Explain a console crash (0.3.5-test8) only reads: it may stop at once.
+    if (m_cmd == QLatin1String("explain"))
+        return true;
     if (m_phase.isEmpty())
         return m_cmd == QLatin1String("backport") || m_cmd == QLatin1String("selftest");
     return m_phase == QLatin1String("engine");

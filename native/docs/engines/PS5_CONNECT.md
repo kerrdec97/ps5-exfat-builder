@@ -120,6 +120,7 @@ Raw TCP like `_pl_send`: connect (`ps5.connectTimeoutSeconds`, legacy 10 s), 64 
 
 `KlogClient`: TCP to `ps5.klogPort` (3232), lines split on `\n` with `\r` stripped and empty lines dropped, UTF-8 decoded per complete line (the legacy decoded per 4 KiB read and could split characters), legacy keyword tags. A line longer than 16 KiB (`KlogLineSplitter::kMaxLineBytes`), also one still without its `\n`, is cut there at a character boundary and ends in "…"; the rest of it up to the next `\n` is dropped. Reconnects after a configurable delay (the legacy viewer did not reconnect). `KlogClient::withBatches()` hands lines over in batches, at most every 100 ms (`kBatchMs`) and when a connection ends; the per-line constructor is a wrapper over it. The line buffer for the viewer is the UI's job (legacy defect 4: unbounded): the PS5 connect page posts one event per batch and keeps at most 20,000 lines each in the view, the paused buffer and the not yet shown lines.
 `KlogSession::waitFor(matcher, T)` / `waitForKlogLine()`: Matched / Timeout / ConnectionLost / Cancelled, with every line seen.
+The viewer's lines (shown, held back while paused, not yet shown) are offered to Backport › "Explain a console crash…" through `app/services/LiveKlog.h` (`setLiveKlogSource()` while the page exists; no second copy); see `BACKPORT.md`.
 
 ## Crash-dump capture (`CrashDumps.h`, job `ps5.crashdumps.capture`)
 

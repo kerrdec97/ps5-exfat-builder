@@ -490,7 +490,8 @@ private slots:
         QCOMPARE(d.first().second, QStringLiteral("V24 PRO (PS5 Pro FW 9.05+). Console results: users"));
         const QJsonObject note{{QStringLiteral("title_recipe"), QJsonObject{{QStringLiteral("used"), false}, {QStringLiteral("note"), QStringLiteral("Another version")}}}};
         QCOMPARE(pages::BackportPage::newerEngineDetails(note).first().second, QStringLiteral("Another version"));
-        if (QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test5") || QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test7"))
+        if (QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test5") || QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test7")
+            || QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test8"))
             QVERIFY(pages::BackportPage::engineHasDlc());
     }
 };

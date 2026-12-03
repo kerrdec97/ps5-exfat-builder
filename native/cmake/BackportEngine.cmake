@@ -16,11 +16,12 @@
 #            release file, one line of lowercase hex (for the release scripts)
 #
 #   FW_BACKPORT_ENGINE_VERSION  which pinned release to bundle:
-#                            0.3.5-test7 (default; the owner's TESTING build,
-#                            testing-0.3.5-test7, 29 Nov 2026, published 2 Dec:
+#                            0.3.5-test8 (default; the owner's TESTING build,
+#                            testing-0.3.5-test8, published 2 Dec 2026:
 #                            Windows, Linux x86_64, macOS arm64 and x86_64),
-#                            0.3.5-test5 (testing-0.3.5-test5, 27 Nov 2026, the
-#                            same four platforms), or on Windows only
+#                            0.3.5-test7 (testing-0.3.5-test7, 29 Nov 2026) or
+#                            0.3.5-test5 (testing-0.3.5-test5, 27 Nov 2026), the
+#                            same four platforms, or on Windows only
 #                            0.3.5-test4 (v0.3.5-test4, 17 Nov 2026) or 0.3.4
 #                            (early-testing-beta-0.3.4, the last regular release).
 #                            Example:
@@ -39,8 +40,8 @@
 # packaging/make-release.ps1 compares the bundled file with the FIRST
 # FW_BACKPORT_ENGINE_SHA256 line below, i.e. the default version's Windows exe.
 
-set(FW_BACKPORT_ENGINE_VERSION "0.3.5-test7" CACHE STRING "PS5 Backport engine release to bundle (0.3.5-test7 or 0.3.5-test5; on Windows also 0.3.5-test4 or 0.3.4)")
-set_property(CACHE FW_BACKPORT_ENGINE_VERSION PROPERTY STRINGS "0.3.5-test7" "0.3.5-test5" "0.3.5-test4" "0.3.4")
+set(FW_BACKPORT_ENGINE_VERSION "0.3.5-test8" CACHE STRING "PS5 Backport engine release to bundle (0.3.5-test8, 0.3.5-test7 or 0.3.5-test5; on Windows also 0.3.5-test4 or 0.3.4)")
+set_property(CACHE FW_BACKPORT_ENGINE_VERSION PROPERTY STRINGS "0.3.5-test8" "0.3.5-test7" "0.3.5-test5" "0.3.5-test4" "0.3.4")
 
 # This platform's release file: Windows, Linux or macOS, and the architecture.
 if(WIN32)
@@ -73,7 +74,25 @@ endif()
 
 set(_engine_asset "")
 set(FW_BACKPORT_ENGINE_SHA256 "")
-if(FW_BACKPORT_ENGINE_VERSION STREQUAL "0.3.5-test7")
+if(FW_BACKPORT_ENGINE_VERSION STREQUAL "0.3.5-test8")
+    set(_engine_tag "testing-0.3.5-test8")
+    set(FW_BACKPORT_ENGINE_REVISION "3e08eda5-69525da297")
+    set(FW_BACKPORT_ENGINE_TESTING ON)
+    if(_engine_os STREQUAL "windows")
+        set(FW_BACKPORT_ENGINE_SHA256 "dbed62479e22bccffa5f17ae675055aa6855afc60ecd49d76983de2bc0d0a44b")
+        set(_engine_asset "PS5BackportGUI-0.3.5-test8.exe")
+    elseif(_engine_os STREQUAL "linux" AND _engine_arch STREQUAL "x86_64")
+        set(FW_BACKPORT_ENGINE_SHA256 "7293b26e28c29262d635ec4ad6ceec7532afbfbde9ed7cc13977ed49eb881a5c")
+        set(_engine_asset "PS5BackportGUI-0.3.5-test8-linux-x86_64.tar.gz")
+        set(_engine_top "PS5BackportGUI-0.3.5-test8-linux-x86_64")
+    elseif(_engine_os STREQUAL "macos" AND _engine_arch STREQUAL "arm64")
+        set(FW_BACKPORT_ENGINE_SHA256 "bd8623eb40f3eb4062a3b758c037cb26a3492e2051753c744808e1185b32ac49")
+        set(_engine_asset "PS5BackportGUI-0.3.5-test8-macos-arm64.zip")
+    elseif(_engine_os STREQUAL "macos" AND _engine_arch STREQUAL "x86_64")
+        set(FW_BACKPORT_ENGINE_SHA256 "4e42a78f8b5bcc4fe6625600debdaef2eccef4fa0e778bccfc28cb2e8725c452")
+        set(_engine_asset "PS5BackportGUI-0.3.5-test8-macos-x86_64.zip")
+    endif()
+elseif(FW_BACKPORT_ENGINE_VERSION STREQUAL "0.3.5-test7")
     set(_engine_tag "testing-0.3.5-test7")
     set(FW_BACKPORT_ENGINE_REVISION "3e08eda5-69525da297")
     set(FW_BACKPORT_ENGINE_TESTING ON)
@@ -126,7 +145,7 @@ elseif(FW_BACKPORT_ENGINE_VERSION STREQUAL "0.3.4")
         set(_engine_asset "PS5BackportGUI-0.3.4.exe")
     endif()
 else()
-    message(FATAL_ERROR "FW_BACKPORT_ENGINE_VERSION must be 0.3.5-test7, 0.3.5-test5, 0.3.5-test4 or 0.3.4, not \"${FW_BACKPORT_ENGINE_VERSION}\"")
+    message(FATAL_ERROR "FW_BACKPORT_ENGINE_VERSION must be 0.3.5-test8, 0.3.5-test7, 0.3.5-test5, 0.3.5-test4 or 0.3.4, not \"${FW_BACKPORT_ENGINE_VERSION}\"")
 endif()
 if(_engine_asset)
     set(FW_BACKPORT_ENGINE_URL "https://github.com/kerrdec97/PS5-Backport-GUI/releases/download/${_engine_tag}/${_engine_asset}")
@@ -148,7 +167,7 @@ set(_engine_src "")
 if(NOT _engine_asset)
     if(FW_BACKPORT_ENGINE_EXE OR FW_FETCH_BACKPORT_ENGINE)
         message(WARNING "PS5 Backport engine ${FW_BACKPORT_ENGINE_VERSION} has no release file for ${_engine_os} ${_engine_arch} "
-                        "(0.3.5-test7 and test5 have Windows, Linux x86_64, macOS arm64 and macOS x86_64; build one macOS architecture at a time): not bundled")
+                        "(0.3.5-test8, test7 and test5 have Windows, Linux x86_64, macOS arm64 and macOS x86_64; build one macOS architecture at a time): not bundled")
     endif()
 elseif(FW_BACKPORT_ENGINE_EXE)
     set(_engine_src "${FW_BACKPORT_ENGINE_EXE}")
