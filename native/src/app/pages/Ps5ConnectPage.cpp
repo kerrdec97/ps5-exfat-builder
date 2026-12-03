@@ -15,6 +15,7 @@
 #include "app/pages/ps5/ToolStack.h"
 #include "app/pages/ps5/TransferPanel.h"
 #include "app/services/JobSubmit.h"
+#include "app/services/LiveKlog.h"
 #include "app/ui/Components.h"
 #include "app/ui/Icons.h"
 #include "app/ui/LogView.h"
@@ -153,6 +154,15 @@ QString KlogModel::allText() const
     QString out;
     for (const auto& l : m_lines)
         out += l.received.toString(QStringLiteral("HH:mm:ss.zzz")) + u'\t' + ps5::klogTagName(l.tag) + u'\t' + l.text + u'\n';
+    return out;
+}
+
+QStringList KlogModel::texts() const
+{
+    QStringList out;
+    out.reserve(qsizetype(m_lines.size()));
+    for (const auto& l : m_lines)
+        out << l.text;
     return out;
 }
 
@@ -468,6 +478,7 @@ Ps5ConnectPage::Ps5ConnectPage(AppContext& ctx, JobQueueModel& queueModel, Paylo
 
 Ps5ConnectPage::~Ps5ConnectPage()
 {
+    services::clearLiveKlogSource(this);
     if (m_klogClient)
         m_klogClient->stop();
     waitQuietly(m_probe); // never rethrows into this (noexcept) destructor
@@ -1870,6 +1881,16 @@ QWidget* Ps5ConnectPage::buildKlog(QWidget* parent)
     h->addWidget(m_klogFollow);
 
     m_klog = new KlogModel(this);
+    // Backport › Explain a console crash may read what this viewer holds:
+    // the shown lines, those held back while paused, those not yet shown.
+    services::setLiveKlogSource(this, [this] {
+        QStringList lines = m_klog->texts();
+        for (const ps5::KlogLine& l : m_klogHeld)
+            lines << l.text;
+        for (const ps5::KlogLine& l : m_klogIncoming)
+            lines << l.text;
+        return lines;
+    });
     m_klogProxy = new QSortFilterProxyModel(this);
     m_klogProxy->setSourceModel(m_klog);
     m_klogProxy->setFilterCaseSensitivity(Qt::CaseInsensitive);

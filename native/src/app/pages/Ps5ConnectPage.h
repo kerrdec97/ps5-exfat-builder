@@ -75,6 +75,8 @@ public:
     void append(const std::vector<ps5::KlogLine>& lines); // one model change for the whole batch
     void clear();
     QString allText() const;
+    // The lines' text only, oldest first (Backport › Explain a console crash).
+    QStringList texts() const;
     int warnings() const { return m_warnings; }
     int errors() const { return m_errors; }
     const ps5::KlogLine* lineAt(int row) const;
