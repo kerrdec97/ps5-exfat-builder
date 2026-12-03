@@ -17,9 +17,11 @@
 #include "app/MainWindow.h"
 #include "app/backport/BackportCore.h"
 #include "app/backport/BackportHost.h"
+#include "app/backport/EngineLock.h"
 #include "app/pages/AboutPage.h"
 #include "app/pages/BackportPage.h"
 #include "app/pages/DumpCheckSheet.h"
+#include "app/services/LiveKlog.h"
 #include "app/ui/Sheet.h"
 #include "app/ui/Theme.h"
 #include "app/ui/Widgets.h"
@@ -37,6 +39,9 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QClipboard>
+#include <QUrlQuery>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
@@ -64,8 +69,11 @@ const char* const kFakeEngine =
     "findstr /c:\"selftest\" \"%~2\" >nul 2>&1\r\n"
     "if not errorlevel 1 goto selftest\r\n"
     "copy /y \"%~2\" \"%~dp0last-job.json\" >nul 2>&1\r\n"
+    "type \"%~2\">>\"%~dp0jobs.log\"\r\n"
+    "echo.>>\"%~dp0jobs.log\"\r\n"
     "echo start>>\"%~dp0starts.log\"\r\n"
     "echo {\"event\":\"progress\",\"stage\":\"BASELINE\",\"label\":\"Working\",\"detail\":\"\",\"pct\":10,\"phase\":\"engine\"}\r\n"
+    "if exist \"%~dp0results\\*.json\" goto queued\r\n"
     "if exist \"%~dp0result.json\" goto canned\r\n"
     "if exist \"%~dp0hold.flag\" goto hold\r\n"
     "set /p LINE=\r\n"
@@ -83,6 +91,14 @@ const char* const kFakeEngine =
     "type \"%~dp0result.json\"\r\n"
     "del \"%~dp0result.json\" >nul 2>&1\r\n"
     "exit /b 0\r\n"
+    // results\<n>.json: the next jobs' result lines, one file per job, in name order.
+    ":queued\r\n"
+    "for %%f in (\"%~dp0results\\*.json\") do (\r\n"
+    "type \"%%f\"\r\n"
+    "del \"%%f\"\r\n"
+    "exit /b 0\r\n"
+    ")\r\n"
+    "exit /b 0\r\n"
     ":selftest\r\n"
     "echo {\"event\":\"result\",\"status\":\"DONE\",\"revision\":\"fake-0001\"}\r\n"
     "exit /b 0\r\n";
@@ -96,8 +112,13 @@ const char* const kFakeEngineSh =
     "  exit 0\n"
     "fi\n"
     "cp \"$2\" \"$d/last-job.json\"\n"
+    "cat \"$2\" >> \"$d/jobs.log\"\n"
+    "echo >> \"$d/jobs.log\"\n"
     "echo start >> \"$d/starts.log\"\n"
     "echo '{\"event\":\"progress\",\"stage\":\"BASELINE\",\"label\":\"Working\",\"detail\":\"\",\"pct\":10,\"phase\":\"engine\"}'\n"
+    "for f in \"$d\"/results/*.json; do\n"
+    "  if [ -f \"$f\" ]; then cat \"$f\"; rm -f \"$f\"; exit 0; fi\n"
+    "done\n"
     "if [ -f \"$d/result.json\" ]; then\n"
     "  cat \"$d/result.json\"\n"
     "  rm -f \"$d/result.json\"\n"
@@ -263,6 +284,69 @@ class TstPagesbBackport : public QObject {
             return false;
         clickLater(cancel);
         return waitIdle();
+    }
+    // Every job the stand-in engine was given, in order.
+    QList<QJsonObject> jobs()
+    {
+        QList<QJsonObject> out;
+        for (const QByteArray& line : readAll(m_root.filePath(QStringLiteral("engine/jobs.log"))).split('\n'))
+            if (!line.trimmed().isEmpty())
+                out << QJsonDocument::fromJson(line.trimmed()).object();
+        return out;
+    }
+    // The next jobs' results (one per job, in this order).
+    void queueResults(const QList<QJsonObject>& results)
+    {
+        QDir(m_root.filePath(QStringLiteral("engine/results"))).removeRecursively();
+        int n = 0;
+        for (QJsonObject r : results) {
+            r.insert(QStringLiteral("event"), QStringLiteral("result"));
+            QVERIFY(fwtest::writeTextFile(m_root.filePath(QStringLiteral("engine/results/%1.json").arg(++n)),
+                                          QJsonDocument(r).toJson(QJsonDocument::Compact) + '\n'));
+        }
+    }
+    // Opens a game's menu and chooses `text` in it (false when it has no such entry).
+    bool chooseInRowMenu(const QString& titleId, const QString& text)
+    {
+        const int i = model()->indexOfKey(rowOf(titleId)->game.key);
+        auto* proxy = qobject_cast<QSortFilterProxyModel*>(table()->model());
+        const QModelIndex at = proxy->mapFromSource(model()->index(i, pages::BackportGameModel::TitleCol));
+        table()->setCurrentIndex(at);
+        table()->selectionModel()->select(at, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        bool found = false;
+        QTimer poll;
+        poll.setInterval(20);
+        connect(&poll, &QTimer::timeout, this, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu)
+                return;
+            poll.stop();
+            for (QAction* a : menu->actions())
+                if (a->text() == text && a->isEnabled()) {
+                    found = true;
+                    a->trigger();
+                }
+            menu->close();
+        });
+        poll.start();
+        emit table()->customContextMenuRequested(table()->visualRect(at).center());
+        return found;
+    }
+    // The games of the scan locations listed again (a demo state clears the list).
+    bool listed()
+    {
+        m_window->navigate(QStringLiteral("backport"));
+        if (!rowOf(QStringLiteral("PPSA10001")) || !rowOf(QStringLiteral("PPSA10002")))
+            page()->refresh();
+        return QTest::qWaitFor([this] { return rowOf(QStringLiteral("PPSA10001")) && rowOf(QStringLiteral("PPSA10002")); }, 60000)
+            && QTest::qWaitFor([this] { return headerButton(QStringLiteral("Switch AMPR / PlayGo\u2026"))->isEnabled(); }, 30000);
+    }
+    ui::IconButton* extraButton()
+    {
+        for (auto* b : page()->findChildren<ui::IconButton*>())
+            if (b->accessibleName() == QLatin1String("Extra builds (other SDKs, PS5 Pro)"))
+                return b;
+        return nullptr;
     }
 
 private slots:
@@ -1123,6 +1207,310 @@ private slots:
         QVERIFY2(raised.first().second.startsWith(QStringLiteral("SDK 6 (the game's own SDK (unknown)): every executable is labelled SDK 6, "
                                                                  "so the build loads on FW 6.00 and later only.")),
                  qPrintable(raised.first().second));
+    }
+
+    // 0.3.5-test8 "Extra builds": the + beside Target SDK opens the chooser
+    // (off at every start); after a game's backport the run makes each
+    // chosen build of its FW 4xx ZIP as its own job (the sdk job with the
+    // game's folder, then the pssr2 job), the backport job never sees the
+    // choice, and the results stay on the row. The skip rules of the
+    // window's extra_jobs. MOCK: a stand-in engine.
+    void extraBuildsFollowEachBackport()
+    {
+        using Page = pages::BackportPage;
+        // The rules first (gui.extra_jobs).
+        Page::ExtraBuilds pick;
+        pick.sdks = {12, 9, 9, 4};
+        pick.pro = true;
+        Page::ExtraPlan plan = Page::extraJobs(pick, 4, false, QStringLiteral("10.00"), false);
+        QCOMPARE(plan.run.size(), 2);
+        QCOMPARE(plan.run[0].what, QStringLiteral("SDK 9"));
+        QCOMPARE(plan.run[1].what, QStringLiteral("PS5 Pro build"));
+        QCOMPARE(plan.skipped.size(), 1);
+        QCOMPARE(plan.skipped[0].second, QStringLiteral("above this game's own SDK (10.00)"));
+        QCOMPARE(Page::extraJobs(pick, 4, false, QStringLiteral("10.00"), true).run.size(), 3); // allowed above its own SDK
+        plan = Page::extraJobs(pick, 9, true, QString(), false);
+        QVERIFY(plan.run.isEmpty());
+        QCOMPARE(plan.skipped.size(), 2); // SDK 12 not from a FW 4xx build; the main build is already a PS5 Pro build
+        QCOMPARE(plan.skipped[0].second, QStringLiteral("extra SDK builds are made from a Target SDK 4 (FW 4xx) build"));
+        QCOMPARE(Page::extraParts(pick), (QStringList{QStringLiteral("also SDK 4, SDK 9, SDK 9, SDK 12"), QStringLiteral("also a PS5 Pro build")}));
+
+        QVERIFY(listed());
+        ui::IconButton* plus = extraButton();
+        if (!Page::engineHasTest8Tools()) {
+            QVERIFY(!plus || !plus->isVisible());
+            QSKIP("the bundled engine has no Extra builds (0.3.5-test8 and later)");
+        }
+        QVERIFY(plus && plus->isVisible());
+        QVERIFY(!plus->isChecked()); // off at every start
+        QTRY_VERIFY_WITH_TIMEOUT(plus->isEnabled(), 30000);
+        expectSheet(QStringLiteral("Use these"), [&](ui::Sheet* s) {
+            for (auto* c : s->findChildren<QCheckBox*>())
+                if (c->text() == QLatin1String("SDK 9  (FW 9.00+)") || c->text().startsWith(QLatin1String("Also a PS5 Pro build")))
+                    c->setChecked(true);
+            sheetButton(s, QStringLiteral("Use these"))->click();
+        });
+        QMetaObject::invokeMethod(plus, &QAbstractButton::click, Qt::QueuedConnection);
+        QTRY_VERIFY_WITH_TIMEOUT(m_expectMet, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!openSheet(), 10000);
+        QVERIFY(plus->isChecked());
+        QVERIFY(activity().contains(QStringLiteral("Extra builds: also SDK 9, also a PS5 Pro build")));
+        const auto off = qScopeGuard([this, plus] {
+            expectSheet(QStringLiteral("None"), [this](ui::Sheet* s) { sheetButton(s, QStringLiteral("None"))->click(); });
+            QMetaObject::invokeMethod(plus, &QAbstractButton::click, Qt::QueuedConnection);
+            QTRY_VERIFY_WITH_TIMEOUT(m_expectMet, 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(!plus->isChecked(), 10000);
+        });
+
+        const QString zip = m_root.filePath(QStringLiteral("made/FW 4xx PPSA10001 Game 1 (01.000.000) backport files.zip"));
+        QVERIFY(fwtest::writeTextFile(zip, "PK"));
+        queueResults({QJsonObject{{QStringLiteral("status"), QStringLiteral("DONE")},
+                                  {QStringLiteral("headline"), QStringLiteral("Backport built by the test")},
+                                  {QStringLiteral("options"), QJsonObject{{QStringLiteral("target_sdk"), 4}}},
+                                  {QStringLiteral("zip"), QJsonObject{{QStringLiteral("path"), QDir::toNativeSeparators(zip)}}}},
+                      QJsonObject{{QStringLiteral("status"), QStringLiteral("DONE")},
+                                  {QStringLiteral("headline"), QStringLiteral("SDK 9 build made")},
+                                  {QStringLiteral("output"), m_root.filePath(QStringLiteral("made/SDK 9 build.zip"))}},
+                      QJsonObject{{QStringLiteral("status"), QStringLiteral("FAILED")},
+                                  {QStringLiteral("headline"), QStringLiteral("No Pro support declared")}}});
+        tickOnly({QStringLiteral("PPSA10001")});
+        const int before = int(jobs().size());
+        page()->primaryAction();
+        QTRY_COMPARE_WITH_TIMEOUT(int(jobs().size()), before + 3, 30000);
+        QVERIFY(waitIdle());
+        const QList<QJsonObject> made = jobs().mid(before);
+        QCOMPARE(made[0].value(QStringLiteral("cmd")).toString(), QStringLiteral("backport"));
+        QVERIFY(!made[0].value(QStringLiteral("options")).toObject().contains(QStringLiteral("extra_builds")));
+        QCOMPARE(made[1].value(QStringLiteral("cmd")).toString(), QStringLiteral("sdk"));
+        QCOMPARE(made[1].value(QStringLiteral("pair")).toInt(), 9);
+        QCOMPARE(made[1].value(QStringLiteral("package")).toString(), QDir::toNativeSeparators(zip));
+        QCOMPARE(made[1].value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(m_out));
+        QCOMPARE(made[1].value(QStringLiteral("game_dir")).toString(), QDir::toNativeSeparators(rowOf(QStringLiteral("PPSA10001"))->game.path));
+        QVERIFY(!made[1].contains(QStringLiteral("allow_sdk_raise")));
+        QCOMPARE(made[2].value(QStringLiteral("cmd")).toString(), QStringLiteral("pssr2"));
+        QCOMPARE(made[2].value(QStringLiteral("package")).toString(), QDir::toNativeSeparators(zip));
+        const pages::BackportRow* row = rowOf(QStringLiteral("PPSA10001"));
+        QCOMPARE(row->status, QStringLiteral("Done")); // the game's own result, not the last extra build's
+        const QJsonArray extra = row->result.value(QStringLiteral("extra_builds")).toArray();
+        QCOMPARE(extra.size(), 2);
+        QCOMPARE(extra[0].toObject().value(QStringLiteral("what")).toString(), QStringLiteral("SDK 9"));
+        QCOMPARE(extra[1].toObject().value(QStringLiteral("status")).toString(), QStringLiteral("FAILED"));
+        const QString log = activity();
+        QVERIFY2(log.contains(QStringLiteral("Starting 1 game: SDK 4 (FW 4.00+), also SDK 9, also a PS5 Pro build")), qPrintable(log.right(2000)));
+        QVERIFY(log.contains(QStringLiteral("Extra build SDK 9: SDK 9 build made")));
+        QVERIFY(log.contains(QStringLiteral("Extra build PS5 Pro build: No Pro support declared")));
+        rowOf(QStringLiteral("PPSA10001"))->result = {};
+    }
+
+    // 0.3.5-test8 ShadowMountPlus 1.7 package from a game's menu: asked first,
+    // the smplus job with the game's ZIP, run under the engine lock like
+    // every job of the tab. MOCK.
+    void aShadowMountPlusPackageIsAJobOfTheTab()
+    {
+        if (!pages::BackportPage::engineHasTest8Tools())
+            QSKIP("the bundled engine has no smplus job (0.3.5-test8 and later)");
+        const QJsonObject job = pages::BackportPage::smplusJob(QStringLiteral("E:/out/a.zip"), QString(), QStringLiteral("PPSA1"), QStringLiteral("T"));
+        QCOMPARE(job.value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(QStringLiteral("E:/out")));
+        QVERIFY(listed());
+        pages::BackportRow* row = rowOf(QStringLiteral("PPSA10002"));
+        QVERIFY(row);
+        const QString zip = m_root.filePath(QStringLiteral("made/FW 4xx PPSA10002 Game 2 (01.000.000) backport files.zip"));
+        QVERIFY(fwtest::writeTextFile(zip, "PK"));
+        row->result = QJsonObject{{QStringLiteral("zip"), QJsonObject{{QStringLiteral("path"), zip}}}};
+        const auto clear = qScopeGuard([this] { rowOf(QStringLiteral("PPSA10002"))->result = {}; });
+        QVERIFY(fwtest::writeTextFile(m_root.filePath(QStringLiteral("engine/hold.flag")), "1"));
+        QString asked;
+        expectSheet(QStringLiteral("Make the package"), [&](ui::Sheet* s) {
+            asked = texts(s).join(u'|');
+            sheetButton(s, QStringLiteral("Make the package"))->click();
+        });
+        const int before = int(jobs().size());
+        QVERIFY(chooseInRowMenu(QStringLiteral("PPSA10002"), QStringLiteral("Make a ShadowMountPlus 1.7 package of its ZIP\u2026")));
+        QTRY_VERIFY_WITH_TIMEOUT(m_expectMet, 10000);
+        QVERIFY2(asked.contains(QStringLiteral("/data/homebrew/backports/")) && asked.contains(QStringLiteral("BackPork")), qPrintable(asked));
+        QTRY_COMPARE_WITH_TIMEOUT(int(jobs().size()), before + 1, 30000);
+        QCOMPARE(bp::engineLockOwner(), QStringLiteral("page")); // the tab's, as for every worker it starts
+        const QJsonObject sent = jobs().last();
+        QCOMPARE(sent.value(QStringLiteral("cmd")).toString(), QStringLiteral("smplus"));
+        QCOMPARE(sent.value(QStringLiteral("package")).toString(), QDir::toNativeSeparators(zip));
+        QCOMPARE(sent.value(QStringLiteral("output_root")).toString(), QDir::toNativeSeparators(m_out));
+        QCOMPARE(sent.value(QStringLiteral("title_id")).toString(), QStringLiteral("PPSA10002"));
+        QVERIFY(fwtest::writeTextFile(m_root.filePath(QStringLiteral("engine/go.flag")), "1"));
+        QVERIFY(waitIdle());
+        QTRY_VERIFY_WITH_TIMEOUT(!openSheet(), 10000); // the summary, answered by the watcher
+        QVERIFY(bp::engineLockOwner().isEmpty());
+        QVERIFY(row->result.value(QStringLiteral("zip")).isObject()); // the game's build is unchanged
+    }
+
+    // 0.3.5-test8 "Explain a console crash" from Backups & support with PS5
+    // connect's kernel log: the log is written for the engine's explain job
+    // (and removed afterwards), the build is found in the engine's run
+    // records with its ZIP, and the explanation combines the log, that record
+    // and the engine's answer, in a sheet whose text can be copied. MOCK.
+    void explainACrashFromTheKernelLog()
+    {
+        m_window->navigate(QStringLiteral("backport"));
+        QPushButton* explainBtn = nullptr;
+        for (auto* b : page()->findChildren<QPushButton*>())
+            if (b->text() == QStringLiteral("Explain a console crash\u2026"))
+                explainBtn = b;
+        if (!pages::BackportPage::engineHasTest8Tools()) {
+            QVERIFY(!explainBtn || !explainBtn->isVisible());
+            QSKIP("the bundled engine has no explain job (0.3.5-test8 and later)");
+        }
+        QVERIFY(explainBtn);
+        QTRY_VERIFY_WITH_TIMEOUT(explainBtn->isEnabled(), 30000);
+        const QStringList klog{QStringLiteral("<118>[Syscore App] createApp PPSA10001"),
+                               QStringLiteral("# A user thread receives a fatal signal"),
+                               QStringLiteral("# exception: 0xa0020101 (PRX_NOT_RESOLVED_FUNCTION)"),
+                               QStringLiteral("# thread name: Main"),
+                               QStringLiteral("# proc name: eboot.bin"),
+                               QStringLiteral("# backtrace:"),
+                               QStringLiteral("# 0000000800000100"),
+                               QStringLiteral("# dynamic libraries:"),
+                               QStringLiteral("# /app0/eboot.bin"),
+                               QStringLiteral("#   xotext: 0000000800000000:0000000800100000")};
+        services::setLiveKlogSource(this, [klog] { return klog; });
+        const auto noSource = qScopeGuard([this] { services::clearLiveKlogSource(this); });
+        const QString zip = m_root.filePath(QStringLiteral("made/FW 4xx PPSA10001 crash build.zip"));
+        QVERIFY(fwtest::writeTextFile(zip, "PK"));
+        const QString record = QDir(bp::folders().runsDir).filePath(QStringLiteral("run-explain/result.json"));
+        QVERIFY(fwtest::writeTextFile(
+            record, QJsonDocument(QJsonObject{
+                                      {QStringLiteral("source"), QJsonObject{{QStringLiteral("title_id"), QStringLiteral("PPSA10001")},
+                                                                             {QStringLiteral("title"), QStringLiteral("Game 1")}}},
+                                      {QStringLiteral("options"), QJsonObject{{QStringLiteral("target_sdk"), 4}}},
+                                      {QStringLiteral("zip"), QJsonObject{{QStringLiteral("path"), zip}}},
+                                      {QStringLiteral("engine"),
+                                       QJsonObject{{QStringLiteral("missing_functions"),
+                                                    QJsonArray{QJsonObject{{QStringLiteral("nid"), QStringLiteral("AAA")},
+                                                                           {QStringLiteral("name"), QStringLiteral("sceFooGet")},
+                                                                           {QStringLiteral("library"), QStringLiteral("libSceFoo")},
+                                                                           {QStringLiteral("missing_from"), QStringLiteral("4.00")},
+                                                                           {QStringLiteral("missing_to"), QStringLiteral("9.00")},
+                                                                           {QStringLiteral("used_by"), QJsonArray{QStringLiteral("eboot.bin")}}}}}}}})
+                        .toJson()));
+        const auto noRecord = qScopeGuard([record] { QDir(QFileInfo(record).absolutePath()).removeRecursively(); });
+        queueResults({QJsonObject{
+            {QStringLiteral("status"), QStringLiteral("DONE")},
+            {QStringLiteral("headline"), QStringLiteral("Console log read")},
+            {QStringLiteral("identity"), QJsonObject{{QStringLiteral("firmware"), QJsonObject{{QStringLiteral("value"), QStringLiteral("7.61")}}},
+                                                     {QStringLiteral("model"), QJsonObject{{QStringLiteral("value"), QStringLiteral("BASE")}}}}},
+            {QStringLiteral("named"), QJsonArray{QJsonObject{{QStringLiteral("nid"), QStringLiteral("AAA")},
+                                                             {QStringLiteral("name"), QStringLiteral("sceFooGet")},
+                                                             {QStringLiteral("member"), QStringLiteral("eboot.bin")}}}}}});
+        QString explained, clip;
+        bool sheetShown = false;
+        expectSheet(QStringLiteral("Use the kernel log"), [&](ui::Sheet* s) {
+            expectSheet(QStringLiteral("Copy text"), [&](ui::Sheet* sheet) {
+                sheetShown = true;
+                for (auto* t : sheet->findChildren<QTextEdit*>())
+                    if (t->accessibleName() == QLatin1String("Explanation"))
+                        explained = t->toPlainText();
+                sheetButton(sheet, QStringLiteral("Copy text"))->click();
+                clip = QApplication::clipboard()->text();
+                sheetButton(sheet, QStringLiteral("Close"))->click();
+            });
+            sheetButton(s, QStringLiteral("Use the kernel log"))->click();
+        });
+        const int before = int(jobs().size());
+        clickLater(explainBtn);
+        QTRY_VERIFY_WITH_TIMEOUT(sheetShown, 30000);
+        QVERIFY(waitIdle());
+        QTRY_VERIFY_WITH_TIMEOUT(!openSheet(), 10000);
+        QCOMPARE(int(jobs().size()), before + 1);
+        const QJsonObject sent = jobs().last();
+        QCOMPARE(sent.value(QStringLiteral("cmd")).toString(), QStringLiteral("explain"));
+        const QString written = sent.value(QStringLiteral("logs")).toArray().first().toString();
+        QVERIFY2(QFileInfo(written).fileName().startsWith(QLatin1String("live_klog_")), qPrintable(written));
+        QVERIFY(!QFileInfo::exists(written)); // removed after the job
+        QCOMPARE(sent.value(QStringLiteral("package")).toString(), QDir::toNativeSeparators(zip));
+        QVERIFY2(explained.contains(QStringLiteral("Function: sceFooGet (libSceFoo, NID AAA). The call stack reaches it directly")),
+                 qPrintable(explained));
+        QVERIFY(explained.contains(QStringLiteral("Console: FW 7.61 \u00b7 original or Slim PS5")));
+        QVERIFY(!explained.contains(QStringLiteral("live_klog")) && !explained.contains(QDir::fromNativeSeparators(m_root.path()))
+                && !explained.contains(QDir::toNativeSeparators(m_root.path())));
+        QVERIFY(clip.startsWith(explained));
+        QVERIFY(clip.endsWith(QStringLiteral("(Explained by exFAT Image Builder with the PS5 Backport engine %1)").arg(QLatin1String(bp::kEngineVersion))));
+        QVERIFY(activity().contains(QStringLiteral("Crash explained: The game called a system function that this firmware does not have.")));
+    }
+
+    // 0.3.5-test8 "Report a test result…": the GitHub Test result form with
+    // the game, the engine and the options its build was made with, every
+    // value encoded ('+' too), no path; opened from the game's menu. MOCK.
+    void aTestResultReportHasTheGameAndNoPath()
+    {
+        pages::BackportRow r;
+        r.game.path = QStringLiteral("C:/Users/someone/Games/PPSA10001 Game 1");
+        r.game.title = QStringLiteral("Game 1");
+        r.game.titleId = QStringLiteral("PPSA10001");
+        r.game.version = QStringLiteral("01.000.000");
+        r.result = QJsonObject{{QStringLiteral("engine"), QJsonObject{}},
+                               {QStringLiteral("options"), QJsonObject{{QStringLiteral("target_sdk"), 4}, {QStringLiteral("pro_fix"), true},
+                                                                       {QStringLiteral("pssr2"), true}, {QStringLiteral("offline_mode"), true}}},
+                               {QStringLiteral("dlc"), QJsonObject{{QStringLiteral("status"), QStringLiteral("DONE")}}},
+                               {QStringLiteral("fakelib_swap"), QJsonObject{{QStringLiteral("status"), QStringLiteral("FAILED")}}}};
+        const QUrl url = pages::BackportPage::testResultUrl(r, QStringLiteral("rev-1"));
+        QCOMPARE(url.host(), QStringLiteral("github.com"));
+        QCOMPARE(url.path(), QStringLiteral("/kerrdec97/PS5-Backport-GUI/issues/new"));
+        const QString encoded = url.toString(QUrl::FullyEncoded);
+        QVERIFY2(encoded.contains(QStringLiteral("4.00%2B")), qPrintable(encoded));
+        QVERIFY(!encoded.contains(QStringLiteral("someone")));
+        const QUrlQuery q(url);
+        QCOMPARE(q.queryItemValue(QStringLiteral("template")), QStringLiteral("test_result.yml"));
+        QCOMPARE(q.queryItemValue(QStringLiteral("title"), QUrl::FullyDecoded), QStringLiteral("[Result]: Game 1 (PPSA10001)"));
+        QCOMPARE(q.queryItemValue(QStringLiteral("options"), QUrl::FullyDecoded),
+                 QStringLiteral("Target SDK 4 (FW 4.00+), PS5 Pro fix, PS5 Pro console (Pro FW 9.00+ only), Offline mode (skip PSN sign-in) "
+                                "+ DLC added"));
+        QCOMPARE(q.queryItemValue(QStringLiteral("tool_version"), QUrl::FullyDecoded),
+                 QStringLiteral("%1 (backend rev-1) in exFAT Image Builder").arg(QLatin1String(bp::kEngineVersion)));
+        QCOMPARE(q.queryItemValue(QStringLiteral("ppsa")), QStringLiteral("PPSA10001"));
+        QCOMPARE(q.queryItemValue(QStringLiteral("game_version")), QStringLiteral("01.000.000"));
+        r.game.title.clear();
+        r.game.titleId.clear(); // never the folder's name
+        QCOMPARE(QUrlQuery(pages::BackportPage::testResultUrl(r, {})).queryItemValue(QStringLiteral("title"), QUrl::FullyDecoded),
+                 QStringLiteral("[Result]: unknown game"));
+
+        if (!pages::BackportPage::engineHasTest8Tools())
+            QSKIP("the bundled engine is older than 0.3.5-test8: no menu entry");
+        QVERIFY(listed());
+        pages::BackportRow* row = rowOf(QStringLiteral("PPSA10002"));
+        QVERIFY(row);
+        QVERIFY(!chooseInRowMenu(QStringLiteral("PPSA10002"), QStringLiteral("Report a test result\u2026"))); // nothing built yet
+        row->result = QJsonObject{{QStringLiteral("engine"), QJsonObject{}}, {QStringLiteral("options"), QJsonObject{{QStringLiteral("target_sdk"), 6}}}};
+        const auto clear = qScopeGuard([this] { rowOf(QStringLiteral("PPSA10002"))->result = {}; });
+        m_opened.clear();
+        QDesktopServices::setUrlHandler(QStringLiteral("https"), this, "recordOpened");
+        const auto unhook = qScopeGuard([] { QDesktopServices::unsetUrlHandler(QStringLiteral("https")); });
+        QVERIFY(chooseInRowMenu(QStringLiteral("PPSA10002"), QStringLiteral("Report a test result\u2026")));
+        QTRY_COMPARE_WITH_TIMEOUT(m_opened.size(), 1, 5000);
+        QCOMPARE(QUrlQuery(m_opened.first()).queryItemValue(QStringLiteral("ppsa")), QStringLiteral("PPSA10002"));
+        QVERIFY(QUrlQuery(m_opened.first()).queryItemValue(QStringLiteral("options"), QUrl::FullyDecoded).startsWith(QStringLiteral("Target SDK 6")));
+    }
+
+    // The screenshots of the new sheets open them without a worker and close
+    // them again with the demo.
+    void theTest8DemoSheets()
+    {
+        if (!pages::BackportPage::engineHasTest8Tools())
+            QSKIP("the bundled engine is older than 0.3.5-test8");
+        m_window->navigate(QStringLiteral("backport"));
+        QVERIFY(page()->demoStates().contains(QStringLiteral("crash-explained")));
+        const int before = starts();
+        page()->applyDemoState(QStringLiteral("crash-explained"));
+        ui::Sheet* s = openSheet();
+        QVERIFY(s && sheetButton(s, QStringLiteral("Copy text")));
+        QString text;
+        for (auto* t : s->findChildren<QTextEdit*>())
+            text += t->toPlainText();
+        QVERIFY2(text.contains(QStringLiteral("Function: sceKernelGetLowEnergyCpuMask (libkernel, NID La9uyZv4Kvw)")), qPrintable(text));
+        page()->applyDemoState(QStringLiteral("extra-builds"));
+        QTRY_VERIFY_WITH_TIMEOUT(openSheet() && sheetButton(openSheet(), QStringLiteral("Use these")), 5000);
+        QVERIFY(extraButton()->isChecked());
+        page()->clearDemoState();
+        QTRY_VERIFY_WITH_TIMEOUT(!openSheet(), 5000);
+        QVERIFY(!extraButton()->isChecked());
+        QCOMPARE(starts(), before);
     }
 
     // The question guards the scan locations: it is asked although no game is listed.

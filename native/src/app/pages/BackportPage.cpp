@@ -3211,7 +3211,7 @@ void BackportPage::batchFinished()
                 log(QStringLiteral("OK"), QStringLiteral("    ZIP: %1  (%2)").arg(output, modeNote(res)));
             else
                 log(QStringLiteral("OK"), QStringLiteral("    ZIP: %1").arg(output));
-            if (kind == Kind::SmPlus) // the folder the console wants (smplus result "folder")
+            if (kind == Kind::SmPlus && !res.value(QStringLiteral("folder")).toString().isEmpty()) // the folder the console wants (smplus result "folder")
                 lines << FW_TR("\u2714 %1\n    folder: %2").arg(QFileInfo(output).fileName(), res.value(QStringLiteral("folder")).toString());
             else
                 lines << QStringLiteral("\u2714 %1").arg(QFileInfo(output).fileName());
@@ -5033,9 +5033,9 @@ void BackportPage::applyDemoState(const QString& name)
             "# exception: 0xa0020101 (PRX_NOT_RESOLVED_FUNCTION)\n"
             "# thread name: GameMain\n"
             "# proc name: eboot.bin\n"
-            "# backtrace\n"
+            "# backtrace:\n"
             "# 0000000800012345\n"
-            "# dynamic libraries\n"
+            "# dynamic libraries:\n"
             "# /app0/eboot.bin\n"
             "#   xotext: 0000000800000000:0000000800100000\n");
         const QJsonArray missing{
