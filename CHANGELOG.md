@@ -16,10 +16,15 @@ kept right. PS5 connect detects Kraken Mount (API on port 8097, free space from
 and backport update packages take `.7z` and `.rar` backports (#102). The macOS
 update check takes the release's zip. New texts in the 42 languages.
 
-The bundled PS5 Backport engine is 0.3.5-test7 (one pin per platform; test5
-stays selectable): dump_runner dumps (#40), data files in an executable format
-(#41) and the low-energy CPU mask below FW 12.70 (#39) are handled by the
-engine. The Backport tab has its new "Allow a Target SDK above a game's own
+The bundled PS5 Backport engine is 0.3.5-test8 (one pin per platform; test7
+and test5 stay selectable; test8's engine is test7's): dump_runner dumps (#40),
+data files in an executable format (#41) and the low-energy CPU mask below FW
+12.70 (#39) are handled by the engine. test8's four tools are on the Backport
+tab: Explain a console crash (the `explain` job; the log can come from PS5
+connect's kernel log), Report a test result (the GitHub Test result form,
+filled in), the ShadowMountPlus 1.7 package (the `smplus` job) and Extra
+builds (the + beside Target SDK: SDK and PS5 Pro builds after each game's
+backport). The Backport tab has its new "Allow a Target SDK above a game's own
 SDK (untested)" switch, off at every start (`allow_sdk_raise`, results show
 `sdk_raised_above_own`), logs the dump profile's other notes, and Add DLC uses
 test6's wording when a site does not list the game.

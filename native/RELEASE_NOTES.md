@@ -71,8 +71,20 @@ Three things you asked for, and Kraken Mount joins ShadowMount+.
   image with the game and its backport filled in, ready to build an update
   package. Build image › FPKG › Backport now also takes backports packed as
   `.7z` or `.rar`, not only ZIP or a folder.
-* **PS5 Backport engine 0.3.5-test7**, bundled for Windows, Linux and macOS.
-  Dumps made with dump_runner build again (#40), games that keep data files
+* **PS5 Backport engine 0.3.5-test8**, bundled for Windows, Linux and macOS.
+  It brings four new tools to the Backport tab. **Explain a console crash**
+  (in Backups & support, or a game's menu) reads the console's kernel log,
+  straight from PS5 connect or a saved log or PS5_logs ZIP, and tells you in
+  plain words what stopped the game, and for a missing system function which
+  one. You can copy the text into your report; nothing is sent anywhere.
+  **Report a test result** opens the GitHub form already filled in with the
+  game and how it was built. **ShadowMountPlus 1.7 package** puts a backport
+  into the folder layout ShadowMountPlus 1.7 reads from
+  `/data/homebrew/backports/`. **Extra builds** (the + beside Target SDK) makes
+  the SDK builds and a PS5 Pro build you tick right after each game's backport,
+  so one run covers several firmware versions. None of the four has been tried
+  on a console yet. The engine itself is the same as test7's:
+  dumps made with dump_runner build again (#40), games that keep data files
   looking like executables, such as TMNT: Splintered Fate, no longer stop the
   build (#41), and games that call the low-energy CPU function on firmware
   below 12.70 get a stand-in for it (#39). New in Options: **Allow a Target
