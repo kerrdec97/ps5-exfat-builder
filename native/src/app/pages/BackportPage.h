@@ -1,8 +1,8 @@
 #pragma once
 
-// Backport — the owner's PS5 Backport GUI (the 0.3.5-test7 testing build by
-// default on Windows, Linux and macOS, or 0.3.5-test5; on Windows 0.3.5-test4
-// or 0.3.4 too, see cmake/BackportEngine.cmake), built into the app.
+// Backport — the owner's PS5 Backport GUI (the 0.3.5-test8 testing build by
+// default on Windows, Linux and macOS, or 0.3.5-test7 or test5; on Windows
+// 0.3.5-test4 or 0.3.4 too, see cmake/BackportEngine.cmake), built into the app.
 //
 // The page is a native, v5-styled replacement for that program's window and
 // behaves one-to-one: the same scan rules, options, dialogs, texts, run order
@@ -16,7 +16,9 @@
 // mode, and from 0.3.5-test7 "Allow a Target SDK above a game's own SDK"), the
 // black-screen tip and Backups & support on the right; Start Backport /
 // Cancel, "Switch AMPR / PlayGo…" and (0.3.5-test5) "Add DLC…" in the page
-// header.
+// header. From 0.3.5-test8: "Extra builds" (the + beside Target SDK),
+// "Explain a console crash…" (Backups & support and a game's menu), "Report a
+// test result…" and the ShadowMountPlus 1.7 package (a game's menu).
 //
 // A dump repair (GitHub #26, app/services/DumpRepair.h) hands its restore and
 // backport steps to this page (navigation argument "repair"): the game is
@@ -27,6 +29,7 @@
 // and can cancel it here. At the end the dump is checked again.
 
 #include "app/backport/BackportCore.h"
+#include "app/backport/BackportCrash.h"
 #include "app/backport/BackportHost.h"
 #include "app/pages/Page.h"
 #include "app/services/AppStores.h"
@@ -38,6 +41,7 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QSortFilterProxyModel>
+#include <QUrl>
 
 #include <atomic>
 #include <functional>
@@ -48,6 +52,10 @@ class QLineEdit;
 class QSpinBox;
 class QTableView;
 class QTextEdit;
+
+namespace fw::ui {
+class Sheet;
+} // namespace fw::ui
 
 namespace fw {
 class JobQueueModel;
@@ -183,8 +191,51 @@ public:
     // the GTA VI title package (0.3.5-test5).
     static bool engineHasDlc();
     // True when its worker reads `allow_sdk_raise` (a Target SDK above the
-    // game's own SDK, built on request; 0.3.5-test6 and later, pinned: test7).
+    // game's own SDK, built on request; 0.3.5-test6 and later, pinned: test7, test8).
     static bool engineHasSdkRaise();
+    // True for 0.3.5-test8 and later: the explain and smplus jobs, and the
+    // window's Extra builds and test-result report that came with them.
+    static bool engineHasTest8Tools();
+
+    // Extra builds (0.3.5-test8, the + beside Target SDK): after each game's
+    // backport, the SDK N builds of its FW 4xx ZIP and a PS5 Pro build, each
+    // the same job as the game's menu runs. Off at every start, never saved.
+    struct ExtraBuilds {
+        QList<int> sdks; // 5..13
+        bool pro = false;
+        bool any() const { return !sdks.isEmpty() || pro; }
+    };
+    struct ExtraJob {
+        bool pro = false; // a PS5 Pro build, else an SDK `sdk` build
+        int sdk = 0;
+        QString what;     // "SDK 9", "PS5 Pro build" (the log's words)
+    };
+    struct ExtraPlan {
+        QList<ExtraJob> run;
+        QList<QPair<QString, QString>> skipped; // what, why
+    };
+    // One game's extra builds (gui.extra_jobs): SDK builds are rebuilds of the
+    // FW 4xx ZIP, so only after a Target SDK 4 build, only above 4, and not
+    // above the game's own SDK unless `raiseOk`; no PS5 Pro build after a
+    // build that already is one.
+    static ExtraPlan extraJobs(const ExtraBuilds& extra, int mainSdk, bool mainPro, const QString& gameSdk, bool raiseOk);
+    // The log's words for a choice: "also SDK 9, SDK 12", "also a PS5 Pro build".
+    static QStringList extraParts(const ExtraBuilds& extra);
+    // The "pssr2" job (a PS5 Pro build) of a backport ZIP or backported folder.
+    static QJsonObject proBuildJob(const QString& src, const QString& outputRoot, const BackportRow* row, const QString& gameDir);
+    // The "smplus" job (0.3.5-test8): the backport ZIP in ShadowMountPlus 1.7's
+    // layout, written next to it unless an output folder is set.
+    static QJsonObject smplusJob(const QString& zip, const QString& outputRoot, const QString& titleId, const QString& title);
+    // "Report a test result…": the GitHub Test result form of PS5 Backport GUI
+    // with the game, this build and the options its backport was made with
+    // (gui.report_result). No path and nothing personal is in it.
+    static QUrl testResultUrl(const BackportRow& row, const QString& revision);
+    // The form's "Options used": the build's options and the jobs run on its
+    // backport since (gui.result_options).
+    static QString resultOptions(const QJsonObject& result);
+    // A GitHub "new issue" link with these fields, each value fully encoded
+    // (a '+' as %2B: GitHub reads a bare '+' as a space).
+    static QUrl issueFormUrl(const QList<QPair<QString, QString>>& fields);
 
     // What the user chose for one package in the Add DLC dialog.
     struct DlcChoice {
@@ -207,7 +258,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class Kind { Backport, Sdk, ProBuild, Fakelib, Restore, Dlc };
+    enum class Kind { Backport, Sdk, ProBuild, Fakelib, Restore, Dlc, Explain, SmPlus };
     struct Item {
         QJsonObject job;
         QString rowKey; // empty for a chosen file
@@ -260,6 +311,7 @@ private:
     bool enterRunning(Kind kind);
     void requestCancel();
     void runNext();
+    void startWorker(const QJsonObject& job);
     void onProgress(const QJsonObject& ev);
     void onFinished(const QJsonObject& result);
     void rowResult(BackportRow& row, const QJsonObject& r);
@@ -267,6 +319,16 @@ private:
     void startBatch(Kind kind, std::vector<Item> items);
     void batchFinished();
     void retryFailed();
+    // Extra builds after a game's backport (0.3.5-test8): true when the first
+    // one was started (the run goes on when they are done).
+    bool beginExtraBuilds(const QJsonObject& mainResult);
+    void startNextExtraBuild();
+    void extraBuildFinished(const QJsonObject& result);
+    void finishExtraBuilds(); // keeps their results on the row; then the next game
+    void chooseExtraBuilds(); // the + beside Target SDK
+    // The chooser; false when it was cancelled.
+    bool askExtraBuilds(ExtraBuilds* chosen);
+    void updateExtraButton();
 
     // row menu and dialogs
     void showRowMenu(const QPoint& globalPos);
@@ -288,6 +350,24 @@ private:
     QStringList chooseBackportFiles(const QString& question, const QString& fileTitle, bool* cancelled);
     void pickRestore();
     void runRestore(const QString& backupRun);
+    // Explain a console crash (0.3.5-test8): `key` a game of the list ("" for
+    // none). The log is read and the build looked up on a pool thread, then
+    // the engine's explain job runs as a batch of one.
+    void explainCrash(const QString& key);
+    struct ExplainInput {
+        QString error;
+        QList<bp::crash::LogText> logs;
+        QStringList titles;
+        QString ran; // the firmware the console's build was for ("4.00")
+        bool anyException = false;
+        std::optional<bp::crash::Build> build;
+    };
+    void explainRead(const ExplainInput& in, const QStringList& logPaths, const QString& rowKey, const QString& rowZip);
+    void explainFinished(const QJsonObject& result);
+    // The explanation's sheet: Copy text, Report a problem…, Close.
+    ui::Sheet* explanationSheet(const QStringList& lines);
+    void makeSmplus(const QStringList& keys);
+    void reportTestResult(const QString& key);
     void exportLogs(const QString& note, bool showSheet);
     void syncLibraryStatus();
     void reportProblem();
@@ -383,6 +463,19 @@ private:
     bool m_suppressSave = false;
     int m_selected = 0; // ticked games, as counted by updateStats()
     QString m_rowSavedStatus, m_rowSavedTone, m_rowSavedDetail;
+    // Extra builds: the choice (off at every start), the run's copy of it, and
+    // the current game's queue and results.
+    ExtraBuilds m_extra, m_runExtra;
+    QList<ExtraJob> m_extraQueue;
+    QJsonArray m_extraDone;
+    QString m_extraZip, m_extraWhat;
+    bool m_inExtra = false;
+    // Explain a console crash: what the window read, for the worker's answer.
+    QList<bp::crash::LogText> m_explainLogs;
+    std::optional<bp::crash::Build> m_explainBuild;
+    QString m_explainTemp; // the PS5 connect kernel log written for the worker
+    bool m_explainReading = false;
+    QPointer<QWidget> m_demoSheet;
 
     // ---- widgets
     QPushButton* m_start;
@@ -415,13 +508,15 @@ private:
     ui::PathField* m_outField;
     ui::PathField* m_bakField;
     QComboBox* m_sdk;
+    ui::IconButton* m_extraBtn = nullptr; // 0.3.5-test8 engines only
+    QPushButton* m_explainBtn = nullptr;  // 0.3.5-test8 engines only
     QLabel* m_sdkCaption;
     ui::Switch* m_apply;
     ui::Switch* m_proFix;
     ui::Switch* m_proBuild;
     ui::Switch* m_offline = nullptr; // 0.3.5 engines only (engineHasOfflineMode)
     QWidget* m_offlineRow = nullptr;
-    ui::Switch* m_sdkRaise = nullptr; // 0.3.5-test7 engines only (engineHasSdkRaise)
+    ui::Switch* m_sdkRaise = nullptr; // 0.3.5-test7 and later (engineHasSdkRaise)
     QWidget* m_sdkRaiseRow = nullptr;
     QSpinBox* m_depth;
     ui::Badge* m_engineBadge;
