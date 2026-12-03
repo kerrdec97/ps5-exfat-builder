@@ -16,10 +16,16 @@ verify and send them to your console — from one app, in one download.**
 > rights, no OSFMount, no .NET and no Python**, and it ships as **one
 > download**.
 >
-> 🐧🍎 **New in 5.2.0: Linux and macOS.** The same app, the same pages and
-> formats, on Windows, Linux and Mac (Apple Silicon and Intel).
+> 🎯 **New in 5.3.0: One Shot.** Game folder + your firmware + a format →
+> one press: backported and built in one go (for FPKG, a clean base package
+> plus a small backport package). Also new: the PS5 Backport engine
+> 0.3.5-test8 with crash explanations, Kraken Mount support, Make smaller
+> (beta) and a much smaller Mac download.
 >
-> ⬇️ **Download 5.2.0** from the
+> 🐧🍎 Windows, Linux and Mac (Apple Silicon and Intel): the same app, the
+> same pages and formats.
+>
+> ⬇️ **Download 5.3.0** from the
 > [Releases page](https://github.com/kerrdec97/ps5-exfat-builder/releases):
 > one exe on Windows, an AppImage on Linux, an app on macOS. Nothing to
 > install.
