@@ -33,8 +33,24 @@ Apple Silicon, they need Rosetta 2 (macOS offers to install it).
 
 ## What's new in 5.3.0
 
-Three things you asked for, and Kraken Mount joins ShadowMount+.
+One Shot, three things you asked for, and Kraken Mount joins ShadowMount+.
 
+* **One Shot.** A new tab that does the whole job in one go. Pick your game
+  folder, your console's firmware (4.xx to 13.xx) and the format you want,
+  press **One Shot**, and the app backports the game with the bundled engine
+  and builds that format from the backported game: exFAT, FFPKG, FFPFSC,
+  FFPFS, a packed folder, a ZSTD image or FPKG. For FPKG you get two
+  packages: the clean base game and a small backport package that installs
+  over it, so if you update your firmware later you only need a different
+  backport package, never a new base (tick **Both backport packages** to get
+  the 4.xx and 5.xx+ ones together). Your game folder is never changed: the
+  backport is laid over links to your files in a temporary folder, so there
+  is no full copy of the game unless it sits on a drive that can't link
+  (an exFAT USB drive, for example), and the page tells you which before you
+  start. The backport ZIP is kept next to the result by default. **Remove
+  languages** is there too, as a beta and off by default. While One Shot
+  backports, the Backport tab waits for it, and the other way round. None of
+  this has been tried on a console yet, so please tell me how it goes.
 * **Make smaller (#101), in beta.** Pick a `.pkg`, `.exfat`, `.ffpkg`, `.ffpfs` or
   `.ffpfsc` in Image tools (or several in the Library) and press **Make
   smaller…**. Tick the languages you play in, and you get the same kind of

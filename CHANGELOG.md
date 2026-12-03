@@ -4,6 +4,15 @@ All notable changes to exFAT Image Builder. Newest first.
 
 ## [5.3.0] - unreleased
 
+One Shot: a new tab and queue job (`oneshot.run`) that backports a game folder
+with the bundled engine (`backport.export`, ZIP only, the folder untouched) and
+builds the chosen format (exFAT, FFPKG, FFPFSC, FFPFS, packed folder, ZSTD
+image, or FPKG base plus backport packages via `fpkg.backport`) from a
+hard-link staging tree with the backport laid over it (a full copy only when
+links are impossible), then verifies it; optional beta language removal; an
+app-wide engine lock keeps the Backport tab and queue jobs from running two
+engine workers at once.
+
 Make smaller (#101, beta: labelled as such in the app, with Library › Languages): one queue job takes a package or image apart, removes the
 languages you do not keep (zipped for Restore) and builds the same kind of file
 again, compressed where the format allows, with a per-drive space estimate
