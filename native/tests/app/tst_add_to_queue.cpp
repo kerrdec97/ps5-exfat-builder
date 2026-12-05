@@ -28,6 +28,7 @@
 #include "support/TestSupport.h"
 
 #include <QLabel>
+#include <QLocale>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
@@ -251,6 +252,12 @@ private slots:
         QCOMPARE(QueueSchedule::nextOccurrence(QTime(21, 15), evening), QDateTime(QDate(2026, 12, 6), QTime(21, 15)));
         QVERIFY(!QueueSchedule::nextOccurrence(QTime(), evening).isValid());
 
+        // A 12-hour clock for this test, whatever the system has: the time is
+        // shown as "11:00 PM" there, and a Mac was the first to say so.
+        const QLocale systemLocale;
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+        const auto localeBack = qScopeGuard([&] { QLocale::setDefault(systemLocale); });
+
         QDateTime clock = evening;
         schedule.setClockForTests([&clock] { return clock; });
         auto restore = qScopeGuard([&] {
@@ -278,8 +285,10 @@ private slots:
         QVERIFY(!page->startTimeEdit()->isEnabled());
         auto* note = page->findChild<ui::MessageRow*>(QStringLiteral("queue-start-note"));
         QVERIFY(note);
-        QVERIFY2(note->text().startsWith(QStringLiteral("The waiting jobs start at ")) && note->text().contains(QStringLiteral("23")),
-                 qPrintable(note->text()));
+        // The time is written as the system writes times: "23:00", or "11:00 PM" on a 12-hour clock.
+        const QString shown = QLocale().toString(QTime(23, 0), QLocale::ShortFormat);
+        QVERIFY2(shown.contains(QStringLiteral("11")) && !shown.contains(QStringLiteral("23")), qPrintable(shown));
+        QVERIFY2(note->text().startsWith(QStringLiteral("The waiting jobs start at %1. ").arg(shown)), qPrintable(note->text()));
 
         // Jobs added now wait, and every view says when they start.
         const auto add = [&](const QString& title) {
@@ -292,7 +301,7 @@ private slots:
         QTest::qWait(150);
         QCOMPARE(q.record(a)->state, JobState::Queued);
         QCOMPARE(q.record(b)->state, JobState::Queued);
-        QTRY_VERIFY2(status().join(u'|').contains(QStringLiteral("2 waiting · starts at ")), qPrintable(status().join(u'|')));
+        QTRY_VERIFY2(status().join(u'|').contains(QStringLiteral("2 waiting · starts at %1").arg(shown)), qPrintable(status().join(u'|')));
 
         // One second before: nothing. At the time: the list runs and the timer is gone.
         clock = QDateTime(QDate(2026, 12, 5), QTime(22, 59, 59));
