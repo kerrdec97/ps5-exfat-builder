@@ -2,6 +2,7 @@
 #include "core/ArchiveSource.h"
 
 #include "core/FileUtil.h"
+#include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
 #include "engines/ufs2/Module.h"
 #include "core/ArchiveStream.h"
@@ -454,6 +455,7 @@ public:
                 ctx.log.warn(w);
             }
         }
+        general::writeFingerprintAfterBuild(out, ctx, outcome);
         return outcome;
     }
 
@@ -534,6 +536,7 @@ public:
                 }
             }
         }
+        FW_TRY(general::checkFingerprint(image(), ctx, outcome));
         outcome.summary = outcome.verification == Verification::Passed ? QStringLiteral("Verified: %1").arg(outcome.verificationDetail)
                                                                         : QStringLiteral("Problems found: %1").arg(outcome.verificationDetail);
         if (outcome.verification == Verification::Passed)
@@ -831,6 +834,7 @@ public:
         outcome.summary = QStringLiteral("%1 change%2 applied to %3").arg(ops.size()).arg(ops.size() == 1 ? QString() : QStringLiteral("s"),
                                                                            QFileInfo(img).fileName());
         ctx.log.info(outcome.summary);
+        general::refreshFingerprintAfterEdit(img, ctx, outcome);
         return outcome;
     }
 

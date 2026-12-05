@@ -32,6 +32,8 @@ inline const QString kLogMaxMiB = QStringLiteral("logging.maxFileMiB");
 inline const QString kKeepJobTemp = QStringLiteral("advanced.keepJobTempFolders");
 inline const QString kVerifyAfterBuild = QStringLiteral("verification.verifyAfterBuild");
 inline const QString kVerifyMode = QStringLiteral("verification.mode");
+// Build jobs write `<image>.sha256` beside a finished image (engines/general/Fingerprint.h).
+inline const QString kWriteFingerprint = QStringLiteral("verification.writeFingerprint");
 inline const QString kAfterQueueAction = QStringLiteral("general.afterQueueAction");
 inline const QString kAfterQueueThisRunOnly = QStringLiteral("general.afterQueueThisRunOnly");
 inline const QString kAfterQueueDelay = QStringLiteral("general.afterQueueDelaySeconds");

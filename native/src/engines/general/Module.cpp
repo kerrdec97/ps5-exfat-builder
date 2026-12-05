@@ -443,6 +443,20 @@ void registerModule(ModuleContext& ctx)
         d.order = order++;
         s.add(d);
     }
+    {
+        // Read by the image build and edit jobs (Fingerprint.h). Not a per-job
+        // option: it is a habit of the user's, not a property of one build.
+        SettingDef d;
+        d.key = keys::kWriteFingerprint;
+        d.section = QStringLiteral("Verification");
+        d.group = QStringLiteral("After building");
+        d.label = QStringLiteral("Write a fingerprint file beside each image");
+        d.description = QStringLiteral("Saves the SHA-256 of a finished exFAT, FFPKG or PFS image beside it, as a small .sha256 file. Verify image compares an image with that file, which shows whether a copy, an upload or a drive changed it later. The image is read once more after the build, which takes extra time.");
+        d.type = SettingType::Bool;
+        d.defaultValue = false;
+        d.order = order++;
+        s.add(d);
+    }
 
     // ---- Logging ------------------------------------------------------------------
     order = 0;

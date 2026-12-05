@@ -288,6 +288,8 @@ module's app-wide switches (Settings › Verification, one for every image
 format), `verification.verifyAfterBuild` (on / off) and `verification.mode`
 (`full` | `structure`, see Verification below); both may be overridden per
 job. They take the place of MkPFS `--verify` and Lazy `main_verify.py`.
+`verification.writeFingerprint` adds the `.sha256` beside the image
+(`ARCHITECTURE.md` "Image fingerprint").
 
 The builder never writes into the source folder: `ampr_emu.index` and
 `.pfskeep` markers exist only in the image (Lazy and the legacy app wrote them

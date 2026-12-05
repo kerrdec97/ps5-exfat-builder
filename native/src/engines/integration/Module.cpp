@@ -12,6 +12,7 @@
 #include "engines/exfat/ExfatReader.h"
 #include "engines/exfat/Module.h"
 #include "engines/fpkg/SourceStager.h"
+#include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
 #include "engines/integration/ImageCompare.h"
 #include "engines/integration/ImageFiles.h"
@@ -461,6 +462,7 @@ private:
         out.summary = QStringLiteral("Unpacked %1 from %2.").arg(QFileInfo(output()).fileName(), QFileInfo(image()).fileName());
         if (!checked.summary.isEmpty())
             out.summary += u' ' + checked.summary;
+        general::writeFingerprintAfterBuild(output(), ctx, out);
         return out;
     }
 

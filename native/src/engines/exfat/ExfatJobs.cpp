@@ -11,6 +11,7 @@
 #include "engines/exfat/ExfatVerify.h"
 #include "engines/exfat/Module.h"
 #include "engines/exfat/PlatformFs.h"
+#include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
 
 #include <QDir>
@@ -463,6 +464,7 @@ public:
                              ampr.action == pfs::AmprIndexAction::Added ? QStringLiteral("added") : QStringLiteral("rebuilt"));
         o.details.insert(QStringLiteral("writeMs"), double(ws.elapsedMs));
         o.details.insert(QStringLiteral("totalMs"), double(timer.elapsed()));
+        general::writeFingerprintAfterBuild(m_output, ctx, o);
         return o;
     }
 
@@ -532,6 +534,7 @@ public:
         applyVerification(o, rep);
         o.summary = rep.passed() ? QStringLiteral("The image matches the folder.") : QStringLiteral("The image does not match the folder.");
         ctx.log.info(rep.summary());
+        FW_TRY(general::checkFingerprint(m_image, ctx, o));
         return o;
     }
 
@@ -604,6 +607,7 @@ private:
                                           .arg(counted(files, "file", "files"), formatBytes(bytes))
                                     : QStringLiteral("Structure intact; %1.").arg(counted(files, "file", "files"));
         o.summary = QStringLiteral("The image is intact.");
+        FW_TRY(general::checkFingerprint(m_image, ctx, o));
         return o;
     }
 
@@ -875,6 +879,8 @@ public:
         o.details.insert(QStringLiteral("deleted"), double(r.deleted));
         o.details.insert(QStringLiteral("recoveredJournal"), r.recoveredJournal);
         ctx.log.info(o.summary);
+        if (!r.restored)
+            general::refreshFingerprintAfterEdit(m_image, ctx, o);
         return o;
     }
 

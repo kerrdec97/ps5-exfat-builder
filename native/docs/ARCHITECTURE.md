@@ -159,6 +159,43 @@ Each module exposes `void fw::<name>::registerModule(fw::ModuleContext&)` in
   which would only do the work again into another copy.
 * Use `ctx.tempDir` (private, removed by the queue) for intermediate files.
 
+### Image fingerprint
+
+`engines/general/Fingerprint.h`. With `verification.writeFingerprint` on (off
+by default: the image is read once more), a job that gives an image its final
+name writes `<image name>.sha256` beside it: the image's SHA-256 in the form
+`sha256sum` writes and checks (`<hash> *<name>`, LF), below comment lines that
+say this app wrote it and give the image's size and date. A build's
+verification says the image holds the game's files; the fingerprint says the
+file is still that file after a copy, an upload or a year on a drive, which
+exFAT in particular cannot say for file data.
+
+* Build jobs (`image.exfat.build`, `image.ffpkg.build`, `image.pfs.build`,
+  the same-format unpack of `image.convert`, and through them One Shot, Make
+  smaller, Convert and the builds with zstd packs) call
+  `writeFingerprintAfterBuild()` as their last step. It never fails the job:
+  cancelled or not writable is a warning of the outcome. A fingerprint this
+  app wrote for the image that was replaced is removed first, with the
+  setting off too.
+* Edit jobs call `refreshFingerprintAfterEdit()`: this app's fingerprint is
+  written again (setting on) or removed (off). An edit never creates one.
+* Verify jobs call `checkFingerprint()` after their own checks passed,
+  whenever the file is there, whatever the setting and whoever wrote it
+  (`sha256sum`'s and BSD's forms and a bare hash are read). Another size is
+  said without reading the image; another hash is a failed verification
+  whose text depends on whether the image's date still is the recorded one
+  (bytes changed under an unchanged date: damage) or not (changed or damaged;
+  "if you changed it on purpose, delete the file"). A file that holds no
+  SHA-256 is a warning.
+* A `.sha256` this app did not write (no marker line) is the user's file: it
+  is read, never replaced or removed. A build that would have written one
+  says in a warning that it did not.
+
+Both steps report inside the running phase (`beginStep`: "Writing
+fingerprint", "Checking fingerprint"), so no job's phase list changed.
+FPKG packages are not covered: `fpkg.computeSha256` already notes a
+package's SHA-256 in the job's result.
+
 ## UI rules
 
 * The UI never blocks: anything that touches the disk or a tool goes through the

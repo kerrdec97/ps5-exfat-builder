@@ -304,6 +304,8 @@ at 512 and has no setting.
 
 The jobs also read `verification.verifyAfterBuild`, `verification.mode`
 (full = every byte, structure = names, types and sizes),
+`verification.writeFingerprint` (the `.sha256` beside the image,
+`ARCHITECTURE.md` "Image fingerprint"),
 `storage.freeSpaceMarginMiB` and `performance.ioBufferMiB` (buffer size).
 The module has no dependency probe and no external-UFS2Tool fallback,
 because nothing needs one.

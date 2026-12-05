@@ -287,7 +287,8 @@ overridden for a single job.
 | `exfat.deleteSourceAfterVerify` (advanced) | Verification | off | yes | `adv_delete_source` |
 
 Shared settings read by this module: `verification.verifyAfterBuild`,
-`verification.mode`, `performance.workerThreads`, `performance.ioBufferMiB`,
+`verification.mode`, `verification.writeFingerprint` (the `.sha256` beside
+the image, `ARCHITECTURE.md` "Image fingerprint"), `performance.workerThreads`, `performance.ioBufferMiB`,
 `storage.freeSpaceMarginMiB`. The legacy exFAT switches
 `adv_skip_verify` → `verification.verifyAfterBuild` (inverted) and
 `adv_checksum_verify = true` → `verification.mode = full` (off keeps the new

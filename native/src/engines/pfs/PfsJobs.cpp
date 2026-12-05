@@ -14,6 +14,7 @@
 #include "core/ArchiveStream.h"
 
 #include "core/FileUtil.h"
+#include "engines/general/Fingerprint.h"
 #include "engines/pfs/Module.h"
 #include "engines/pfs/PfsVerify.h"
 
@@ -464,6 +465,7 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
     outcome.summary = QStringLiteral("%1 · %2 → %3").arg(formatName(fmt), formatBytes(st.sourceBytes), formatBytes(st.imageBytes));
     if (gain > 0.05)
         outcome.summary += QStringLiteral(" (%1% smaller)").arg(gain, 0, 'f', 0);
+    general::writeFingerprintAfterBuild(m_output, ctx, outcome);
     return outcome;
 }
 
@@ -544,6 +546,7 @@ Result<JobOutcome> PfsVerifyJob::run(JobContext& ctx)
     outcome.details.insert(QStringLiteral("nested"), vr.nested);
     outcome.details.insert(QStringLiteral("depth"), d);
     outcome.summary = vr.summary;
+    FW_TRY(general::checkFingerprint(m_image, ctx, outcome));
     return outcome;
 }
 
