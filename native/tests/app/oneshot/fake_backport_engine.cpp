@@ -6,7 +6,7 @@
 //
 // Controlled through the folder named by FW_FAKE_ENGINE_DIR:
 //   mode       "done" (default), "hold" (waits for "cancel" on stdin, or for
-//              go.flag and then does "done"), "fail", "nochange"
+//              go.flag and then does "done"), "fail", "nochange", "meddle" (writes a file into the game folder, then "done")
 //   starts.log one line per job: "<cmd> <target_sdk>"
 //   job-<n>.json   a copy of every job file; last-job.json the newest
 //   overlap.log    written when a job starts while another one runs (two
@@ -171,6 +171,15 @@ int main(int argc, char** argv)
         result({{QStringLiteral("status"), QStringLiteral("FAILED")},
                 {QStringLiteral("headline"), QStringLiteral("BuildRefused: the fake engine refuses this game")}});
         return 0;
+    }
+    if (mode == QLatin1String("meddle")) {
+        // An engine that writes into the game although Apply is off.
+        const QString gamePath = QDir::fromNativeSeparators(job.value(QStringLiteral("game")).toObject().value(QStringLiteral("path")).toString());
+        QFile f(QDir(gamePath).filePath(QStringLiteral("sce_sys/left-by-the-engine.txt")));
+        if (f.open(QIODevice::WriteOnly))
+            f.write("written with Apply off");
+        f.close();
+        return done(job);
     }
     if (mode == QLatin1String("nochange")) {
         progress(QStringLiteral("BASELINE"), QStringLiteral("Reading the game"), 10, QStringLiteral("engine"));

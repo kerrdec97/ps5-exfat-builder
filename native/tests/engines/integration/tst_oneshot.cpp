@@ -38,6 +38,7 @@
 #include <QJsonArray>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
 #include <atomic>
 
@@ -103,6 +104,45 @@ QStringList linkedFiles(const QString& root)
             out << QStringLiteral("%1 (%2)").arg(QDir(root).relativeFilePath(it.filePath())).arg(hardLinkCount(it.filePath()));
     }
     return out;
+}
+
+// Everything of a folder that a job which only reads it must leave as it is:
+// every name (folders too), and of each file its size, bytes, time,
+// permissions (the read-only attribute on Windows) and number of names; of
+// each folder its time (it changes when an entry is added or removed).
+QStringList fingerprint(const QString& root)
+{
+    QStringList out;
+    const auto line = [&](const QFileInfo& fi, const QString& rel) {
+        const QString when = fi.lastModified(QTimeZone::UTC).toString(Qt::ISODateWithMs);
+        if (fi.isDir())
+            return QStringLiteral("D %1 | %2").arg(rel, when);
+        return QStringLiteral("F %1 | %2 bytes | %3 | %4 | perms %5 | names %6")
+            .arg(rel)
+            .arg(fi.size())
+            .arg(QString::fromLatin1(sha(fi.absoluteFilePath()).toHex().left(16)), when)
+            .arg(int(fi.permissions()), 0, 16)
+            .arg(hardLinkCount(fi.absoluteFilePath()));
+    };
+    out << line(QFileInfo(root), QStringLiteral("."));
+    QDirIterator it(root, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        out << line(it.fileInfo(), QDir(root).relativeFilePath(it.filePath()));
+    }
+    out.sort();
+    return out;
+}
+
+QString firstDifference(const QStringList& before, const QStringList& after)
+{
+    for (const QString& l : after)
+        if (!before.contains(l))
+            return QStringLiteral("now: %1").arg(l);
+    for (const QString& l : before)
+        if (!after.contains(l))
+            return QStringLiteral("was: %1").arg(l);
+    return {};
 }
 
 QStringList entriesOf(const QString& dir)
@@ -254,6 +294,7 @@ class TstOneShot : public QObject {
     StandIn m_standIn;
     QString m_game;
     QMap<QString, QByteArray> m_gameHashes;
+    QStringList m_gamePrint;
 
     QString path(const QString& rel) const { return m_root.filePath(rel); }
     QString freshDir(const QString& rel)
@@ -273,6 +314,9 @@ class TstOneShot : public QObject {
     {
         QCOMPARE(treeHashes(m_game), m_gameHashes);
         QCOMPARE(linkedFiles(m_game), QStringList());
+        // And nothing else of it changed: names, times, attributes.
+        const QStringList now = fingerprint(m_game);
+        QVERIFY2(now == m_gamePrint, qPrintable(QStringLiteral("the game folder changed: ") + firstDifference(m_gamePrint, now)));
     }
 
 private slots:
@@ -285,6 +329,7 @@ private slots:
         m_game = path(QStringLiteral("dumps/PPSA04321-app"));
         QVERIFY(makeGame(m_game));
         m_gameHashes = treeHashes(m_game);
+        m_gamePrint = fingerprint(m_game);
         QVERIFY(QFileInfo(m_root.path()).isDir());
     }
 
@@ -293,6 +338,7 @@ private slots:
         m_standIn.block = false;
         m_standIn.noChange = false;
         integration::setHardLinksDisabledForTests(false);
+        integration::setHardLinksDisabledInForTests({});
     }
 
     void cleanupTestCase() { g_standIn = nullptr; }
@@ -412,6 +458,36 @@ private slots:
         QVERIFY(QFile::setPermissions(ro, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
     }
 #endif
+
+    // Removing a tree of links never changes what a link shares with the
+    // game's own file. A read-only file is not linked on Windows, but one
+    // that became read-only after it was linked must keep its attribute too:
+    // clearing it through the link would clear it on the user's file.
+    void removingATreeNeverChangesALinkedFile()
+    {
+        const QString dir = freshDir(QStringLiteral("ro-link"));
+        const QString original = QDir(dir).filePath(QStringLiteral("game/file.bin"));
+        QVERIFY(put(QDir(dir).filePath(QStringLiteral("game")), QStringLiteral("file.bin"), "the user's own file"));
+        const QString tree = QDir(dir).filePath(QStringLiteral("tree"));
+        QVERIFY(QDir().mkpath(tree + QStringLiteral("/sub")));
+        QVERIFY(createHardLink(tree + QStringLiteral("/sub/file.bin"), original).ok());
+        QVERIFY(QFile::setPermissions(original, QFileDevice::ReadOwner | QFileDevice::ReadUser | QFileDevice::ReadGroup | QFileDevice::ReadOther));
+        const QStringList before = fingerprint(QDir(dir).filePath(QStringLiteral("game")));
+        QVERIFY(!QFileInfo(original).isWritable());
+
+        const bool removed = removeTreeNoFollow(tree);
+        QVERIFY2(!QFileInfo(original).isWritable(), "the original lost its read-only attribute");
+        QVERIFY(removed);
+        QVERIFY(!QFileInfo::exists(tree));
+        QStringList after = fingerprint(QDir(dir).filePath(QStringLiteral("game")));
+        // One name again; everything else as it was.
+        QCOMPARE(hardLinkCount(original), 1);
+        for (QString& l : after)
+            l.replace(QStringLiteral("names 1"), QStringLiteral("names 2"));
+        QVERIFY2(after == before, qPrintable(firstDifference(before, after)));
+        QCOMPARE(sha(original), QCryptographicHash::hash("the user's own file", QCryptographicHash::Sha256));
+        QVERIFY(QFile::setPermissions(original, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadUser | QFileDevice::WriteUser));
+    }
 
     void stageCancelledHalfWayLeavesNothing()
     {
@@ -549,6 +625,104 @@ private slots:
         auto none = m_env->run(p, freshDir(QStringLiteral("temp-lang2")));
         QVERIFY(!none.ok());
         QVERIFY(none.error().message.contains(QStringLiteral("None of the languages to keep")));
+        checkGameUntouched();
+    }
+
+    // Two drives: no hard link from the game's drive can be made in the
+    // temporary folder, one can in the output folder. The staging tree is then
+    // a work folder in the output folder, and gone at the end.
+    void stagesInTheOutputFolderWhenTheTempFolderCannotLink()
+    {
+        const QString out = freshDir(QStringLiteral("out-twodrives"));
+        const QString temp = freshDir(QStringLiteral("temp-twodrives"));
+        integration::setHardLinksDisabledInForTests(temp);
+        QCOMPARE(integration::planStage(m_game, temp, out).mode, integration::StageMode::Linked);
+        QVERIFY(integration::planStage(m_game, temp, out).inOutput);
+        QStringList whileBuilding, tempWhileBuilding;
+        auto r = m_env->run(params(QStringLiteral("exfat"), out), temp, [&](const ProgressSnapshot& s) {
+            if (s.phaseNames.value(s.phaseIndex) == QLatin1String("Building") && whileBuilding.isEmpty()) {
+                whileBuilding = entriesOf(out);
+                tempWhileBuilding = entriesOf(temp);
+            }
+        });
+        QVERIFY2(r.ok(), qPrintable(describe(r)));
+        QCOMPARE(r->verification, Verification::Passed);
+        QCOMPARE(r->details.value(QStringLiteral("staging")).toString(), QStringLiteral("linked"));
+        QVERIFY2(!whileBuilding.filter(QStringLiteral(".fw-stage-oneshot-")).isEmpty(), qPrintable(whileBuilding.join(u',')));
+        QVERIFY2(tempWhileBuilding.filter(QStringLiteral("oneshot-stage-")).isEmpty(), qPrintable(tempWhileBuilding.join(u',')));
+        QCOMPARE(entriesOf(out), (QStringList{QStringLiteral("FW 4xx PPSA04321 One Shot Test (01.000.000) backport files.zip"),
+                                              QStringLiteral("One Shot Test (backport 4.xx).exfat")}));
+        QCOMPARE(imageFile(QDir(out).filePath(QStringLiteral("One Shot Test (backport 4.xx).exfat")), QStringLiteral("eboot.bin")),
+                 kBackportEboot + "4");
+        QCOMPARE(entriesOf(temp), QStringList());
+        checkGameUntouched();
+
+        // A cancel while it is built from there: nothing stays in the output folder.
+        const QString out2 = freshDir(QStringLiteral("out-twodrives-cancel"));
+        CancellationSource cancel;
+        auto c = m_env->run(params(QStringLiteral("exfat"), out2), temp,
+                            [&](const ProgressSnapshot& s) {
+                                if (s.phaseNames.value(s.phaseIndex) == QLatin1String("Building") && !cancel.token().isCancelled())
+                                    cancel.cancel();
+                            },
+                            cancel.token());
+        QVERIFY(!c.ok() && c.error().isCancelled());
+        QCOMPARE(entriesOf(out2), QStringList());
+        QCOMPARE(entriesOf(temp), QStringList());
+        checkGameUntouched();
+    }
+
+    // No hard link works anywhere (an exFAT or network drive): the job copies
+    // the game into the temporary folder, says so, and builds from the copy.
+    void copiesTheGameWhenNoLinkWorksAnywhere()
+    {
+        integration::setHardLinksDisabledForTests(true);
+        const QString out = freshDir(QStringLiteral("out-copy"));
+        const QString temp = freshDir(QStringLiteral("temp-copy"));
+        auto r = m_env->run(params(QStringLiteral("ffpkg"), out), temp);
+        QVERIFY2(r.ok(), qPrintable(describe(r)));
+        QCOMPARE(r->verification, Verification::Passed);
+        QCOMPARE(r->details.value(QStringLiteral("staging")).toString(), QStringLiteral("copied"));
+        QVERIFY2(r->warnings.join(u' ').contains(QStringLiteral("the game was copied first")), qPrintable(r->warnings.join(u';')));
+        const QString image = QDir(out).filePath(QStringLiteral("One Shot Test (backport 4.xx).ffpkg"));
+        QCOMPARE(imageFile(image, QStringLiteral("eboot.bin")), kBackportEboot + "4");
+        QCOMPARE(imageFile(image, QStringLiteral("readme.txt")), QByteArray("hello"));
+        QCOMPARE(entriesOf(temp), QStringList());
+        checkGameUntouched();
+    }
+
+    // The build fails after the backport was made and the game was staged:
+    // the ZIP of this run, the staging tree and the unfinished image all go.
+    void aFailedBuildLeavesNothing()
+    {
+        const QString out = freshDir(QStringLiteral("out-fail"));
+        const QString temp = freshDir(QStringLiteral("temp-fail"));
+        QVERIFY(m_env->store->setValue(exfat::keys::kImageSizeGiB, 100000.0).ok()); // no drive has that
+        auto r = m_env->run(params(QStringLiteral("exfat"), out), temp);
+        m_env->store->reset(exfat::keys::kImageSizeGiB);
+        QVERIFY2(!r.ok(), qPrintable(describe(r)));
+        QCOMPARE(r.error().code, ErrorCode::InsufficientSpace);
+        QCOMPARE(entriesOf(out), QStringList());
+        QCOMPARE(entriesOf(temp), QStringList());
+        checkGameUntouched();
+    }
+
+    void cancelWhileLanguagesAreRemoved()
+    {
+        const QString out = freshDir(QStringLiteral("out-cancel-lang"));
+        const QString temp = freshDir(QStringLiteral("temp-cancel-lang"));
+        QJsonObject p = params(QStringLiteral("ffpkg"), out);
+        p.insert(QStringLiteral("keepLanguages"), QJsonArray{QStringLiteral("en")});
+        CancellationSource cancel;
+        auto r = m_env->run(p, temp,
+                            [&](const ProgressSnapshot& s) {
+                                if (s.phaseNames.value(s.phaseIndex) == QLatin1String("Removing languages") && !cancel.token().isCancelled())
+                                    cancel.cancel();
+                            },
+                            cancel.token());
+        QVERIFY2(!r.ok() && r.error().isCancelled(), qPrintable(describe(r)));
+        QCOMPARE(entriesOf(out), QStringList());
+        QCOMPARE(entriesOf(temp), QStringList());
         checkGameUntouched();
     }
 

@@ -111,6 +111,28 @@ int hardLinkCount(const QString& path)
 #endif
 }
 
+bool removeHardLinkName(const QString& path)
+{
+#ifdef Q_OS_WIN
+    const std::wstring p = toLongPath(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath())).toStdWString();
+    HANDLE h = CreateFileW(p.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    // FILE_DISPOSITION_INFO_EX: DELETE | POSIX_SEMANTICS | IGNORE_READONLY_ATTRIBUTE
+    // (declared here: older SDK headers do not have it).
+    struct {
+        ULONG Flags;
+    } info = {0x1 | 0x2 | 0x10};
+    const bool ok = SetFileInformationByHandle(h, static_cast<FILE_INFO_BY_HANDLE_CLASS>(21 /* FileDispositionInfoEx */), &info,
+                                               sizeof(info)) != 0;
+    CloseHandle(h);
+    return ok;
+#else
+    return ::unlink(QFile::encodeName(path).constData()) == 0;
+#endif
+}
+
 Status createDirectoryJunction(const QString& link, const QString& target)
 {
     const QFileInfo t(target);

@@ -9,12 +9,14 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QEvent>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QPointer>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QTimer>
 
 #include <algorithm>
@@ -37,6 +39,42 @@ QString randomHex(int chars)
     while (s.size() < chars)
         s += QString::number(QRandomGenerator::global()->generate(), 16);
     return s.left(chars);
+}
+
+// The names, sizes and times of everything in the game folder: what an engine
+// run with Apply off must leave exactly as it is. No file is opened.
+QStringList folderState(const QString& root)
+{
+    QStringList out;
+    QDirIterator it(root, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        const QFileInfo fi = it.fileInfo();
+        const QString rel = QDir(root).relativeFilePath(fi.absoluteFilePath());
+        out << (fi.isDir() ? rel + QStringLiteral("|folder")
+                           : QStringLiteral("%1|%2|%3").arg(rel).arg(fi.size()).arg(fi.lastModified().toMSecsSinceEpoch()));
+    }
+    out.sort();
+    return out;
+}
+
+// What differs first between two folderState() lists, for the error text.
+QString firstChange(const QStringList& before, const QStringList& after)
+{
+    const auto name = [](const QString& line) { return QDir::toNativeSeparators(line.left(line.indexOf(u'|'))); };
+    QSet<QString> was(before.begin(), before.end()), is(after.begin(), after.end());
+    QSet<QString> wasNames, isNames;
+    for (const QString& l : before)
+        wasNames.insert(name(l));
+    for (const QString& l : after)
+        isNames.insert(name(l));
+    for (const QString& l : after)
+        if (!was.contains(l))
+            return wasNames.contains(name(l)) ? QStringLiteral("%1 was changed").arg(name(l)) : QStringLiteral("%1 was added").arg(name(l));
+    for (const QString& l : before)
+        if (!is.contains(l) && !isNames.contains(name(l)))
+            return QStringLiteral("%1 was removed").arg(name(l));
+    return {};
 }
 
 class ExportJob final : public Job {
@@ -177,8 +215,18 @@ public:
                               {QStringLiteral("output_root"), native(outRoot)},
                               {QStringLiteral("backup_root"), native(bakRoot)},
                               {QStringLiteral("options"), options}};
+        // Apply is off, so the engine only reads the game. That is a promise
+        // of another program: it is checked, whatever the run's result.
+        const QStringList gameBefore = folderState(game());
         const QJsonObject result = runWorker(job, ctx);
         lease.release();
+        if (const QString change = firstChange(gameBefore, folderState(game())); !change.isEmpty()) {
+            ctx.log.error(QStringLiteral("The game folder changed while the backport engine ran with Apply off: %1").arg(change));
+            return Error(ErrorCode::ExternalToolFailed,
+                         QStringLiteral("The backport engine changed the game folder although it was only to read it (%1). Nothing "
+                                        "was built from it. Compare %2 with your own copy of the dump before you use it again.")
+                             .arg(change, native(game())));
+        }
 
         const QString status = result.value(QStringLiteral("status")).toString();
         const QString headline = result.value(QStringLiteral("headline")).toString();

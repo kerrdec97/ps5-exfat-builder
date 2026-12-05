@@ -87,6 +87,13 @@ fails). A game with a symbolic link or junction inside is refused. Everything th
 link, a copy or the backport's own file, so removing it (`removeTreeNoFollow`, never through a
 link) leaves the dump exactly as it was, every file with one name again.
 
+**Removing a link never changes the file (5.3.1).** `removeTreeNoFollow` used
+to clear the read-only attribute of a file it could not remove and try again.
+Through a hard link that attribute is the original's. A file with more than
+one name is now removed by `removeHardLinkName` (Windows: a delete that ignores
+the read-only attribute instead of clearing it, Windows 10 1809 and NTFS;
+elsewhere `unlink`), or left where it is: nothing the names share is changed.
+
 ## `backport.export` and the engine lock
 
     backport.export {game, targetSdk (4..13), output (folder), proFix?, pssr2?, offline?}
@@ -101,6 +108,15 @@ checked with the tab's destination check `bp::preflight`); its ZIP then takes it
 the engine's run details and its originals ZIP (the dump still has those files). Details:
 `{zip, status, headline, targetSdk, titleId, title, version, gameSdk}`. FAILED is an
 `ExternalToolFailed` error with the engine's headline; CANCELLED is a cancel.
+
+**The game folder is checked after the engine ran (5.3.1).** Apply off is the
+engine's promise, and the engine is another program. The job notes the names,
+sizes and times of everything in the game folder before the worker starts and
+compares them when it has ended, whatever its result. A difference fails the
+job: "The backport engine changed the game folder although it was only to read
+it (sce_sys\… was added). Nothing was built from it. Compare … with your own
+copy of the dump before you use it again." One Shot then builds nothing. No
+file is opened for this (two walks of the folder).
 
 **Event loop.** `bp::Worker` needs one: the job runs a `QEventLoop` on its own queue thread, polls
 `ctx.token` every 100 ms and calls `Worker::cancel()` (the host's own rules: "cancel" on stdin,
@@ -149,8 +165,8 @@ languages on).
 
 | Test | Covers (all MOCK) |
 |---|---|
-| `tests/engines/integration/tst_oneshot.cpp` | The staging tree (links, overlay as new files, wrapper folder, originals byte-identical with link count 1 afterwards, copy fallback, a junction refused, read-only file copied on Windows, cancel half way); `oneshot.run` with a stand-in `backport.export` job: exFAT, FFPKG and FFPFSC images, names, "(2)", ZIP kept or not, NO_CHANGE, language removal on the staged copy only, cancel in Backporting / Preparing / Building (nothing left), cancel while verifying (kept unverified), the refusals in `validate()`. |
-| `tests/app/oneshot/tst_oneshot_app.cpp` | With a stand-in engine worker (`fake_backport_engine.cpp`, the worker protocol, a made-up ZIP, overlap detection) and the FPKG tests' stand-in publisher: the job file `backport.export` sends (Apply off, ZIP, options, offline only when asked), the ZIP and no work folder left, refusals (SDK ceiling, standalone program, engine failure), cancel; the engine lock both ways (a job holds it: the tab's selftest waits and Start Backport is refused; the tab runs: a job waits), no two workers ever overlapping; `oneshot.run` through the real queue for exFAT, FFPFSC and FPKG (base + both backport packages); cancel while the engine works; the page's parameters per format, the beta option off by default and its note when on, a firmware above the game's SDK refused. |
+| `tests/engines/integration/tst_oneshot.cpp` | The staging tree (links, overlay as new files, wrapper folder, originals byte-identical with link count 1 afterwards, copy fallback, a junction refused, read-only file copied on Windows, cancel half way, a tree with a link to a read-only file removed without touching the file); after every run the game folder's fingerprint (every name, each file's size, bytes, time, permissions and number of names, each folder's time) is the one taken before; staging in the output folder when no link works in the temporary folder (two drives), also cancelled; the copy fallback through the job; a build that fails after the staging (nothing left); cancel while languages are removed; `oneshot.run` with a stand-in `backport.export` job: exFAT, FFPKG and FFPFSC images, names, "(2)", ZIP kept or not, NO_CHANGE, language removal on the staged copy only, cancel in Backporting / Preparing / Building (nothing left), cancel while verifying (kept unverified), the refusals in `validate()`. |
+| `tests/app/oneshot/tst_oneshot_app.cpp` | With a stand-in engine worker (`fake_backport_engine.cpp`, the worker protocol, a made-up ZIP, overlap detection) and the FPKG tests' stand-in publisher: the job file `backport.export` sends (Apply off, ZIP, options, offline only when asked), the ZIP and no work folder left, refusals (SDK ceiling, standalone program, engine failure), cancel; the engine lock both ways (a job holds it: the tab's selftest waits and Start Backport is refused; the tab runs: a job waits), no two workers ever overlapping; `oneshot.run` through the real queue for exFAT, FFPFSC and FPKG (base + both backport packages); "Both backport packages" with the second engine run failing (a warning; the chosen package and the base are made) and cancelled (the first run's ZIP goes again); FPKG with languages removed; an engine that writes into the game folder (caught); cancel while the engine works; the page's parameters per format, the beta option off by default and its note when on, a firmware above the game's SDK refused. |
 
 **HARDWARE REQUIRED** (not tested here, for the owner): a real backport by the bundled engine
 with Apply off on a real dump (the ZIP layout One Shot lays over the game is the engine's), the

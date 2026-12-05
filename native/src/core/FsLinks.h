@@ -40,6 +40,13 @@ Status createHardLink(const QString& link, const QString& target);
 // when it cannot be read.
 int hardLinkCount(const QString& path);
 
+// Removes the name `path` of a file that has other names (a hard link)
+// without changing anything the names share: on Windows a read-only file is
+// removed as it is (its attribute is not cleared first, which would clear it
+// for the other names too; needs Windows 10 1809 and NTFS). False when the
+// name could not be removed; nothing was changed then either.
+bool removeHardLinkName(const QString& path);
+
 class JunctionGuard {
 public:
     JunctionGuard() = default;

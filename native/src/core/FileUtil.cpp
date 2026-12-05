@@ -1,5 +1,6 @@
 #include "core/FileUtil.h"
 
+#include "core/FsLinks.h"
 #include "core/Log.h"
 #include "core/PathSafety.h"
 #include "core/Paths.h"
@@ -1068,6 +1069,14 @@ bool removeTreeNoFollow(const QString& dir)
             if (!removeTreeNoFollow(p))
                 ok = false;
         } else if (!QFile::remove(p)) {
+            if (hardLinkCount(p) > 1) {
+                // A hard link (One Shot's staging tree is made of them): its
+                // attributes are the other name's too, the user's own file.
+                // They are never changed to get this name out of the way.
+                if (!removeHardLinkName(p))
+                    ok = false;
+                continue;
+            }
             QFile::setPermissions(p, fi.permissions() | QFileDevice::WriteOwner | QFileDevice::WriteUser);
             if (!QFile::remove(p))
                 ok = false;

@@ -21,6 +21,7 @@ namespace fw::integration {
 namespace {
 
 std::atomic_bool g_noLinks{false};
+QString g_noLinksIn; // tests: a folder no hard link can be made in (another drive)
 
 QString native(const QString& p) { return QDir::toNativeSeparators(p); }
 
@@ -92,6 +93,8 @@ bool canLinkInto(const QString& sample, const QString& dir)
         return false;
     const QString at = existingFolder(dir);
     if (at.isEmpty())
+        return false;
+    if (!g_noLinksIn.isEmpty() && isSameOrInside(QDir::cleanPath(QFileInfo(dir).absoluteFilePath()), g_noLinksIn))
         return false;
     const QString probe = QDir(at).filePath(QStringLiteral(".fw-link-probe-%1").arg(randomHex(8)));
     if (!createHardLink(probe, sample).ok())
@@ -180,6 +183,11 @@ Result<ZipList> listZip(const zip::Reader& reader, const QString& zipPath)
 } // namespace
 
 void setHardLinksDisabledForTests(bool disabled) { g_noLinks = disabled; }
+
+void setHardLinksDisabledInForTests(const QString& folder)
+{
+    g_noLinksIn = folder.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(folder).absoluteFilePath());
+}
 
 Result<QStringList> backportZipFiles(const QString& zipPath)
 {

@@ -387,6 +387,27 @@ private slots:
         QVERIFY(noOverlap());
     }
 
+    // Apply off is the engine's promise. An engine that writes into the game
+    // folder all the same is caught: the job fails and says what changed, and
+    // nothing is built from the changed folder.
+    void anEngineThatChangesTheGameIsCaught()
+    {
+        const QString game = path(QStringLiteral("dumps-meddle/PPSA05556-app"));
+        QVERIFY(makeDump(game, QStringLiteral("PPSA05556"), 4));
+        setMode("meddle");
+        const QString out = freshDir(QStringLiteral("meddle-out"));
+        auto r = runDirect(integration::kOneShotJob, {{QStringLiteral("game"), game},
+                                                      {QStringLiteral("targetSdk"), 4},
+                                                      {QStringLiteral("format"), QStringLiteral("exfat")},
+                                                      {QStringLiteral("output"), out}});
+        QVERIFY(!r.ok());
+        QCOMPARE(r.error().code, ErrorCode::ExternalToolFailed);
+        QVERIFY2(r.error().message.contains(QStringLiteral("changed the game folder")), qPrintable(r.error().message));
+        QVERIFY2(r.error().message.contains(QStringLiteral("left-by-the-engine.txt was added")), qPrintable(r.error().message));
+        QCOMPARE(entriesOf(out), QStringList()); // no ZIP, no image, no work folder
+        QVERIFY(!bp::isEngineLocked());
+    }
+
     void exportRefusals()
     {
         const QString out = freshDir(QStringLiteral("export-refused"));
@@ -556,6 +577,102 @@ private slots:
         QVERIFY(QFileInfo(QDir(out).filePath(QStringLiteral("FW 9xx PPSA05559 One Shot App (01.000.000) backport files.zip"))).isFile());
         QVERIFY(QFileInfo(QDir(out).filePath(QStringLiteral("FW 4xx PPSA05559 One Shot App (01.000.000) backport files.zip"))).isFile());
         QVERIFY(rec->outcome->summary.contains(QStringLiteral("base package")));
+        QCOMPARE(linkedFiles(m_game9), QStringList());
+        QVERIFY(noOverlap());
+    }
+
+    // "Both backport packages": the second engine run (the other firmware
+    // group's) fails. That package is an extra: the chosen one and the base
+    // package are still made, with a warning.
+    void fpkgTheOtherGroupFailing()
+    {
+        setMode("hold");
+        const QString out = freshDir(QStringLiteral("oneshot-fpkg-second-fails"));
+        const int before = int(starts().size());
+        const QMap<QString, QByteArray> game9 = treeHashes(m_game9);
+        const QString id = enqueue(integration::kOneShotJob, {{QStringLiteral("game"), m_game9},
+                                                              {QStringLiteral("targetSdk"), 9},
+                                                              {QStringLiteral("format"), QStringLiteral("fpkg")},
+                                                              {QStringLiteral("output"), out},
+                                                              {QStringLiteral("bothFpkgGroups"), true}});
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(starts().size(), before + 1, 30000);
+        setMode("fail"); // what the second run reads when it starts
+        go();            // the first run finishes
+        QVERIFY(waitFinished(id, 300000));
+        auto rec = m_ctx->queue().record(id);
+        QVERIFY2(rec->state == JobState::Succeeded, qPrintable(describe(id)));
+        QCOMPARE(starts().mid(before), (QStringList{QStringLiteral("backport 9"), QStringLiteral("backport 4")}));
+        QVERIFY2(rec->outcome->warnings.join(u' ').contains(QStringLiteral("The other backport package (firmware 4.xx) could not be made")),
+                 qPrintable(rec->outcome->warnings.join(u';')));
+        const QStringList pkgs = QDir(out).entryList({QStringLiteral("*.pkg")}, QDir::Files, QDir::Name);
+        QVERIFY2(pkgs.contains(QStringLiteral("PPSA05559-backport-5xxplus.pkg")), qPrintable(pkgs.join(u',')));
+        QVERIFY2(!pkgs.contains(QStringLiteral("PPSA05559-backport-4xx.pkg")), qPrintable(pkgs.join(u',')));
+        QCOMPARE(pkgs.size(), 2); // the chosen firmware's and the base package
+        const QStringList zips = QDir(out).entryList({QStringLiteral("*.zip")}, QDir::Files, QDir::Name);
+        QCOMPARE(zips, QStringList{QStringLiteral("FW 9xx PPSA05559 One Shot App (01.000.000) backport files.zip")});
+        QVERIFY2(entriesOf(out).filter(QStringLiteral(".fw-stage")).isEmpty(), qPrintable(entriesOf(out).join(u',')));
+        QCOMPARE(treeHashes(m_game9), game9);
+        QCOMPARE(linkedFiles(m_game9), QStringList());
+        QVERIFY(!bp::isEngineLocked());
+        QVERIFY(noOverlap());
+    }
+
+    // The same, cancelled while the second run works: the first run's ZIP,
+    // already in the output folder, goes again; nothing is left.
+    void fpkgCancelledInTheSecondEngineRun()
+    {
+        setMode("hold");
+        const QString out = freshDir(QStringLiteral("oneshot-fpkg-second-cancel"));
+        const int before = int(starts().size());
+        const QMap<QString, QByteArray> game9 = treeHashes(m_game9);
+        const QString id = enqueue(integration::kOneShotJob, {{QStringLiteral("game"), m_game9},
+                                                              {QStringLiteral("targetSdk"), 9},
+                                                              {QStringLiteral("format"), QStringLiteral("fpkg")},
+                                                              {QStringLiteral("output"), out},
+                                                              {QStringLiteral("bothFpkgGroups"), true}});
+        QVERIFY(!id.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(starts().size(), before + 1, 30000);
+        go(); // the first run finishes; the second one holds too
+        QTRY_COMPARE_WITH_TIMEOUT(starts().size(), before + 2, 60000);
+        QVERIFY(QFileInfo(QDir(out).filePath(QStringLiteral("FW 9xx PPSA05559 One Shot App (01.000.000) backport files.zip"))).isFile());
+        m_ctx->queue().cancel(id);
+        QVERIFY(waitFinished(id));
+        QCOMPARE(m_ctx->queue().record(id)->state, JobState::Cancelled);
+        QCOMPARE(entriesOf(out), QStringList());
+        QVERIFY(!bp::isEngineLocked());
+        QCOMPARE(treeHashes(m_game9), game9);
+        QCOMPARE(linkedFiles(m_game9), QStringList());
+        QVERIFY(noOverlap());
+    }
+
+    // FPKG with "Remove languages (beta)": the base package is built from a
+    // staging tree without the removed languages; the dump keeps them.
+    void fpkgWithLanguagesRemoved()
+    {
+        const QString out = freshDir(QStringLiteral("oneshot-fpkg-lang"));
+        const QMap<QString, QByteArray> game9 = treeHashes(m_game9);
+        QVERIFY(game9.contains(QStringLiteral("Data/ja-JP/text.bin")));
+        const QString id = enqueue(integration::kOneShotJob, {{QStringLiteral("game"), m_game9},
+                                                              {QStringLiteral("targetSdk"), 9},
+                                                              {QStringLiteral("format"), QStringLiteral("fpkg")},
+                                                              {QStringLiteral("output"), out},
+                                                              {QStringLiteral("keepLanguages"), QJsonArray{QStringLiteral("en")}}});
+        QVERIFY(!id.isEmpty());
+        QVERIFY(waitFinished(id, 300000));
+        auto rec = m_ctx->queue().record(id);
+        QVERIFY2(rec->state == JobState::Succeeded, qPrintable(describe(id)));
+        const QJsonObject languages = rec->outcome->details.value(QStringLiteral("languages")).toObject();
+        QCOMPARE(languages.value(QStringLiteral("removedItems")).toInt(), 1);
+        QVERIFY2(languages.value(QStringLiteral("removed")).toArray().at(0).toString().contains(QStringLiteral("ja-JP")),
+                 qPrintable(QString::fromUtf8(QJsonDocument(languages).toJson(QJsonDocument::Compact))));
+        QCOMPARE(rec->outcome->details.value(QStringLiteral("staging")).toString(), QStringLiteral("linked"));
+        const QStringList pkgs = QDir(out).entryList({QStringLiteral("*.pkg")}, QDir::Files, QDir::Name);
+        QVERIFY2(pkgs.contains(QStringLiteral("PPSA05559-backport-5xxplus.pkg")), qPrintable(pkgs.join(u',')));
+        QCOMPARE(pkgs.size(), 2);
+        // No staging tree left, in the output folder or anywhere a link could be.
+        QVERIFY2(entriesOf(out).filter(QStringLiteral(".fw-stage")).isEmpty(), qPrintable(entriesOf(out).join(u',')));
+        QCOMPARE(treeHashes(m_game9), game9);
         QCOMPARE(linkedFiles(m_game9), QStringList());
         QVERIFY(noOverlap());
     }

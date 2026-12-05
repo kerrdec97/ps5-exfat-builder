@@ -91,5 +91,9 @@ Result<QStringList> backportZipFiles(const QString& zip);
 
 // Tests only: pretend no hard link can be made (the copy path).
 void setHardLinksDisabledForTests(bool disabled);
+// Tests only: pretend no hard link can be made in `folder` or below it, as
+// when it is on another drive than the game (empty: no such folder). Set
+// before any job runs, not while one does.
+void setHardLinksDisabledInForTests(const QString& folder);
 
 } // namespace fw::integration

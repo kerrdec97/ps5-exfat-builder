@@ -396,10 +396,6 @@ public:
 
         // What it came to.
         built.warnings = warnings + built.warnings;
-        if (keepZip())
-            for (const QString& z : zips)
-                if (!built.outputs.contains(z))
-                    built.outputs << z;
         QJsonArray bpList;
         for (const Backport& b : backports)
             bpList.append(QJsonObject{{QStringLiteral("targetSdk"), b.sdk},
@@ -419,8 +415,12 @@ public:
         if (!languages.isEmpty())
             built.details.insert(QStringLiteral("languages"), languages);
         if (built.verification == Verification::Failed)
-            return built; // the queue fails it; the ZIPs go with the guard
+            return built; // the queue fails it; the ZIPs go with the guard (and are not listed as made)
         made.keep = keepZip();
+        if (keepZip())
+            for (const QString& z : zips)
+                if (!built.outputs.contains(z))
+                    built.outputs << z;
         const QString what = isFpkg() ? (backported ? QStringLiteral("a base package and %1 backport package(s)").arg(zips.size())
                                                     : QStringLiteral("a package"))
                                       : QFileInfo(target).fileName();
