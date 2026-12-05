@@ -451,7 +451,7 @@ void registerModule(ModuleContext& ctx)
         d.section = QStringLiteral("Verification");
         d.group = QStringLiteral("After building");
         d.label = QStringLiteral("Write a fingerprint file beside each image");
-        d.description = QStringLiteral("Saves the SHA-256 of a finished exFAT, FFPKG or PFS image beside it, as a small .sha256 file. Verify image compares an image with that file, which shows whether a copy, an upload or a drive changed it later. The image is read once more after the build, which takes extra time.");
+        d.description = QStringLiteral("Saves the SHA-256 of a finished exFAT, FFPKG or PFS image beside it, as a small .sha256 file. Image tools › Verify compares an image with that file, which shows whether a copy, an upload or a drive changed it later. The image is read once more after the build, which takes extra time.");
         d.type = SettingType::Bool;
         d.defaultValue = false;
         d.order = order++;

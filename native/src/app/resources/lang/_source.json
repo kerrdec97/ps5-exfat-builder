@@ -2752,7 +2752,7 @@
 {"text": "Saved.", "where": ["app/pages/ps5/AutoloaderTab.cpp"]},
 {"text": "Saved:\n%1\n\nSend this file with your report. It contains this program's logs only (no game files). Your user folder is shown as ~ and the console IP is left out, but the names of the game and output folders you chose are in it.", "where": ["app/pages/BackportPage.cpp"]},
 {"text": "Saved; the previous file is %1.", "where": ["app/pages/ps5/AutoloaderTab.cpp"]},
-{"text": "Saves the SHA-256 of a finished exFAT, FFPKG or PFS image beside it, as a small .sha256 file. Verify image compares an image with that file, which shows whether a copy, an upload or a drive changed it later. The image is read once more after the build, which takes extra time.", "where": ["setting verification.writeFingerprint"]},
+{"text": "Saves the SHA-256 of a finished exFAT, FFPKG or PFS image beside it, as a small .sha256 file. Image tools › Verify compares an image with that file, which shows whether a copy, an upload or a drive changed it later. The image is read once more after the build, which takes extra time.", "where": ["setting verification.writeFingerprint"]},
 {"text": "Save…", "where": ["app/pages/DlcEmuEditor.cpp", "app/pages/ps5/ConsoleExtras.cpp"]},
 {"text": "Saving", "where": ["engines/integration/Module.cpp (stage)"]},
 {"text": "Saving…", "where": ["app/pages/ps5/KrakenTab.cpp"]},
