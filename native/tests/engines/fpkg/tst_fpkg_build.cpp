@@ -1772,6 +1772,56 @@ private:
     }
 
 private slots:
+    // A dump that has run from an image on the console carries the image
+    // runtime's files (the AMPR index and its fake modules) and the PlayGo
+    // fake module. None of them goes into a package, whatever their letter
+    // case; a backport's own library in fakelib does; the dump keeps them all.
+    void imageRuntimeFilesNeverReachThePackage()
+    {
+        const QString game = dir(QStringLiteral("leftovers/game"));
+        QVERIFY(makeSimpleDump(game));
+        QVERIFY(put(game, QStringLiteral("ampr_emu.index"), "the index at the app root"));
+        QVERIFY(put(game, QStringLiteral("fakelib/ampr_emu.index"), "an index in fakelib"));
+        QVERIFY(put(game, QStringLiteral("fakelib/libSceAmpr.sprx"), "ampr runtime"));
+        QVERIFY(put(game, QStringLiteral("fakelib/LIBSCEPLAYGO.SPRX"), "playgo module"));
+        QVERIFY(put(game, QStringLiteral("fakelib/libkernel_sys.sprx"), "a backport's library"));
+        QVERIFY(put(game, QStringLiteral("Data/ampr_emu.index"), "a game file that only shares the name"));
+        const auto before = treeDigest(game);
+
+        const auto packaged = [&](const QString& out, const QVariantMap& overrides) -> QStringList {
+            auto job = buildJob(game, out);
+            QVariantMap o = overrides;
+            o.insert(keys::kKeepIntermediate, true);
+            auto rr = run(job, o);
+            if (!rr.result.ok())
+                return {QStringLiteral("<%1>").arg(rr.result.error().toLogString())};
+            auto project = readGp5(QDir(out).filePath(kStem + QStringLiteral(".gp5")));
+            if (!project.ok())
+                return {QStringLiteral("<%1>").arg(project.error().toLogString())};
+            QStringList dsts;
+            for (const auto& f : project->files)
+                dsts << f.dst.toLower();
+            dsts.sort();
+            return dsts;
+        };
+
+        const QStringList byDefault = packaged(m_root.filePath(QStringLiteral("leftovers/out")), {});
+        QVERIFY2(byDefault.contains(QStringLiteral("eboot.bin")), qPrintable(byDefault.join(u", ")));
+        for (const char* gone : {"ampr_emu.index", "fakelib/ampr_emu.index", "fakelib/libsceampr.sprx", "fakelib/libsceplaygo.sprx"})
+            QVERIFY2(!byDefault.contains(QString::fromLatin1(gone)), gone);
+        QVERIFY(byDefault.contains(QStringLiteral("fakelib/libkernel_sys.sprx")));
+        QVERIFY(byDefault.contains(QStringLiteral("data/ampr_emu.index"))); // only the two places the runtime uses
+
+        // "Clean up AMPR leftovers" off brings back fakelib/ampr_emu.index and nothing else.
+        const QStringList kept = packaged(m_root.filePath(QStringLiteral("leftovers/out-keep")), {{keys::kRemoveAmprLeftovers, false}});
+        QVERIFY2(kept.contains(QStringLiteral("fakelib/ampr_emu.index")), qPrintable(kept.join(u", ")));
+        for (const char* gone : {"ampr_emu.index", "fakelib/libsceampr.sprx", "fakelib/libsceplaygo.sprx"})
+            QVERIFY2(!kept.contains(QString::fromLatin1(gone)), gone);
+
+        // The dump is byte for byte as it was, the runtime's files included.
+        QCOMPARE(treeDigest(game), before);
+    }
+
     void dlcFoldersArePackedAsAddcont()
     {
         const QString game = dir(QStringLiteral("dlcpack/game"));

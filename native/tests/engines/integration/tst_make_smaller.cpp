@@ -15,6 +15,7 @@
 #include "engines/fpkg/Gp5.h"
 #include "engines/fpkg/Module.h"
 #include "engines/general/Module.h"
+#include "engines/integration/GameSources.h"
 #include "engines/integration/ImageFiles.h"
 #include "engines/integration/Module.h"
 #include "engines/integration/Smaller.h"
@@ -319,6 +320,65 @@ private slots:
         QCOMPARE(r->details.value(QStringLiteral("removedItems")).toInt(), 3);
         QCOMPARE(qint64(r->details.value(QStringLiteral("removedBytes")).toDouble()), 7 * kMiB);
         QVERIFY(r->summary.startsWith(QStringLiteral("Made game.%1 smaller").arg(format)));
+    }
+
+    // The promise of the restore ZIP: the smaller image, extracted, with the
+    // ZIP put back through Library > Languages > Restore, is the game the
+    // source image holds: the same files, byte for byte, and nothing more.
+    void theZipPutsBackExactlyWhatWasRemoved_data() { eachFormatComesBackSmaller_data(); }
+
+    void theZipPutsBackExactlyWhatWasRemoved()
+    {
+        QFETCH(QString, format);
+        const QString src = imageOf(format);
+        QVERIFY(!src.isEmpty());
+        const QString dir = freshDir(QStringLiteral("back-%1").arg(format));
+        const QString out = QDir(dir).filePath(QStringLiteral("small/game.%1").arg(format));
+        QDir().mkpath(QFileInfo(out).absolutePath());
+        auto r = m_env->run(integration::kSmallerJob, params(src, out));
+        QVERIFY2(r.ok(), qPrintable(describe(r)));
+        const QString zip = r->details.value(QStringLiteral("backupZip")).toString();
+        QVERIFY(QFileInfo(zip).isFile());
+
+        const auto extract = [&](const QString& image, const QString& to) {
+            return m_env->run(integration::kGameExtractJob, {{QStringLiteral("source"), image}, {QStringLiteral("output"), to}});
+        };
+        const QString original = QDir(dir).filePath(QStringLiteral("original"));
+        const QString smaller = QDir(dir).filePath(QStringLiteral("smaller"));
+        auto a = extract(src, original);
+        QVERIFY2(a.ok(), qPrintable(describe(a)));
+        auto b = extract(out, smaller);
+        QVERIFY2(b.ok(), qPrintable(describe(b)));
+        const auto want = treeHashes(original);
+        const auto without = treeHashes(smaller);
+        QVERIFY(want.size() > without.size());
+
+        // What the ZIP holds is what is missing, with the original bytes.
+        zip::Reader z;
+        QVERIFY(z.open(zip).ok());
+        QStringList inZip;
+        for (const auto& e : z.entries())
+            if (!e.isDirectory() && e.name != u"farewell-language-strip.json")
+                inZip << e.name;
+        inZip.sort();
+        QStringList missing;
+        for (auto it = want.cbegin(); it != want.cend(); ++it)
+            if (!without.contains(it.key()))
+                missing << it.key();
+        QCOMPARE(inZip, missing);
+        for (auto it = without.cbegin(); it != without.cend(); ++it)
+            QCOMPARE(it.value(), want.value(it.key())); // what stayed is unchanged
+
+        auto restored = m_env->run(QStringLiteral("tools.languages.restore"),
+                                   {{QStringLiteral("backupZip"), zip}, {QStringLiteral("gameRoot"), smaller}});
+        QVERIFY2(restored.ok(), qPrintable(describe(restored)));
+        QCOMPARE(restored->details.value(QStringLiteral("restored")).toInt(), int(missing.size()));
+        QCOMPARE(restored->details.value(QStringLiteral("skippedExisting")).toInt(), 0);
+        const auto after = treeHashes(smaller);
+        QCOMPARE(after.keys(), want.keys());
+        for (auto it = want.cbegin(); it != want.cend(); ++it)
+            QVERIFY2(after.value(it.key()) == it.value(), qPrintable(it.key()));
+        QCOMPARE(treeHashes(original), want);
     }
 
     // FFPFSC: the chosen level reaches the build (level 1 source, level 9 out),
