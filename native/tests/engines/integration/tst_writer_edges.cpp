@@ -487,15 +487,21 @@ private slots:
             // name entries and the 4- and 8-byte padding of UFS2 and PFS entries.
             for (int n : {1, 2, 3, 4, 7, 8, 9, 14, 15, 16, 29, 30, 31, 44, 45, 46, 254})
                 QVERIFY(put(game, QStringLiteral("names/") + QString(n, QChar(u'a' + n % 26)), noise(n, 30 + quint32(n))));
-            // 40 folders deep, and a path of more than 1,000 characters.
+            // 40 folders deep, and a path of more than 1,000 characters (700 on
+            // macOS, whose whole paths end at 1,024 with the temporary folder in front).
             QString deep;
             for (int i = 0; i < 40; ++i)
                 deep += QStringLiteral("level-%1/").arg(i, 2, 10, QLatin1Char('0'));
             QVERIFY(put(game, deep + QStringLiteral("leaf.bin"), noise(5000, 22)));
+#ifdef Q_OS_MACOS
+            const int lengthyFolders = 6;
+#else
+            const int lengthyFolders = 9;
+#endif
             QString lengthy;
-            for (int i = 0; i < 9; ++i)
+            for (int i = 0; i < lengthyFolders; ++i)
                 lengthy += QString(120, QChar(u'A' + i)) + u'/';
-            QVERIFY(lengthy.size() > 1000);
+            QVERIFY(lengthy.size() > (lengthyFolders == 9 ? 1000 : 700));
             QVERIFY(put(game, lengthy + QStringLiteral("at-the-end.bin"), noise(5001, 23)));
             // Names that sort around each other in upper and lower case, with
             // dots, spaces and the characters every format allows.
