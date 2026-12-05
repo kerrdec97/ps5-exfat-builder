@@ -20,15 +20,15 @@ verify and send them to your console — from one app, in one download.**
 > one press: backported and built in one go (for FPKG, a clean base package
 > plus a small backport package). Also new: the PS5 Backport engine
 > 0.3.5-test8 with crash explanations, Kraken Mount support, Make smaller
-> (beta) and a much smaller Mac download. Coming in 5.3.1: stricter
-> verification, Low impact and Balanced that really hold back, what to do
-> when a job fails, an image fingerprint (is my image still good?), a
-> "Which format do I need?" helper and a timed queue start.
+> (beta) and a much smaller Mac download. 5.3.1 makes verification
+> stricter, makes Low impact and Balanced really hold back, tells you what
+> to do when a job fails, and adds an image fingerprint (is my image still
+> good?), a "Which format do I need?" helper and a timed queue start.
 >
 > 🐧🍎 Windows, Linux and Mac (Apple Silicon and Intel): the same app, the
 > same pages and formats.
 >
-> ⬇️ **Download 5.3.0** from the
+> ⬇️ **Download 5.3.1** from the
 > [Releases page](https://github.com/kerrdec97/ps5-exfat-builder/releases):
 > one exe on Windows, an AppImage on Linux, an app on macOS. Nothing to
 > install.
