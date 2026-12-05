@@ -101,6 +101,11 @@ public:
     // The ZSTD image tile's note: what loads a .zstd and that it is experimental.
     QWidget* zstdImageNote() const { return m_zstdImageNote; }
     ui::Segmented* exfatKind() const { return m_exfatKind; } // exFAT: Standard / Compressed
+    // "Which format do I need?" on the Format card, and the sheet it opens
+    // (FormatHelperSheet; null while none is open).
+    ui::Link* formatHelpLink() const { return m_formatHelp; }
+    QWidget* formatHelperSheet() const { return m_helperSheet; }
+    void openFormatHelper();
     // FPKG: "Title for all languages" (GitHub #94, default on).
     ui::Switch* titleAllLanguagesSwitch() const { return m_titleAll; }
     // FPKG App builds: "DLC to include" (GitHub #95), DLC folders packed with
@@ -200,6 +205,8 @@ private:
     QString m_pendingRootNote;
 
     QWidget* m_formatTiles = nullptr; // FormatTiles (BuildImagePage.cpp)
+    ui::Link* m_formatHelp = nullptr;
+    QPointer<QWidget> m_helperSheet;
     QWidget* m_essentialsHost = nullptr;
     ui::Segmented* m_pfsKind = nullptr;
     QWidget* m_pfsKindRow = nullptr;

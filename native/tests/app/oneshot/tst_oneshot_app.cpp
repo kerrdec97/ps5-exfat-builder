@@ -25,6 +25,7 @@
 #include "app/backport/BackportJobs.h"
 #include "app/backport/EngineLock.h"
 #include "app/pages/BackportPage.h"
+#include "app/pages/FormatHelperSheet.h"
 #include "app/pages/OneShotPage.h"
 #include "app/ui/Sheet.h"
 #include "app/ui/Theme.h"
@@ -780,6 +781,46 @@ private slots:
         p->clearDemoState();
         QVERIFY(!p->languagesOn());
         QVERIFY(!p->hasGame());
+    }
+
+    // "Which format do I need?" is on One Shot's Format card too and selects
+    // One Shot's tiles (its packed folder has another value than Build image's).
+    void theFormatHelperSelectsTheTile()
+    {
+        using namespace pages::formathelp;
+        using pages::FormatHelperSheet;
+        m_window->navigate(QStringLiteral("oneshot"));
+        pages::OneShotPage* p = page();
+        QVERIFY(p);
+        p->setFormat(QStringLiteral("exfat"));
+        const auto sheet = [p] { return qobject_cast<FormatHelperSheet*>(p->formatHelperSheet()); };
+        const auto gone = [p] { return p->formatHelperSheet() == nullptr; };
+        QVERIFY(p->formatHelpLink() && !p->formatHelpLink()->isHidden());
+        emit p->formatHelpLink()->activated();
+        QVERIFY(sheet());
+        QCOMPARE(sheet()->use(), Use::MountImage);
+        sheet()->close(0);
+        QVERIFY(QTest::qWaitFor(gone, 3000));
+        QCOMPARE(p->format(), QStringLiteral("exfat"));
+        const QList<std::pair<Use, QString>> cases = {{Use::Folder, QStringLiteral("zstdfolder")},
+                                                      {Use::InstallPackage, QStringLiteral("fpkg")},
+                                                      {Use::KrakenMod, QStringLiteral("zstdimage")},
+                                                      {Use::MountImage, QStringLiteral("ffpfsc")}};
+        for (const auto& [use, format] : cases) {
+            p->openFormatHelper();
+            QVERIFY(sheet());
+            sheet()->setUse(use);
+            sheet()->setWish(Wish::SmallestFile);
+            sheet()->close(FormatHelperSheet::kUseButton);
+            QVERIFY(QTest::qWaitFor(gone, 3000));
+            QCOMPARE(p->format(), format);
+            p->openFormatHelper();
+            QVERIFY(sheet());
+            QCOMPARE(sheet()->use(), use);
+            sheet()->close(0);
+            QVERIFY(QTest::qWaitFor(gone, 3000));
+        }
+        p->setFormat(QStringLiteral("exfat"));
     }
 };
 

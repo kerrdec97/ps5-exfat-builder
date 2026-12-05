@@ -20,9 +20,11 @@
 #include "app/AppContext.h"
 #include "app/MainWindow.h"
 #include "app/pages/BuildImagePage.h"
+#include "app/pages/FormatHelperSheet.h"
 #include "app/pages/LibraryPage.h"
 #include "app/services/ImageInfo.h"
 #include "app/services/JobSubmit.h"
+#include "app/ui/Components.h"
 #include "app/ui/LibraryGrid.h"
 #include "app/ui/SettingRow.h"
 #include "app/ui/Theme.h"
@@ -2217,6 +2219,125 @@ private slots:
         q.holdQueue(false);
         m_page->setOutputFolder({});
         m_page->setSource({});
+        m_page->setFormat(jobs::kFormatExfat);
+    }
+
+    // "Which format do I need?": what the two questions answer. Every answer
+    // is one of the page's tiles, with a reason.
+    void theFormatHelpersAnswers()
+    {
+        using namespace pages::formathelp;
+        const auto format = [](Use u, Wish w) { return advise(u, w).format; };
+        QCOMPARE(format(Use::MountImage, Wish::QuickestBuild), Format::Exfat);
+        QCOMPARE(format(Use::MountImage, Wish::OpensOnPc), Format::Exfat);
+        QCOMPARE(format(Use::MountImage, Wish::SmallestFile), Format::PfsCompressed);
+        for (Wish w : {Wish::QuickestBuild, Wish::SmallestFile, Wish::OpensOnPc}) {
+            // The second question is about mounted images only.
+            QCOMPARE(format(Use::InstallPackage, w), Format::Fpkg);
+            QCOMPARE(format(Use::Folder, w), Format::PackedFolder);
+            QCOMPARE(format(Use::KrakenMod, w), Format::ZstdImage);
+            for (Use u : {Use::MountImage, Use::InstallPackage, Use::Folder, Use::KrakenMod}) {
+                const Advice a = advise(u, w);
+                QVERIFY(!a.name.isEmpty());
+                QVERIFY2(a.why.size() > 40, qPrintable(a.why));
+                QCOMPARE(useOf(a.format), u); // the sheet opens again where its own answer left the page
+            }
+        }
+        // What the page itself says about each format is what the answer says.
+        QVERIFY(advise(Use::MountImage, Wish::QuickestBuild).why.contains(QStringLiteral("fastest to build")));
+        QVERIFY(advise(Use::MountImage, Wish::QuickestBuild).note.contains(QStringLiteral("FFPKG")));
+        QVERIFY(advise(Use::MountImage, Wish::SmallestFile).why.contains(QStringLiteral(".ffpfsc")));
+        QVERIFY(advise(Use::InstallPackage, Wish::QuickestBuild).why.contains(QStringLiteral("your own Sony Publishing Tools")));
+        QVERIFY(advise(Use::KrakenMod, Wish::QuickestBuild).note.contains(QStringLiteral("experimental")));
+        QCOMPARE(useOf(Format::Ffpkg), Use::MountImage);
+    }
+
+    void theFormatHelperSelectsTheTile()
+    {
+        using namespace pages::formathelp;
+        using pages::FormatHelperSheet;
+        m_window->navigate(QStringLiteral("build"));
+        m_page->setFormat(jobs::kFormatExfat);
+        const auto sheet = [this] { return qobject_cast<FormatHelperSheet*>(m_page->formatHelperSheet()); };
+        const auto gone = [this] { return m_page->formatHelperSheet() == nullptr; };
+        const auto press = [&](const QString& text) {
+            for (auto* b : sheet()->findChildren<QPushButton*>())
+                if (b->text() == text) {
+                    QTest::mouseClick(b, Qt::LeftButton);
+                    return true;
+                }
+            return false;
+        };
+
+        // The link is on the Format card, and it opens the sheet.
+        ui::Link* link = m_page->formatHelpLink();
+        QVERIFY(link && !link->isHidden());
+        QCOMPARE(link->text(), QStringLiteral("Which format do I need?"));
+        QVERIFY(gone());
+        emit link->activated();
+        QVERIFY(sheet());
+        QVERIFY(sheet()->isOpen());
+        QCOMPARE(sheet()->use(), Use::MountImage);
+        QCOMPARE(sheet()->wish(), Wish::QuickestBuild);
+        QVERIFY(!sheet()->wishRow()->isHidden());
+        QCOMPARE(sheet()->shownName(), QStringLiteral("Suggested: exFAT"));
+        QVERIFY(!sheet()->shownWhy().isEmpty() && !sheet()->shownNote().isEmpty());
+        QCOMPARE(sheet()->useTiles()->count(), 4);
+        QCOMPARE(sheet()->wishChoice()->count(), 3);
+        // A second press while it is open opens no second sheet.
+        QPointer<QWidget> first = sheet();
+        emit link->activated();
+        QCOMPARE(m_page->formatHelperSheet(), first.data());
+
+        // The second question is about mounted images only.
+        sheet()->setUse(Use::InstallPackage);
+        QVERIFY(sheet()->wishRow()->isHidden());
+        QCOMPARE(sheet()->shownName(), QStringLiteral("Suggested: FPKG"));
+        QVERIFY(sheet()->shownNote().isEmpty());
+        // Looking at an answer changes nothing on the page, and neither does Cancel.
+        QCOMPARE(m_page->format(), jobs::kFormatExfat);
+        QVERIFY(press(QStringLiteral("Cancel")));
+        QVERIFY(QTest::qWaitFor(gone, 3000));
+        QCOMPARE(m_page->format(), jobs::kFormatExfat);
+
+        // "Use this format" selects the tile: the smallest image is the compressed PFS kind,
+        // also when the page's PFS tile stood on Uncompressed.
+        m_page->setFormat(jobs::kFormatFfpfs);
+        m_page->setFormat(jobs::kFormatExfat);
+        m_page->openFormatHelper();
+        QVERIFY(sheet());
+        sheet()->setUse(Use::MountImage);
+        sheet()->setWish(Wish::SmallestFile);
+        QCOMPARE(sheet()->shownName(), QStringLiteral("Suggested: PFS, compressed (.ffpfsc)"));
+        QVERIFY(press(QStringLiteral("Use this format")));
+        QVERIFY(QTest::qWaitFor(gone, 3000));
+        QCOMPARE(m_page->format(), jobs::kFormatFfpfsc);
+
+        // It opens where the page stands, and every answer reaches its tile.
+        m_page->openFormatHelper();
+        QVERIFY(sheet());
+        QCOMPARE(sheet()->use(), Use::MountImage);
+        QCOMPARE(sheet()->wish(), Wish::SmallestFile);
+        sheet()->close(0);
+        QVERIFY(QTest::qWaitFor(gone, 3000));
+        const QList<std::pair<Use, QString>> cases = {{Use::InstallPackage, pages::kFormatFpkg},
+                                                      {Use::Folder, pages::kFormatZstdFolder},
+                                                      {Use::KrakenMod, jobs::kFormatZstdImage},
+                                                      {Use::MountImage, jobs::kFormatExfat}};
+        for (const auto& [use, format] : cases) {
+            m_page->openFormatHelper();
+            QVERIFY(sheet());
+            sheet()->setUse(use);
+            sheet()->setWish(Wish::OpensOnPc);
+            sheet()->close(FormatHelperSheet::kUseButton);
+            QVERIFY(QTest::qWaitFor(gone, 3000));
+            QCOMPARE(m_page->format(), format);
+            m_page->openFormatHelper();
+            QVERIFY(sheet());
+            QCOMPARE(sheet()->use(), use);
+            sheet()->close(0);
+            QVERIFY(QTest::qWaitFor(gone, 3000));
+        }
         m_page->setFormat(jobs::kFormatExfat);
     }
 };

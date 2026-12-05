@@ -27,6 +27,7 @@
 #include <QComboBox>
 #include <QHash>
 #include <QJsonObject>
+#include <QPointer>
 
 namespace fw::pages {
 
@@ -52,6 +53,10 @@ public:
     int targetSdk() const;
     void setFormat(const QString& format); // exfat, ffpkg, ffpfsc, ffpfs, fpkg, zstdfolder, zstdimage
     QString format() const;
+    // "Which format do I need?" on the Format card, as on Build image.
+    ui::Link* formatHelpLink() const { return m_formatHelp; }
+    QWidget* formatHelperSheet() const { return m_helperSheet; }
+    void openFormatHelper();
     void setOutputFolder(const QString& dir);
     QString outputFolder() const;
     // What the job is sent (oneshot.run's parameters).
@@ -104,6 +109,8 @@ private:
     QLabel* m_firmwareCaption = nullptr;
     ui::MessageRow* m_firmwareMsg = nullptr;
     OptionTiles* m_tiles = nullptr;
+    ui::Link* m_formatHelp = nullptr;
+    QPointer<QWidget> m_helperSheet;
     ui::Segmented* m_pfsKind = nullptr;
     QWidget* m_pfsRow = nullptr;
     ui::MessageRow* m_toolsMsg = nullptr;

@@ -1,5 +1,7 @@
 #include "app/pages/OneShotPage.h"
 
+#include "app/pages/FormatHelperSheet.h"
+
 #include "app/AppContext.h"
 #include "app/backport/BackportHost.h"
 #include "app/services/JobSubmit.h"
@@ -212,7 +214,11 @@ void OneShotPage::buildFormatCard()
     auto* card = new Card(this);
     auto* step = new Badge(FW_TR("Step 3"), Tone::Neutral, card);
     step->setIconName(QString());
-    card->setTitle(FW_TR("Format"), step);
+    auto* titleRow = card->setTitle(FW_TR("Format"), step);
+    m_formatHelp = new Link(FW_TR("Which format do I need?"), card);
+    m_formatHelp->setObjectName(QStringLiteral("format-help"));
+    titleRow->insertWidget(titleRow->count() - 1, m_formatHelp);
+    connect(m_formatHelp, &Link::activated, this, &OneShotPage::openFormatHelper);
     m_tiles = new OptionTiles(card);
     // The Build page's tiles and texts.
     m_tiles->addTile(QStringLiteral("exFAT"), FW_TR("Fastest to build. Mounts with ShadowMount+ or Kraken Mount, and on a PC."),
@@ -474,6 +480,30 @@ void OneShotPage::setTargetSdk(int sdk)
 }
 
 int OneShotPage::targetSdk() const { return m_firmware->currentData().toInt(); }
+
+void OneShotPage::openFormatHelper()
+{
+    if (m_helperSheet)
+        return;
+    using formathelp::Format;
+    const QString t = format();
+    const Format now = t == jobs::kFormatFfpkg     ? Format::Ffpkg
+                       : t == jobs::kFormatFfpfsc  ? Format::PfsCompressed
+                       : t == kFormatFpkg          ? Format::Fpkg
+                       : t == kFormatZstdFolder    ? Format::PackedFolder
+                       : t == jobs::kFormatZstdImage ? Format::ZstdImage
+                                                     : Format::Exfat;
+    m_helperSheet = FormatHelperSheet::start(this, now, [this](const formathelp::Advice& a) {
+        switch (a.format) {
+        case Format::Exfat: setFormat(jobs::kFormatExfat); break;
+        case Format::Ffpkg: setFormat(jobs::kFormatFfpkg); break;
+        case Format::PfsCompressed: setFormat(jobs::kFormatFfpfsc); break;
+        case Format::Fpkg: setFormat(kFormatFpkg); break;
+        case Format::PackedFolder: setFormat(kFormatZstdFolder); break;
+        case Format::ZstdImage: setFormat(jobs::kFormatZstdImage); break;
+        }
+    });
+}
 
 void OneShotPage::setFormat(const QString& f)
 {

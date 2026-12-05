@@ -1,5 +1,7 @@
 #include "app/pages/BuildImagePage.h"
 
+#include "app/pages/FormatHelperSheet.h"
+
 #include "app/AppContext.h"
 #include "app/services/JobSubmit.h"
 #include "app/ui/Components.h"
@@ -584,7 +586,12 @@ void BuildImagePage::buildFormatCard()
     // Every card of the form says where it is in the order, as the first does.
     auto* step = new Badge(FW_TR("Step 2"), Tone::Neutral, card);
     step->setIconName(QString());
-    card->setTitle(FW_TR("Format"), step);
+    auto* titleRow = card->setTitle(FW_TR("Format"), step);
+    // For whoever does not know the six tiles yet: two questions, one suggestion.
+    m_formatHelp = new Link(FW_TR("Which format do I need?"), card);
+    m_formatHelp->setObjectName(QStringLiteral("format-help"));
+    titleRow->insertWidget(titleRow->count() - 1, m_formatHelp);
+    connect(m_formatHelp, &Link::activated, this, &BuildImagePage::openFormatHelper);
     auto* tiles = new OptionTiles(card);
     m_formatTiles = tiles;
     tiles->addTile(QStringLiteral("exFAT"), FW_TR("Fastest to build. Mounts with ShadowMount+ or Kraken Mount, and on a PC."),
@@ -1228,6 +1235,30 @@ QString BuildImagePage::format() const
     if (t == jobs::kFormatFfpfsc && m_pfsKind && m_pfsKind->currentValue().toString() == jobs::kFormatFfpfs)
         return jobs::kFormatFfpfs;
     return t;
+}
+
+void BuildImagePage::openFormatHelper()
+{
+    if (m_helperSheet)
+        return;
+    using formathelp::Format;
+    const QString t = format();
+    const Format now = t == jobs::kFormatFfpkg     ? Format::Ffpkg
+                       : t == jobs::kFormatFfpfsc  ? Format::PfsCompressed
+                       : t == kFormatFpkg          ? Format::Fpkg
+                       : t == kFormatZstdFolder    ? Format::PackedFolder
+                       : t == jobs::kFormatZstdImage ? Format::ZstdImage
+                                                     : Format::Exfat;
+    m_helperSheet = FormatHelperSheet::start(this, now, [this](const formathelp::Advice& a) {
+        switch (a.format) {
+        case Format::Exfat: setFormat(jobs::kFormatExfat); break;
+        case Format::Ffpkg: setFormat(jobs::kFormatFfpkg); break;
+        case Format::PfsCompressed: setFormat(jobs::kFormatFfpfsc); break;
+        case Format::Fpkg: setFormat(kFormatFpkg); break;
+        case Format::PackedFolder: setFormat(kFormatZstdFolder); break;
+        case Format::ZstdImage: setFormat(jobs::kFormatZstdImage); break;
+        }
+    });
 }
 
 void BuildImagePage::setFormat(const QString& f)
@@ -2773,7 +2804,7 @@ QStringList BuildImagePage::demoStates() const
 {
     return {QStringLiteral("space-error"), QStringLiteral("format-exfat"), QStringLiteral("format-exfat-compressed"), QStringLiteral("format-ffpkg"), QStringLiteral("format-pfs"),
             QStringLiteral("format-fpkg"), QStringLiteral("format-zstd"), QStringLiteral("format-zstdimage"), QStringLiteral("advanced-exfat"), QStringLiteral("advanced-zstd"), QStringLiteral("advanced-zstdimage"), QStringLiteral("advanced-fpkg"), QStringLiteral("several-games"),
-            QStringLiteral("fpkg-backport"), QStringLiteral("fpkg-dlc"), QStringLiteral("building"), QStringLiteral("built"), QStringLiteral("build-failed")};
+            QStringLiteral("fpkg-backport"), QStringLiteral("fpkg-dlc"), QStringLiteral("format-helper"), QStringLiteral("building"), QStringLiteral("built"), QStringLiteral("build-failed")};
 }
 
 namespace {
@@ -2798,6 +2829,10 @@ void BuildImagePage::applyDemoState(const QString& name)
 {
     if (name == QLatin1String("space-error")) {
         showSpaceError(48500000000LL, 34100000000LL, QStringLiteral("C:"));
+        return;
+    }
+    if (name == QLatin1String("format-helper")) {
+        openFormatHelper();
         return;
     }
     if (name == QLatin1String("building") || name == QLatin1String("built") || name == QLatin1String("build-failed")) {
@@ -2887,6 +2922,8 @@ void BuildImagePage::applyDemoState(const QString& name)
 
 void BuildImagePage::clearDemoState()
 {
+    if (auto* s = qobject_cast<Sheet*>(m_helperSheet.data()))
+        s->close(0);
     m_spaceBar->hide();
     m_output->setError({});
     m_spaceOk = true;
