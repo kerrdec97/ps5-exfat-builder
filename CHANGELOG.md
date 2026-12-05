@@ -72,8 +72,9 @@ console, the real engine or a Mac has not confirmed them):
 * The FPKG runtime-file test runs against the stand-in publisher (MOCK);
   that the resulting packages install and start (#93, #94, #95, #100) still
   needs a console.
-* The macOS part of the performance modes is compiled and tested only by
-  CI, which has not run for this branch yet.
+* The macOS part of the performance modes is compiled and tested by CI
+  only (its test passes on both Mac runners): nobody has watched a Low
+  impact build on a real Mac.
 * The read-back checks compare what the PC reads from its own drive, mostly
   from the system's file cache: a drive that stores a write wrong can still
   pass.
