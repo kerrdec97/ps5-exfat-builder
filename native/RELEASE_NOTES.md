@@ -1,6 +1,6 @@
-# exFAT Image Builder 5.3.0 · release notes
+# exFAT Image Builder 5.3.1 · release notes
 
-5.3.0 runs on **Windows, Linux and macOS**. Pick the download for your
+5.3.1 runs on **Windows, Linux and macOS**. Pick the download for your
 system and check it against `SHA256SUMS.txt`.
 
 **Windows 10 / 11:** download `exFAT Image Builder.exe` (GitHub lists it as
@@ -9,7 +9,7 @@ no administrator rights, no OSFMount, no .NET, no Python, no VC++
 Redistributable. The first start unpacks the program once to
 `%LOCALAPPDATA%\kerrdec97\exFAT Image Builder\runtime` (with `portable.txt`
 next to the exe: beside the exe instead). Antivirus removes the exe? Download
-the **folder edition** (`exFAT-Image-Builder-5.3.0-win64-folder.zip`) instead:
+the **folder edition** (`exFAT-Image-Builder-5.3.1-win64-folder.zip`) instead:
 the same program, already unpacked. Extract it anywhere and run the exe
 inside.
 
@@ -30,6 +30,47 @@ not signed by Apple: if macOS still refuses it, or says it is damaged, open
 Terminal in that folder and run `xattr -cr "exFAT Image Builder.app"`. FPKG
 builds use Wine, which the app downloads once when you first need it. On
 Apple Silicon, they need Rosetta 2 (macOS offers to install it).
+
+## What's new in 5.3.1
+
+A release about trust: the checks got stricter, the performance modes do
+what they say, and the app tells you what to do when something fails. The
+images themselves are byte for byte what 5.3.0 builds.
+
+* **Verification catches more.** I changed one byte at a time in finished
+  images to see what "Verified" lets through. For FFPKG and PFS images it
+  let through damage in the parts no file read touches. Builds now read
+  those parts back and compare them with what was meant to be written, also
+  when verification is switched off. A build that does not match fails and
+  nothing is saved. exFAT has checksums of its own that already caught
+  this (all but the volume label).
+* **Low impact and Balanced really hold back now.** Until now they mostly
+  changed how many threads a build used, and did nothing for exFAT and
+  FFPKG. Now the whole build runs at a lower CPU and disk priority in those
+  modes, so the PC stays usable while it works, and on an idle PC it is
+  hardly slower. (On Linux the disk part needs the BFQ scheduler.)
+* **A failed job says what to do next.** Under the error there is now one
+  plain sentence in your language: free up space, check the drive, set up
+  the tool in Settings, and so on.
+* **Convert no longer builds a broken image from renamed files.** Some
+  games hold two files whose names differ only in upper and lower case.
+  Windows and macOS drives cannot keep both, so a conversion that unpacks
+  first used to rename one and still say "Verified". It now stops and tells
+  you how to convert that image instead.
+* **One Shot double-checks your game folder.** After the backport step it
+  compares the folder with what it saw before. If anything in it changed,
+  the job stops and nothing is built from it. Cleaning up its temporary
+  links can no longer touch a read-only flag on your own files.
+* **Tidier pages.** The exFAT card on Build image shows only Speed; cluster
+  size and image size moved under Advanced options, where Automatic is
+  right for every mounter. Home has a One Shot button. The Backport page
+  no longer cuts off its Activity buttons in a small window. One Shot's
+  firmware note is clearer about what the SDK number means.
+
+Not tried on a console yet: nothing here changes what ends up on the
+console, but One Shot's new check has only met the test engine, and the Mac
+side of the performance modes has only been built by CI. If something looks
+off, please open an issue with the job's log.
 
 ## What's new in 5.3.0
 

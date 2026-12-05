@@ -2,7 +2,83 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
-## [5.3.0] - unreleased
+## [5.3.1] - unreleased
+
+A correctness and polish release: no new formats, no change to the bytes of
+any image the app builds (the golden and reference tests are unchanged).
+
+Image writers. A sweep that changed one byte of a finished image at a time
+showed that full verification let damage through wherever no reader looks:
+about half of the non-zero metadata bytes of an FFPKG and three quarters of
+an `.ffpfs`. FFPKG builds and edits now read back every region the writer
+wrote apart from file data and compare it with the plan; PFS builds note the
+SHA-256 of everything in front of the first file as written and read it back
+first in the Verifying stage. Both run with verification off too; a
+difference is a failed verification and nothing is saved. New test program
+`tst_writer_edges` (sizes on every cluster and block boundary, the UFS2
+double-indirect boundary, 255-unit and Unicode names, deep paths, 3,000
+entries in a folder, ZIP and 7z sources, two damage sweeps, and on Linux a
+build whose writes fail part-way, as on a drive that fills up: an error, no
+image and no unfinished file left). The edge cases found no writer bug.
+
+One Shot. After the engine ran with Apply off, the job compares the names,
+sizes and times of everything in the game folder with what it noted before:
+an engine that wrote into the game fails the job, and nothing is built from
+the changed folder. Removing a staging tree no longer clears the read-only
+attribute of a hard-linked file (the attribute is the original's). A failed
+verification no longer lists the backport ZIPs it removes among the outputs.
+
+Performance modes. Low impact and Balanced now lower the CPU and disk
+priority of every thread of an image build, a packed folder and an FPKG
+build (`core/WorkLoad`: Windows background mode or below-normal with low
+disk priority, Linux nice 19 / 10 with the idle disk class, macOS QoS with
+throttled disk). Until now a mode changed only the thread count of the
+image engines, and nothing for exFAT and FFPKG writing. Measured on Windows:
+a Low impact thread sharing one core with a normal one gets under 1 % of it.
+On Linux the disk class acts only under the BFQ scheduler. See
+`native/docs/PERFORMANCE.md`.
+
+Convert. A conversion that repacks (for example FFPKG to exFAT) unpacks the
+image first; where the PC's drive cannot keep a name (two names that differ
+only in upper/lower case on Windows and macOS) the files were renamed and a
+"Verified" image was built from them. It now stops, writes nothing and says
+how to convert instead. The format matrix's known failure F-MX-03 is gone.
+
+Interface. A failed job's card says what to do next, one translated "What to
+do: …" sentence per kind of failure, under the engine's error. Build image:
+the exFAT card shows Speed only; cluster size and image size are under
+Advanced options. One Shot: the firmware caption says the SDK is the
+backported game's. Home: a One Shot button beside Build an image and
+Backport a game. Backport: the Activity card's buttons show as icons with
+tooltips when the window is too narrow for their texts (they were cut off at
+the minimum window size). A fold's caption ("Advanced options" and the
+like) is cut with "…" where it does not fit instead of making the form
+wider, which could push the Jobs dock under the form in languages with long
+words. Settings › Performance says what a mode lowers.
+Screenshot mode also renders every page at the minimum window size
+(`min-<key>`). 13 new texts in the 42 languages, 3 old ones removed.
+
+Tests added without a code change: Make smaller's "removed languages" ZIP,
+put back through Library › Languages › Restore, gives the game of the source
+image byte for byte (exFAT, FFPKG, FFPFS, FFPFSC); an FPKG build never
+packages the AMPR index at the app root, the index and `libSceAmpr.sprx` in
+`fakelib`, or the PlayGo fake module, and leaves the dump unchanged.
+
+**Test, not confirmed fix** (checked on the PC with stand-ins only; a
+console, the real engine or a Mac has not confirmed them):
+
+* One Shot's game-folder check and staging clean-up: tested against the
+  stand-in engine. The real engine with Apply off is not expected to trip it.
+* The FPKG runtime-file test runs against the stand-in publisher (MOCK);
+  that the resulting packages install and start (#93, #94, #95, #100) still
+  needs a console.
+* The macOS part of the performance modes is compiled and tested only by
+  CI, which has not run for this branch yet.
+* The read-back checks compare what the PC reads from its own drive, mostly
+  from the system's file cache: a drive that stores a write wrong can still
+  pass.
+
+## [5.3.0] - 2026-12-03
 
 One Shot: a new tab and queue job (`oneshot.run`) that backports a game folder
 with the bundled engine (`backport.export`, ZIP only, the folder untouched) and
