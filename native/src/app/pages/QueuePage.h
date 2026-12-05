@@ -15,6 +15,7 @@
 #include <vector>
 
 class QLabel;
+class QTimeEdit;
 
 namespace fw::ui {
 class SettingEditor;
@@ -38,10 +39,14 @@ public:
     ui::JobList* list() { return m_list; }
     ui::JobMonitor* monitor() { return m_monitor; }
     QPushButton* queueSwitchButton() { return m_pauseQueue; } // "Start queue" / "Resume queue" / "Pause queue"
+    // "Start later": the time field and its button ("Start at this time" / "Cancel timed start").
+    QTimeEdit* startTimeEdit() { return m_startTime; }
+    QPushButton* startLaterButton() { return m_startLater; }
 
 private:
     void updateCounts();
     void updateAfterQueue(); // "When the queue finishes": the choice and the note while one is armed
+    void updateStartLater(); // "Start later": the button's text and the note while a time is set
     void updateEta();   // the time-left caption (every progress tick)
     void updateDetail();
     void applyFilter(int index);
@@ -58,6 +63,9 @@ private:
     ui::MessageRow* m_afterNote = nullptr;
     ui::SettingEditor* m_afterOnce = nullptr; // general.afterQueueThisRunOnly ("Only after this run")
     QLabel* m_afterOnceLabel = nullptr;
+    QTimeEdit* m_startTime = nullptr;      // "Start later": the time of day
+    QPushButton* m_startLater = nullptr;   // sets or cancels the timed start
+    ui::MessageRow* m_startNote = nullptr; // "The waiting jobs start at …"
     QWidget* m_columns;
     ui::Card* m_emptyCard;
     ui::Segmented* m_filter;

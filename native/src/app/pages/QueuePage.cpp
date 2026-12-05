@@ -2,6 +2,7 @@
 
 #include "app/AppContext.h"
 #include "app/models/JobQueueModel.h"
+#include "app/services/QueueSchedule.h"
 #include "app/services/JobSubmit.h"
 #include "app/ui/Icons.h"
 #include "app/ui/SettingRow.h"
@@ -16,8 +17,10 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
+#include <QLocale>
 #include <QMenu>
 #include <QPainter>
+#include <QTimeEdit>
 
 #include <algorithm>
 
@@ -220,6 +223,44 @@ QueuePage::QueuePage(AppContext& ctx, JobQueueModel& queueModel, LogModel& logMo
         m_afterNote = new MessageRow(after);
         m_afterNote->setObjectName(QStringLiteral("queue-after-note"));
         after->body()->addWidget(m_afterNote);
+
+        // ---- Start later (5.3.1): the waiting jobs start at a time of day
+        // instead of at a press on "Start queue" (services/QueueSchedule).
+        auto* laterRow = new QWidget(after);
+        auto* ll = hbox(laterRow, space::md);
+        auto* laterName = label(FW_TR("Start later"), TextStyle::BodyStrong, color::fg_0, laterRow);
+        ll->addWidget(laterName);
+        m_startTime = new QTimeEdit(QTime(23, 0), laterRow);
+        m_startTime->setObjectName(QStringLiteral("queue-start-time"));
+        m_startTime->setDisplayFormat(QStringLiteral("HH:mm")); // 24 hours: the same in every language
+        m_startTime->setAccessibleName(FW_TR("Start time"));
+        m_startTime->setToolTip(FW_TR("The time of day at which the waiting jobs start: today, or tomorrow when that time has passed."));
+        m_startTime->setFixedWidth(88);
+        ll->addWidget(m_startTime);
+        m_startLater = button(FW_TR("Start at this time"), ButtonVariant::Secondary, QStringLiteral("clock"), laterRow);
+        m_startLater->setObjectName(QStringLiteral("queue-start-later"));
+        ll->addWidget(m_startLater);
+        ll->addStretch(1);
+        after->body()->addWidget(laterRow);
+        m_startNote = new MessageRow(after);
+        m_startNote->setObjectName(QStringLiteral("queue-start-note"));
+        after->body()->addWidget(m_startNote);
+        connect(m_startLater, &QPushButton::clicked, this, [this] {
+            QueueSchedule& schedule = m_ctx.queueSchedule();
+            if (schedule.isArmed())
+                schedule.cancel();
+            else
+                (void)schedule.startAt(QueueSchedule::nextOccurrence(m_startTime->time(), schedule.now()));
+        });
+        connect(&m_ctx.queueSchedule(), &QueueSchedule::changed, this, [this] {
+            updateStartLater();
+            updateEta();
+        });
+        connect(&m_ctx.queueSchedule(), &QueueSchedule::started, this, [this](const QDateTime& plannedFor) {
+            emit toastRequested(Tone::Info, FW_TR("Queue started"),
+                                FW_TR("It was set to start at %1.").arg(QLocale().toString(plannedFor.time(), QLocale::ShortFormat)));
+        });
+        updateStartLater();
         content()->addWidget(after);
         connect(m_afterAction, &SettingEditor::edited, this, [this](const QVariant& v) {
             (void)m_ctx.settings().setValue(general::keys::kAfterQueueAction, v);
@@ -348,6 +389,28 @@ void QueuePage::updateAfterQueue()
     m_afterNote->set(note, Tone::Warn);
 }
 
+void QueuePage::updateStartLater()
+{
+    if (!m_startLater)
+        return;
+    const QueueSchedule& schedule = m_ctx.queueSchedule();
+    const bool armed = schedule.isArmed();
+    m_startLater->setText(armed ? FW_TR("Cancel timed start") : FW_TR("Start at this time"));
+    setButtonIcon(m_startLater, armed ? QStringLiteral("close") : QStringLiteral("clock"));
+    m_startLater->setToolTip(armed ? FW_TR("The jobs then wait for Start queue.")
+                                   : FW_TR("The queue waits until then. Jobs you add in the meantime start with the others."));
+    m_startTime->setEnabled(!armed);
+    QString note;
+    if (armed) {
+        // The day too when it is not today ("Sat 02:00"): locale's own short names.
+        const QDateTime when = schedule.time();
+        const QString time = QLocale().toString(when.time(), QLocale::ShortFormat);
+        note = FW_TR("The waiting jobs start at %1. Keep the app open and the computer awake until then.")
+                   .arg(when.date() == schedule.now().date() ? time : QLocale().toString(when.date(), QStringLiteral("ddd")) + u' ' + time);
+    }
+    m_startNote->set(note, Tone::Info);
+}
+
 std::vector<const JobRecord*> QueuePage::listedJobs() const
 {
     std::vector<const JobRecord*> out;
@@ -374,7 +437,9 @@ void QueuePage::updateEta()
             ++queued;
         }
     }
-    if (m_ctx.queue().isHeld())
+    if (m_ctx.queue().isHeld() && m_ctx.queueSchedule().isArmed() && running == 0)
+        m_eta->setText(FW_TR("Waiting · starts at %1").arg(QLocale().toString(m_ctx.queueSchedule().time().time(), QLocale::ShortFormat)));
+    else if (m_ctx.queue().isHeld())
         m_eta->setText(running == 0 && queued > 0 ? FW_TR("Waiting · press Start queue")
                                                   : FW_TR("Queue paused · running jobs continue"));
     else if (eta >= 0)

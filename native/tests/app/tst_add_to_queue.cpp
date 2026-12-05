@@ -16,6 +16,7 @@
 #include "app/pages/Page.h"
 #include "app/pages/QueuePage.h"
 #include "app/services/JobSubmit.h"
+#include "app/services/QueueSchedule.h"
 #include "app/ui/Components.h"
 #include "app/ui/JobRows.h"
 #include "app/ui/Sheet.h"
@@ -32,6 +33,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeEdit>
 
 #include <atomic>
 
@@ -234,6 +236,111 @@ private slots:
         QCOMPARE(ui::queueSwitch(true, 0, 0), QueueSwitch::Resume);
         QCOMPARE(ui::startQueueText(1), QStringLiteral("Start queue"));
         QCOMPARE(ui::startQueueText(3), QStringLiteral("Start queue (3)"));
+    }
+
+    // "Start later" on the Queue page: the waiting jobs start at a time of
+    // day. The timer is the queue's own hold, let go when the clock gets there.
+    void theQueueStartsAtASetTime()
+    {
+        auto& q = m_ctx->queue();
+        QueueSchedule& schedule = m_ctx->queueSchedule();
+        const QDateTime evening(QDate(2026, 12, 5), QTime(21, 15, 30));
+        QCOMPARE(QueueSchedule::nextOccurrence(QTime(23, 0), evening), QDateTime(QDate(2026, 12, 5), QTime(23, 0)));
+        QCOMPARE(QueueSchedule::nextOccurrence(QTime(2, 0), evening), QDateTime(QDate(2026, 12, 6), QTime(2, 0)));
+        // This very minute is tomorrow's, not thirty seconds ago.
+        QCOMPARE(QueueSchedule::nextOccurrence(QTime(21, 15), evening), QDateTime(QDate(2026, 12, 6), QTime(21, 15)));
+        QVERIFY(!QueueSchedule::nextOccurrence(QTime(), evening).isValid());
+
+        QDateTime clock = evening;
+        schedule.setClockForTests([&clock] { return clock; });
+        auto restore = qScopeGuard([&] {
+            schedule.cancel();
+            schedule.setClockForTests({});
+        });
+        QSignalSpy started(&schedule, &QueueSchedule::started);
+
+        // A time that is not ahead is refused and nothing changes.
+        QVERIFY(!schedule.startAt(evening.addSecs(-60)));
+        QVERIFY(!schedule.startAt(evening));
+        QVERIFY(!schedule.isArmed());
+        QVERIFY(!q.isHeld());
+
+        // The page: 23:00, "Start at this time".
+        pages::QueuePage* page = queuePage();
+        m_window->navigate(QStringLiteral("queue"));
+        QCOMPARE(page->startLaterButton()->text(), QStringLiteral("Start at this time"));
+        page->startTimeEdit()->setTime(QTime(23, 0));
+        page->startLaterButton()->click();
+        QVERIFY(schedule.isArmed());
+        QCOMPARE(schedule.time(), QDateTime(QDate(2026, 12, 5), QTime(23, 0)));
+        QVERIFY(q.isHeld());
+        QCOMPARE(page->startLaterButton()->text(), QStringLiteral("Cancel timed start"));
+        QVERIFY(!page->startTimeEdit()->isEnabled());
+        auto* note = page->findChild<ui::MessageRow*>(QStringLiteral("queue-start-note"));
+        QVERIFY(note);
+        QVERIFY2(note->text().startsWith(QStringLiteral("The waiting jobs start at ")) && note->text().contains(QStringLiteral("23")),
+                 qPrintable(note->text()));
+
+        // Jobs added now wait, and every view says when they start.
+        const auto add = [&](const QString& title) {
+            auto r = q.enqueue(QStringLiteral("test.fake"), QJsonObject{{QStringLiteral("title"), title}, {QStringLiteral("gated"), false}});
+            return r.ok() ? r.value() : QString();
+        };
+        const QString a = add(QStringLiteral("Evening one"));
+        const QString b = add(QStringLiteral("Evening two"));
+        QVERIFY(!a.isEmpty() && !b.isEmpty());
+        QTest::qWait(150);
+        QCOMPARE(q.record(a)->state, JobState::Queued);
+        QCOMPARE(q.record(b)->state, JobState::Queued);
+        QTRY_VERIFY2(status().join(u'|').contains(QStringLiteral("2 waiting · starts at ")), qPrintable(status().join(u'|')));
+
+        // One second before: nothing. At the time: the list runs and the timer is gone.
+        clock = QDateTime(QDate(2026, 12, 5), QTime(22, 59, 59));
+        schedule.checkNow();
+        QVERIFY(schedule.isArmed());
+        QVERIFY(q.isHeld());
+        QCOMPARE(q.record(a)->state, JobState::Queued);
+        clock = QDateTime(QDate(2026, 12, 5), QTime(23, 0, 0));
+        schedule.checkNow();
+        QVERIFY(!schedule.isArmed());
+        QVERIFY(!q.isHeld());
+        QCOMPARE(started.count(), 1);
+        QVERIFY(waitForState(q, a, JobState::Succeeded));
+        QVERIFY(waitForState(q, b, JobState::Succeeded));
+        QCOMPARE(page->startLaterButton()->text(), QStringLiteral("Start at this time"));
+        QVERIFY(page->startTimeEdit()->isEnabled());
+        QVERIFY(note->text().isEmpty());
+
+        // A computer that slept through the time starts the list when it wakes.
+        QVERIFY(schedule.startAt(clock.addSecs(600)));
+        const QString c = add(QStringLiteral("Slept through"));
+        clock = clock.addSecs(8 * 3600);
+        schedule.checkNow();
+        QVERIFY(waitForState(q, c, JobState::Succeeded));
+        QCOMPARE(started.count(), 2);
+
+        // "Cancel timed start": the list stays and waits for Start queue.
+        page->startTimeEdit()->setTime(QTime(8, 0));
+        page->startLaterButton()->click();
+        QVERIFY(schedule.isArmed());
+        const QString d = add(QStringLiteral("Cancelled timer"));
+        page->startLaterButton()->click();
+        QVERIFY(!schedule.isArmed());
+        QVERIFY(q.isHeld());
+        clock = clock.addDays(2);
+        schedule.checkNow();
+        QTest::qWait(150);
+        QCOMPARE(q.record(d)->state, JobState::Queued);
+        QCOMPARE(started.count(), 2);
+
+        // "Start queue" before the time runs the list and ends the timer.
+        page->startLaterButton()->click();
+        QVERIFY(schedule.isArmed());
+        page->queueSwitchButton()->click();
+        QVERIFY(!q.isHeld());
+        QVERIFY(!schedule.isArmed());
+        QVERIFY(waitForState(q, d, JobState::Succeeded));
+        QCOMPARE(started.count(), 2);
     }
 
     void addToQueueMakesAListThatWaitsForStart()

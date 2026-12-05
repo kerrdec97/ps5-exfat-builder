@@ -2,6 +2,7 @@
 
 #include "app/backport/BackportJobs.h"
 #include "app/models/LogModel.h"
+#include "app/services/QueueSchedule.h"
 #include "core/BuildInfo.h"
 #include "core/Paths.h"
 #include "engines/fpkg/BackportUpdate.h"
@@ -124,6 +125,13 @@ LogModel& AppContext::logModel()
     if (!m_logModel)
         m_logModel = new LogModel(*this, this);
     return *m_logModel;
+}
+
+QueueSchedule& AppContext::queueSchedule()
+{
+    if (!m_queueSchedule)
+        m_queueSchedule = new QueueSchedule(*m_queue, this);
+    return *m_queueSchedule;
 }
 
 Status AppContext::initialize(Mode mode)

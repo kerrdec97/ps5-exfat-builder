@@ -21,6 +21,7 @@
 
 namespace fw {
 class LogModel;
+class QueueSchedule;
 }
 
 namespace fw {
@@ -51,6 +52,8 @@ public:
     // The UI-thread log model every log view and job monitor shares (created
     // on first use, after initialize()).
     LogModel& logModel();
+    // The Queue page's "Start later" timer (created on first use).
+    QueueSchedule& queueSchedule();
     QString logFilePath() const;
 
     // Runs every dependency probe on a worker thread; emits dependenciesChecked.
@@ -105,6 +108,7 @@ private:
     QList<QFuture<void>> m_depChecks;
     QMutex m_depMutex;
     LogModel* m_logModel = nullptr; // owned (QObject child)
+    QueueSchedule* m_queueSchedule = nullptr; // owned (QObject child)
     bool m_saveFailureLogged = false; // a settings file that cannot be written is reported once
     QTimer m_saveTimer;               // zero-interval: one settings save per turn of the event loop
     bool m_savePending = false;       // a change waits for m_saveTimer

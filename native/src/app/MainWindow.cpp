@@ -19,6 +19,7 @@
 #include "app/pages/ps5/ConsoleToolTab.h"
 #include "app/services/JobSubmit.h"
 #include "app/services/LauncherIdentity.h"
+#include "app/services/QueueSchedule.h"
 #include "app/ui/Icons.h"
 #include "app/ui/JobRows.h"
 #include "app/ui/Theme.h"
@@ -39,6 +40,7 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
+#include <QLocale>
 #include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -214,6 +216,7 @@ MainWindow::MainWindow(AppContext& ctx, QWidget* parent) : QMainWindow(parent), 
         updateChips();
         updateStatus();
     });
+    connect(&ctx.queueSchedule(), &QueueSchedule::changed, this, [this] { updateStatus(); }); // "2 waiting · starts at 23:00"
     connect(m_watcher, &QueueCompletionWatcher::queueFinished, this, &MainWindow::onQueueFinished);
     connect(m_watcher, &QueueCompletionWatcher::actionDue, this, &MainWindow::onActionDue);
     connect(&ctx.settings(), &SettingsStore::changed, this, [this](const QString& key, const QVariant&) {
@@ -528,6 +531,12 @@ void MainWindow::updateStatus()
         m_status->setStatus(FW_TR("Backport running"), Tone::Info);
     } else if (const int n = m_settingsPage ? m_settingsPage->attentionCount() : 0; n > 0) {
         m_status->setStatus(n == 1 ? FW_TR("%1 setting needs attention").arg(n) : FW_TR("%1 settings need attention").arg(n), Tone::Warn);
+    } else if (m_ctx.queue().isHeld() && queuedUser > 0 && m_ctx.queueSchedule().isArmed()) {
+        // The Queue page's "Start later" is set: the list starts by itself.
+        m_status->setStatus(FW_TR("%1 waiting · starts at %2")
+                                .arg(queuedUser)
+                                .arg(QLocale().toString(m_ctx.queueSchedule().time().time(), QLocale::ShortFormat)),
+                            Tone::Info);
     } else if (m_ctx.queue().isHeld() && queuedUser > 0) {
         // Nothing runs here: the waiting jobs start with "Start queue".
         m_status->setStatus(FW_TR("%1 waiting · press Start queue").arg(queuedUser), Tone::Neutral);
