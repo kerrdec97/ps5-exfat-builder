@@ -477,6 +477,8 @@ public:
     explicit InfoBar(Tone tone = Tone::Info, QWidget* parent = nullptr);
     void setTitle(const QString& title);      // body-strong (errors)
     void setMessage(const QString& message);  // body fg_1
+    void setAdvice(const QString& advice);    // a line of its own under the message: what to do next
+    QString advice() const;
     void setTone(Tone tone);
     void setDismissable(bool on);
     void clearLinks();
@@ -492,6 +494,7 @@ private:
     QLabel* m_icon;
     QLabel* m_title;
     QLabel* m_message;
+    QLabel* m_advice;
     QHBoxLayout* m_links;
     IconButton* m_dismiss;
 };
@@ -666,6 +669,37 @@ private:
 };
 
 // Wrapping row layout for chips / action groups.
+// A row of text buttons for a card's title that never cuts a text off: when
+// the row gets less room than the buttons need, they show their icons alone
+// (the text becomes the tooltip's first line and stays the accessible name),
+// and get their texts back when there is room again. Give every button an icon.
+class ShrinkingButtonRow : public QWidget {
+    Q_OBJECT
+public:
+    explicit ShrinkingButtonRow(QWidget* parent = nullptr);
+    void addButton(QPushButton* b);
+    bool isIconOnly() const { return m_iconOnly; }
+    QSize sizeHint() const override;        // with the texts
+    QSize minimumSizeHint() const override; // icons alone
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;
+
+private:
+    struct Item {
+        QPushButton* button;
+        QString text;
+        QString toolTip;
+    };
+    int widthFor(bool iconOnly) const;
+    void apply(bool iconOnly);
+    QList<Item> m_items;
+    QHBoxLayout* m_layout;
+    bool m_iconOnly = false;
+    mutable int m_fullWidth = -1;  // as last measured with the texts shown
+    mutable int m_iconsWidth = -1; // as last measured with icons alone
+};
+
 class FlowLayout : public QLayout {
 public:
     explicit FlowLayout(QWidget* parent = nullptr, int hSpacing = theme::space::sm, int vSpacing = theme::space::sm);

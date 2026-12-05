@@ -1599,6 +1599,13 @@ int MainWindow::screenshotAllPages(const QString& dir)
     resize(1100, 760);
     navigate(QStringLiteral("build"));
     snap(QStringLiteral("narrow-1100"));
+    // Every page in the smallest window the app allows: nothing may be cut
+    // off or pushed out of reach there.
+    resize(size::windowMinW, size::windowMinH);
+    for (const QString& key : m_order) {
+        navigate(key);
+        snap(QStringLiteral("min-") + key);
+    }
     resize(1440, 920);
     navigate(QStringLiteral("home"));
     return written;

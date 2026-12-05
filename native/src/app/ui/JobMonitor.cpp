@@ -1280,6 +1280,46 @@ void JobMonitor::apply(const JobRecord& r)
     updateTick(&r);
 }
 
+QString failureAdvice(const Error& error)
+{
+    switch (error.code) {
+    case ErrorCode::InsufficientSpace:
+        return FW_TR("What to do: free up space on that drive, or choose another output or temporary folder (Settings › Storage), "
+                     "then press Retry.");
+    case ErrorCode::PermissionDenied:
+        return FW_TR("What to do: close any program that has the file or folder open and check that you may write there, then "
+                     "press Retry.");
+    case ErrorCode::NotFound:
+        return FW_TR("What to do: check that the game, the image and the output folder are still where they were (a drive may "
+                     "have been unplugged), then press Retry.");
+    case ErrorCode::IoError:
+        return FW_TR("What to do: check that the drive is connected and has room, then press Retry. If it fails again, try "
+                     "another drive or cable.");
+    case ErrorCode::CorruptData:
+        return FW_TR("What to do: the source looks damaged or incomplete. Check it (Library › Check dump…, or Image tools › "
+                     "Verify), or copy or dump it again.");
+    case ErrorCode::VerificationFailed:
+        return FW_TR("What to do: build it again. If it fails a second time, save to another drive and test this computer's "
+                     "memory: what was read back is not what was written.");
+    case ErrorCode::ExternalToolFailed:
+        return FW_TR("What to do: read the tool's own lines in the log (Open in Logs). They usually name the file or the setting "
+                     "it did not accept.");
+    case ErrorCode::DependencyMissing:
+        return FW_TR("What to do: set the tool up in Settings › Tools, then press Retry.");
+    case ErrorCode::Timeout:
+        return FW_TR("What to do: press Retry. If it keeps happening, check the connection and that the other program or the "
+                     "console still answers.");
+    case ErrorCode::Internal:
+        return FW_TR("What to do: this is a fault in the app, not in your files. Please report it with About › Report a problem.");
+    case ErrorCode::Cancelled:
+    case ErrorCode::InvalidArgument:
+    case ErrorCode::AlreadyExists:
+    case ErrorCode::Unsupported:
+        break; // the error's own text is the instruction
+    }
+    return {};
+}
+
 void JobMonitor::rebuildResult(const JobRecord& r)
 {
     while (QLayoutItem* it = m_resultLayout->takeAt(0)) {
@@ -1292,7 +1332,10 @@ void JobMonitor::rebuildResult(const JobRecord& r)
     if (hasError) {
         auto* bar = new InfoBar(Tone::Err, m_result);
         bar->setTitle(r.state == JobState::Interrupted ? FW_TR("Interrupted") : FW_TR("Failed"));
+        // The error, then what to do about that kind of failure. Not for a job
+        // the app's own closing interrupted: there is nothing to put right.
         bar->setMessage(r.error->message);
+        bar->setAdvice(r.state == JobState::Failed ? failureAdvice(*r.error) : QString());
         auto* link = bar->addLink(FW_TR("Open in Logs"));
         connect(link, &Link::activated, this, [this] { emit openLogsRequested(m_id); });
         m_resultLayout->addWidget(bar);

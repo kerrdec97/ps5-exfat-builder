@@ -112,6 +112,11 @@ private:
     bool m_compact = false;
 };
 
+// What to do after a job failed, for the kind of failure (the error's code):
+// one sentence under the error itself, or nothing where the error says it all
+// (a cancel, a refused input) or where no general advice is honest.
+QString failureAdvice(const Error& error);
+
 class JobMonitor : public Card {
     Q_OBJECT
 public:

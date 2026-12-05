@@ -610,8 +610,8 @@ void OneShotPage::updateExplain()
 void OneShotPage::updateFirmwareNote()
 {
     const int n = targetSdk();
-    m_firmwareCaption->setText(FW_TR("The game is built with SDK %1: it loads on firmware %1.00 and later. Choose the firmware "
-                                     "your console has now.")
+    m_firmwareCaption->setText(FW_TR("Choose the firmware your console has now. The backported game is set to SDK %1, so it "
+                                     "loads on firmware %1.00 and later.")
                                    .arg(n));
     QString problem;
     if (const std::optional<int> own = gameSdkMajor(); own && n > 4 && n > *own)

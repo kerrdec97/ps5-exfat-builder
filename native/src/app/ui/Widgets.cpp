@@ -448,6 +448,75 @@ QPushButton* button(const QString& text, ButtonVariant variant, const QString& i
     return b;
 }
 
+// ---- a button row that falls back to icons ---------------------------------------------
+
+ShrinkingButtonRow::ShrinkingButtonRow(QWidget* parent) : QWidget(parent)
+{
+    m_layout = hbox(this, space::sm);
+    // Room the icons do not need stays in front of them: the buttons keep
+    // to the row's far end, as they do with their texts.
+    m_layout->addStretch(1);
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+}
+
+void ShrinkingButtonRow::addButton(QPushButton* b)
+{
+    b->setParent(this);
+    if (b->accessibleName().isEmpty())
+        b->setAccessibleName(b->text());
+    m_items.append({b, b->text(), b->toolTip()});
+    m_layout->addWidget(b);
+    m_fullWidth = m_iconsWidth = -1;
+    updateGeometry();
+}
+
+// What the buttons need side by side, with their texts or without. Nothing
+// is changed for the measurement (this runs inside layouts): the width of the
+// state the row is in is the buttons' own size hints, with the style's
+// paddings, minimum widths and font; the other state's is the one measured
+// when the row was last in it, or, before that, the texts' widths less.
+int ShrinkingButtonRow::widthFor(bool iconOnly) const
+{
+    int now = m_layout->spacing() * int(qMax<qsizetype>(0, m_items.size() - 1));
+    int texts = 0;
+    for (const Item& it : m_items) {
+        it.button->ensurePolished();
+        now += it.button->sizeHint().width();
+        texts += it.button->fontMetrics().size(Qt::TextShowMnemonic, it.text).width();
+    }
+    (m_iconOnly ? m_iconsWidth : m_fullWidth) = now;
+    if (iconOnly)
+        return m_iconsWidth >= 0 ? m_iconsWidth : qMax(0, now - texts);
+    return m_fullWidth >= 0 ? m_fullWidth : now + texts;
+}
+
+QSize ShrinkingButtonRow::sizeHint() const
+{
+    return {widthFor(false), QWidget::sizeHint().height()};
+}
+
+QSize ShrinkingButtonRow::minimumSizeHint() const
+{
+    return {widthFor(true), QWidget::minimumSizeHint().height()};
+}
+
+void ShrinkingButtonRow::apply(bool iconOnly)
+{
+    if (iconOnly == m_iconOnly)
+        return;
+    m_iconOnly = iconOnly;
+    for (const Item& it : m_items) {
+        it.button->setText(iconOnly ? QString() : it.text);
+        it.button->setToolTip(!iconOnly ? it.toolTip : it.toolTip.isEmpty() ? it.text : it.text + QStringLiteral("\n") + it.toolTip);
+    }
+}
+
+void ShrinkingButtonRow::resizeEvent(QResizeEvent* e)
+{
+    QWidget::resizeEvent(e);
+    apply(width() < widthFor(false));
+}
+
 IconButton::IconButton(const QString& iconName, const QString& accessibleName, Size size, QWidget* parent)
     : QToolButton(parent), m_icon(iconName), m_rest(color::fg_3), m_active(color::fg_0), m_checked(color::accent_hi),
       m_size(size)
@@ -1676,8 +1745,14 @@ InfoBar::InfoBar(Tone tone, QWidget* parent) : QFrame(parent), m_tone(tone)
     m_message = label({}, TextStyle::Body, color::fg_1, this);
     m_message->setWordWrap(true);
     m_message->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_advice = label({}, TextStyle::Body, color::fg_0, this);
+    m_advice->setWordWrap(true);
+    m_advice->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_advice->setContentsMargins(0, 4, 0, 0);
+    m_advice->hide();
     col->addWidget(m_title);
     col->addWidget(m_message);
+    col->addWidget(m_advice);
     m_links = new QHBoxLayout;
     m_links->setSpacing(space::md);
     m_links->setContentsMargins(0, 4, 0, 0);
@@ -1707,6 +1782,14 @@ void InfoBar::setMessage(const QString& message)
     m_message->setText(message);
     m_message->setVisible(!message.isEmpty());
 }
+
+void InfoBar::setAdvice(const QString& advice)
+{
+    m_advice->setText(advice);
+    m_advice->setVisible(!advice.isEmpty());
+}
+
+QString InfoBar::advice() const { return m_advice->text(); }
 
 void InfoBar::setTone(Tone tone)
 {

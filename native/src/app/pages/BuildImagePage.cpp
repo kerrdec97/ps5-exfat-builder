@@ -668,13 +668,16 @@ void BuildImagePage::buildFormatCard()
     m_formats[0].tile = jobs::kFormatExfat;
     // Every format shows the speed row (Performance mode) up front, and the
     // image formats the zstd packs switch; their details are under Advanced.
+    // exFAT's cluster size and fixed image size are there too (5.3.1): the
+    // automatic values are right for every mounter, so the card of the most
+    // used format is the format, the image type and the speed.
     const QString zstd = QStringLiteral("ampr.");
     buildFormatOptions(m_formats[0],
                        {QStringLiteral("Build"), QStringLiteral("Verification"), QStringLiteral("Performance"), QStringLiteral("Advanced"),
                         QStringLiteral("PS5 connection")},
                        QStringList{QStringLiteral("exfat."), zstd, kThreads, kSpeed, kAutoUpload} + shared,
                        {exfat::keys::kEditStrategy, exfat::keys::kExtractParallel, exfat::keys::kExtractThreads},
-                       {kSpeed, exfat::keys::kClusterSize, exfat::keys::kImageSizeGiB});
+                       {kSpeed});
     m_formats[1].tile = jobs::kFormatFfpkg;
     buildFormatOptions(m_formats[1],
                        {QStringLiteral("Build"), QStringLiteral("Verification"), QStringLiteral("Performance"), QStringLiteral("Advanced"),
@@ -1315,7 +1318,7 @@ void BuildImagePage::onFormatChanged()
     m_drop->setText(pkg ? FW_TR("or click to browse \u2014 a folder, an archive (.zip, .7z, .rar), an .exfat, .ffpfs, .ffpfsc or .ffpkg image, or a .gp5 project")
                         : FW_TR("or click to browse \u2014 the folder that holds eboot.bin and sce_sys, or an archive of it"));
     if (t == jobs::kFormatExfat)
-        m_advanced->setCaption(FW_TR("Free space, volume label, contents, verification"));
+        m_advanced->setCaption(FW_TR("Cluster and image size, free space, volume label, verification"));
     else if (t == jobs::kFormatFfpkg)
         m_advanced->setCaption(FW_TR("Block and fragment size, inodes, contents, verification"));
     else if (t == jobs::kFormatFfpfsc)

@@ -2995,6 +2995,55 @@ private slots:
         QVERIFY(!openInFileManager(m_root.filePath(QStringLiteral("moved-away/out.exfat"))));
     }
 
+    // ---- button row that falls back to icons ------------------------------------------------
+
+    // A card title's buttons: with room they show their texts; without it
+    // they show icons, with the text in the tooltip and as the accessible
+    // name, and never a text cut in half. The texts come back with the room.
+    void buttonRowShowsIconsWhenTextsDoNotFit()
+    {
+        auto* host = add<QWidget>();
+        auto* row = new ShrinkingButtonRow(host);
+        auto* open = button(QStringLiteral("Open output folder"), ButtonVariant::Subtle, QStringLiteral("folder_open"), row);
+        auto* retry = button(QStringLiteral("Retry failed"), ButtonVariant::Subtle, QStringLiteral("repeat"), row);
+        retry->setToolTip(QStringLiteral("Run the failed games again"));
+        row->addButton(open);
+        row->addButton(retry);
+        const int full = row->sizeHint().width();
+        const int icons = row->minimumSizeHint().width();
+        QVERIFY2(icons > 0 && icons < full, qPrintable(QStringLiteral("%1 / %2").arg(icons).arg(full)));
+
+        row->setGeometry(0, 0, full, 40);
+        row->show();
+        QCoreApplication::processEvents();
+        QVERIFY(!row->isIconOnly());
+        QCOMPARE(open->text(), QStringLiteral("Open output folder"));
+        QCOMPARE(retry->toolTip(), QStringLiteral("Run the failed games again"));
+        // The hints do not depend on what is shown now.
+        QCOMPARE(row->sizeHint().width(), full);
+
+        row->setGeometry(0, 0, full - 1, 40);
+        QCoreApplication::processEvents();
+        QVERIFY(row->isIconOnly());
+        QVERIFY(open->text().isEmpty() && retry->text().isEmpty());
+        QVERIFY(!open->icon().isNull());
+        QCOMPARE(open->toolTip(), QStringLiteral("Open output folder"));
+        QCOMPARE(retry->toolTip(), QStringLiteral("Retry failed\nRun the failed games again"));
+        QCOMPARE(open->accessibleName(), QStringLiteral("Open output folder"));
+        QCOMPARE(row->sizeHint().width(), full);
+        // Icons alone: what the row now reports as its least width, and less than the texts needed.
+        QVERIFY2(row->minimumSizeHint().width() < full, qPrintable(QString::number(row->minimumSizeHint().width())));
+        QVERIFY(open->sizeHint().width() + retry->sizeHint().width() <= row->minimumSizeHint().width());
+
+        row->setGeometry(0, 0, full + 40, 40);
+        QCoreApplication::processEvents();
+        QVERIFY(!row->isIconOnly());
+        QCOMPARE(retry->text(), QStringLiteral("Retry failed"));
+        QCOMPARE(retry->toolTip(), QStringLiteral("Run the failed games again"));
+        QCOMPARE(open->toolTip(), QString());
+        delete host;
+    }
+
     // Keep this test the last one: QCoreApplication::exit() stops every later
     // event loop of the thread from starting.
     void sheetExecWhenTheApplicationQuits()

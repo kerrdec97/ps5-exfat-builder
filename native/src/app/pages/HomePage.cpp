@@ -169,7 +169,7 @@ HomePage::HomePage(AppContext& ctx, JobQueueModel& queueModel, QWidget* parent)
     header()->setTitle(QStringLiteral("exFAT Image Builder"));
     header()->hide();
 
-    // ---- Hero: what this app is for and the three things people come to do.
+    // ---- Hero: what this app is for and the things people come to do.
     const QString major = QString::fromLatin1(build::kVersion).section(u'.', 0, 0);
     m_hero = new HeroBanner(QStringLiteral("exFAT Image Builder %1").arg(major),
                             FW_TR("Turn PS5 game dumps into images that mount"),
@@ -179,13 +179,20 @@ HomePage::HomePage(AppContext& ctx, JobQueueModel& queueModel, QWidget* parent)
     buildBtn->setObjectName(QStringLiteral("home-build"));
     auto* backportBtn = button(FW_TR("Backport a game"), ButtonVariant::Secondary, QStringLiteral("backports"), m_hero);
     backportBtn->setObjectName(QStringLiteral("home-backport"));
+    // One Shot (5.3.0) is the short way through the two before it: on the
+    // first page a new user sees, not only in the sidebar.
+    auto* oneShotBtn = button(FW_TR("One Shot"), ButtonVariant::Secondary, QStringLiteral("zap"), m_hero);
+    oneShotBtn->setObjectName(QStringLiteral("home-oneshot"));
+    oneShotBtn->setToolTip(FW_TR("Backport a game for your console's firmware and build it in one go. The game folder is never changed."));
     auto* connectBtn = button(FW_TR("Connect to PS5"), ButtonVariant::Secondary, QStringLiteral("plug"), m_hero);
     connectBtn->setObjectName(QStringLiteral("home-connect"));
     m_hero->actions()->addWidget(buildBtn);
     m_hero->actions()->addWidget(backportBtn);
+    m_hero->actions()->addWidget(oneShotBtn);
     m_hero->actions()->addWidget(connectBtn);
     connect(buildBtn, &QPushButton::clicked, this, [this] { emit navigateRequested({QStringLiteral("build"), {}}); });
     connect(backportBtn, &QPushButton::clicked, this, [this] { emit navigateRequested({QStringLiteral("backport"), {}}); });
+    connect(oneShotBtn, &QPushButton::clicked, this, [this] { emit navigateRequested({QStringLiteral("oneshot"), {}}); });
     connect(connectBtn, &QPushButton::clicked, this, [this] { emit navigateRequested({QStringLiteral("ps5"), {}}); });
     content()->addWidget(m_hero);
 

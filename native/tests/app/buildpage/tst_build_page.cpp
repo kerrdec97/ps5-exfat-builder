@@ -309,7 +309,8 @@ private slots:
               ampr::keys::kZstdLevel},
              // The switch is the "Image type" row (exfatImageTypeIsTheCompressionSwitch), not a second row.
              {ampr::keys::kZstdPack, exfat::keys::kEditStrategy, exfat::keys::kExtractParallel, exfat::keys::kExtractThreads},
-             {kSpeed, exfat::keys::kClusterSize, exfat::keys::kImageSizeGiB}},
+             // Cluster size and image size are expert rows: under Advanced (5.3.1).
+             {kSpeed}},
             {jobs::kFormatFfpkg, QStringLiteral("ufs2."), QStringLiteral("image.ffpkg.build"), QStringLiteral(".ffpkg"),
              QStringList{kVerify, kMode, kThreads, kSpeed, kKeepTemp, kUpload} + zstd, // threads: the zstd packer
              {ufs2::keys::kBlockSize, ufs2::keys::kBytesPerInode, ufs2::keys::kAmprIndex, ufs2::keys::kDeleteSourceAfterBuild, kVerify,

@@ -293,8 +293,9 @@ void registerModule(ModuleContext& ctx)
         d.label = QStringLiteral("Performance mode");
         d.description = QStringLiteral(
             "How hard builds may use the computer: Low impact keeps it responsive, Maximum is full speed. It sets the "
-            "cores used (when \"CPU threads per job\" is 0) and the CPU, disk and memory priority of Sony's publisher "
-            "and the DLC engine.");
+            "cores used (when \"CPU threads per job\" is 0) and the CPU and disk priority of the build itself, of Sony's "
+            "publisher and of the DLC engine. A lower mode gives way to other programs; on an idle computer it is hardly "
+            "slower.");
         d.type = SettingType::Enum;
         d.defaultValue = QStringLiteral("maximum");
         // Short labels: three buttons side by side (Settings and the Build page).

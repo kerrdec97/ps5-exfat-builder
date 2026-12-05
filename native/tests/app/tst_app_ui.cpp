@@ -667,6 +667,19 @@ private slots:
             if (l->text() == r.error->message)
                 ++shown;
         QCOMPARE(shown, 1);
+        // Under it, what to do about this kind of failure.
+        const auto bars = m.resultBlock()->findChildren<ui::InfoBar*>();
+        QCOMPARE(int(bars.size()), 1);
+        QCOMPARE(bars.first()->advice(), ui::failureAdvice(*r.error));
+        QVERIFY2(bars.first()->advice().startsWith(QStringLiteral("What to do: ")), qPrintable(bars.first()->advice()));
+        // Every failure a retry or the user can put right has its sentence;
+        // a refused input and a cancel say all there is in their own text.
+        for (const ErrorCode c : {ErrorCode::InsufficientSpace, ErrorCode::PermissionDenied, ErrorCode::NotFound, ErrorCode::IoError,
+                                  ErrorCode::CorruptData, ErrorCode::VerificationFailed, ErrorCode::ExternalToolFailed,
+                                  ErrorCode::DependencyMissing, ErrorCode::Timeout, ErrorCode::Internal})
+            QVERIFY2(ui::failureAdvice(Error(c, QStringLiteral("x"))).startsWith(QStringLiteral("What to do: ")), qPrintable(errorCodeName(c)));
+        for (const ErrorCode c : {ErrorCode::Cancelled, ErrorCode::InvalidArgument, ErrorCode::AlreadyExists, ErrorCode::Unsupported})
+            QVERIFY(ui::failureAdvice(Error(c, QStringLiteral("x"))).isEmpty());
 
         // Restored after the app closed: no start time, an error that says so.
         JobRecord i = r;
@@ -681,6 +694,9 @@ private slots:
         for (const QLabel* l : m.findChildren<QLabel*>())
             all += l->text() + u'|';
         QVERIFY2(!all.contains(QStringLiteral("Not started")), qPrintable(all));
+        // Nothing to put right after the app's own closing: no advice.
+        for (const ui::InfoBar* b : m.resultBlock()->findChildren<ui::InfoBar*>())
+            QVERIFY2(b->advice().isEmpty(), qPrintable(b->advice()));
 
         // A job without phases after one with phases: the stage list is rebuilt.
         JobRecord none = ui::JobMonitor::demoRecord(QStringLiteral("running"), &lines);

@@ -916,8 +916,9 @@ void BackportPage::buildProgressCard()
 
     // Activity
     auto* act = new Card(this);
-    auto* actTools = new QWidget(act);
-    auto* ah = hbox(actTools, space::sm);
+    // In a narrow window the four texts do not fit beside the title: the
+    // buttons then show their icons (never a text cut in half).
+    auto* actTools = new ShrinkingButtonRow(act);
     m_openOutput = button(FW_TR("Open output folder"), ButtonVariant::Subtle, QStringLiteral("folder_open"), actTools);
     m_retry = button(FW_TR("Retry failed"), ButtonVariant::Subtle, QStringLiteral("repeat"), actTools);
     m_retry->setToolTip(FW_TR("Select only the games that failed or were cancelled and run again"));
@@ -930,10 +931,10 @@ void BackportPage::buildProgressCard()
     setButtonSmall(m_retry, true);
     setButtonSmall(m_package, true);
     setButtonSmall(clear, true);
-    ah->addWidget(m_openOutput);
-    ah->addWidget(m_retry);
-    ah->addWidget(m_package);
-    ah->addWidget(clear);
+    actTools->addButton(m_openOutput);
+    actTools->addButton(m_retry);
+    actTools->addButton(m_package);
+    actTools->addButton(clear);
     act->setTitle(FW_TR("Activity"), actTools);
     m_modeLine = label({}, TextStyle::Caption, color::fg_4, act);
     m_modeLine->setWordWrap(true); // with every option on it is long

@@ -200,6 +200,26 @@ private slots:
         m_ctx.reset();
     }
 
+    // The hero's buttons open the pages they name; One Shot is among them.
+    void homeHeroOpensItsPages()
+    {
+        auto* home = qobject_cast<pages::HomePage*>(m_window->page(QStringLiteral("home")));
+        QVERIFY(home);
+        const QList<QPair<QString, QString>> buttons = {{QStringLiteral("home-build"), QStringLiteral("build")},
+                                                        {QStringLiteral("home-backport"), QStringLiteral("backport")},
+                                                        {QStringLiteral("home-oneshot"), QStringLiteral("oneshot")},
+                                                        {QStringLiteral("home-connect"), QStringLiteral("ps5")}};
+        for (const auto& [name, page] : buttons) {
+            m_window->navigate(QStringLiteral("home"));
+            auto* b = home->findChild<QPushButton*>(name);
+            QVERIFY2(b, qPrintable(name));
+            QVERIFY(!b->text().isEmpty());
+            b->click();
+            QCOMPARE(m_window->currentPage(), page);
+        }
+        m_window->navigate(QStringLiteral("home"));
+    }
+
     void homeStopsOfferingARetriedJob()
     {
         QVERIFY(jobs::isAvailable(*m_ctx, QStringLiteral("image.exfat.build"))); // every engine is linked into the app tests
