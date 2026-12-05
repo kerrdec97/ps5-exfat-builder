@@ -581,7 +581,12 @@ Disclosure::Disclosure(const QString& title, const QString& captionText, QWidget
     auto* col = new QVBoxLayout;
     col->setSpacing(1);
     m_title = label(title, TextStyle::Subtitle, color::fg_0, m_header);
-    m_caption = label(captionText, TextStyle::Caption, color::fg_3, m_header);
+    // The caption lists what is inside ("Cluster and image size, free space,
+    // …"): in a narrow column, or a language with longer words, it ends in
+    // "…" (the tooltip has all of it) instead of making the form wider.
+    m_caption = new ElideLabel(captionText, Qt::ElideRight, m_header);
+    m_caption->setFont(font::caption());
+    setTextColor(m_caption, color::fg_3);
     m_caption->setVisible(!captionText.isEmpty());
     col->addWidget(m_title);
     col->addWidget(m_caption);
@@ -638,7 +643,7 @@ void Disclosure::setSummary(const QString& text, Tone tone)
 
 void Disclosure::setCaption(const QString& text)
 {
-    m_caption->setText(text);
+    m_caption->setFullText(text);
     m_caption->setVisible(!text.isEmpty());
 }
 

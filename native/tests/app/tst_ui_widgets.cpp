@@ -3000,6 +3000,29 @@ private slots:
     // A card title's buttons: with room they show their texts; without it
     // they show icons, with the text in the tooltip and as the accessible
     // name, and never a text cut in half. The texts come back with the room.
+    void disclosureCaptionNeverSetsTheWidth()
+    {
+        // "Advanced options" with a long list of what is inside (longer still
+        // in other languages): the header asks for the title's width, not the
+        // caption's, so a form column keeps its width and its side column.
+        const QString longCaption = QString(QStringLiteral("Cluster and image size, free space, volume label, verification, ")).repeated(4);
+        auto* plain = add<Disclosure>(QStringLiteral("Advanced options"), QString());
+        auto* d = add<Disclosure>(QStringLiteral("Advanced options"), longCaption);
+        QVERIFY2(d->minimumSizeHint().width() <= plain->minimumSizeHint().width() + 40,
+                 qPrintable(QStringLiteral("%1 against %2").arg(d->minimumSizeHint().width()).arg(plain->minimumSizeHint().width())));
+        d->setCaption(longCaption + longCaption);
+        QVERIFY(d->minimumSizeHint().width() <= plain->minimumSizeHint().width() + 40);
+        // Shown narrow, the caption is cut and its tooltip has the whole text.
+        d->resize(320, d->sizeHint().height());
+        d->show();
+        QVERIFY(QTest::qWaitForWindowExposed(d));
+        ElideLabel* caption = d->findChild<ElideLabel*>();
+        QVERIFY(caption);
+        QCOMPARE(caption->fullText(), longCaption + longCaption);
+        QTRY_VERIFY(caption->text().endsWith(QChar(0x2026)));
+        QVERIFY(caption->toolTip().contains(QStringLiteral("volume label, verification")));
+    }
+
     void buttonRowShowsIconsWhenTextsDoNotFit()
     {
         auto* host = add<QWidget>();

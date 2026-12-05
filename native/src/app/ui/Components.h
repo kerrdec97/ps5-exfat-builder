@@ -125,7 +125,7 @@ private:
     motion::Value* m_turn;   // 0 = closed (right), 1 = open (down)
     motion::Value* m_hover;  // pointer over the header
     QLabel* m_title;
-    QLabel* m_caption;
+    ElideLabel* m_caption; // cut with "…" when the header is narrower: it never sets the page's width
     Badge* m_summary;
     QWidget* m_bodyWidget;
     QVBoxLayout* m_body;
