@@ -4,8 +4,39 @@ All notable changes to exFAT Image Builder. Newest first.
 
 ## [5.3.1] - unreleased
 
-A correctness and polish release: no new formats, no change to the bytes of
-any image the app builds (the golden and reference tests are unchanged).
+A correctness and polish release with three small additions: no new formats,
+no change to the bytes of any image the app builds (the golden and reference
+tests are unchanged).
+
+New: image fingerprint. With Settings › Verification › "Write a fingerprint
+file beside each image" (`verification.writeFingerprint`, off by default:
+the image is read once more) an exFAT, FFPKG or PFS build writes
+`<image name>.sha256` beside the image, in the form `sha256sum` writes and
+checks, with the image's size and date in comment lines. Every Verify job
+compares an image with the fingerprint beside it, whoever wrote it: another
+size or hash is a failed verification, and the text says whether the bytes
+changed under an unchanged date (damage on a drive or in a copy) or the file
+was changed later. This is the check a build's verification cannot be: is
+the file still what was built, after a copy, an upload or a year on a drive.
+exFAT has no checksum of file data, so nothing else could tell. Edits write
+this app's fingerprint again or remove it; a `.sha256` the app did not write
+is read and never replaced. `engines/general/Fingerprint.*`,
+`ARCHITECTURE.md` "Image fingerprint", test program `tst_image_fingerprint`.
+
+New: "Which format do I need?" on the Format card of Build image and One
+Shot. A sheet asks how the game will be used on the console (mount an image,
+install a package, copy a folder, Kraken Mount MOD) and, for a mounted
+image, what matters most (quickest build, smallest file, opens on a PC too),
+names the format that fits and says why; "Use this format" selects the tile
+and nothing else. The answers restate what the pages already say about each
+format and nothing more (`FormatHelperSheet`).
+
+New: Queue › "Start later". The waiting jobs start at a time of day (today,
+or tomorrow when that time has passed) instead of at a press on Start queue,
+for a list set up in the evening. It uses the queue's own hold, so Start
+queue before the time simply starts the list; the time is kept in memory
+only, and the clock is read every second, so a computer that slept through
+the time starts the list when it wakes (`app/services/QueueSchedule`).
 
 Image writers. A sweep that changed one byte of a finished image at a time
 showed that full verification let damage through wherever no reader looks:
@@ -56,7 +87,8 @@ like) is cut with "…" where it does not fit instead of making the form
 wider, which could push the Jobs dock under the form in languages with long
 words. Settings › Performance says what a mode lowers.
 Screenshot mode also renders every page at the minimum window size
-(`min-<key>`). 13 new texts in the 42 languages, 3 old ones removed.
+(`min-<key>`). 53 new texts in the 42 languages (13 of the interface
+changes, 40 of the three additions), 3 old ones removed.
 
 Tests added without a code change: Make smaller's "removed languages" ZIP,
 put back through Library › Languages › Restore, gives the game of the source
@@ -78,6 +110,13 @@ console, the real engine or a Mac has not confirmed them):
 * The read-back checks compare what the PC reads from its own drive, mostly
   from the system's file cache: a drive that stores a write wrong can still
   pass.
+* The fingerprint is tested on the PC with synthetic images. Its file was
+  checked with GNU `sha256sum -c` on Windows and Linux; macOS's `shasum` was
+  not tried. It says a file changed, not that a console mounts it.
+* "Which format do I need?" repeats the app's own texts about each format.
+  None of its answers was checked on a console.
+* "Start later" was tested with a clock the test sets; a real night's wait
+  and a computer waking from sleep were not.
 
 ## [5.3.0] - 2026-12-03
 

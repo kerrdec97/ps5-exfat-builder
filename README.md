@@ -21,8 +21,9 @@ verify and send them to your console — from one app, in one download.**
 > plus a small backport package). Also new: the PS5 Backport engine
 > 0.3.5-test8 with crash explanations, Kraken Mount support, Make smaller
 > (beta) and a much smaller Mac download. 5.3.1 makes verification
-> stricter, makes Low impact and Balanced really hold back, and tells you
-> what to do when a job fails.
+> stricter, makes Low impact and Balanced really hold back, tells you what
+> to do when a job fails, and adds an image fingerprint (is my image still
+> good?), a "Which format do I need?" helper and a timed queue start.
 >
 > 🐧🍎 Windows, Linux and Mac (Apple Silicon and Intel): the same app, the
 > same pages and formats.
@@ -42,7 +43,7 @@ verify and send them to your console — from one app, in one download.**
 
 | | |
 |---|---|
-| **Build image** | Drop a dump folder, or a ZIP, 7z or RAR of one (built straight from the archive, without unpacking it first), pick a format, done. **exFAT**, **FFPKG** (UFS2), **PFS** (compressed `.ffpfsc` or plain `.ffpfs`), installable **FPKG** `.pkg` (with your own Sony Publishing Tools; from a folder, any image or a packed game), or a **Packed folder** (no image: the game folder with its files in zstd packs, for a USB drive or FTP). Each output shows only its own options; experts get the rest under *Advanced options*. **Performance mode** (Low impact / Balanced / Maximum) on every format. Every image is read back and verified before it gets its final name, unless you turn verification off or cancel it (the job then says the image is not verified). |
+| **Build image** | Drop a dump folder, or a ZIP, 7z or RAR of one (built straight from the archive, without unpacking it first), pick a format, done. **exFAT**, **FFPKG** (UFS2), **PFS** (compressed `.ffpfsc` or plain `.ffpfs`), installable **FPKG** `.pkg` (with your own Sony Publishing Tools; from a folder, any image or a packed game), or a **Packed folder** (no image: the game folder with its files in zstd packs, for a USB drive or FTP). Each output shows only its own options; experts get the rest under *Advanced options*. **Performance mode** (Low impact / Balanced / Maximum) on every format. Every image is read back and verified before it gets its final name, unless you turn verification off or cancel it (the job then says the image is not verified). Not sure which format? **Which format do I need?** on the Format card asks two questions and suggests one. Optional **image fingerprint**: a small `.sha256` beside each image, which Verify later compares the image with, so you can tell whether a copy or a drive changed it. |
 | **zstd packs** | *Compress game files*: the game's files go into zstd packs inside the image, served on the console by the bundled **ampr-emu-ng 0.5.0** runtime. Packed games (zstd or LZ4) are read through their packs everywhere: extract, convert, FPKG. Or skip the image: **Packed folder** packs the game folder itself. |
 | **Backport** | Make games run on older firmware with the built-in **PS5 Backport engine 0.3.5-test8 by Deckerr97** — the same engine as the standalone PS5 Backport GUI, so results are identical. Target SDK 4–13, PS5 Pro fix, PS5 Pro console, AMPR / PlayGo switch, **Add DLC** (the DLC emulator and a `dlc_emu.ini` for the game's DLC), and optional apply to the game folder with a verified originals backup and one-click restore. |
 | **One Shot** | Game folder + your firmware + a format → one press. The app backports the game with the bundled engine and builds that format from the backported game, without touching your folder. For FPKG: a clean base package plus a small backport package for your firmware (or both 4.xx and 5.xx+). Optional, beta: remove languages you don't need. |
@@ -51,7 +52,7 @@ verify and send them to your console — from one app, in one download.**
 | **Image tools** | Open an image to **extract** it (packed games come out as plain files; an image inside an .ffpfsc is read straight through), **verify** it (or compare it with a folder), **convert** between exFAT, FFPKG, FFPFSC and FFPFS, or **edit** it (add, replace, rename, delete files). |
 | **PS5 connect** | A real FTP file manager with a transfer queue, payload sender, kernel log and crash-dump capture, **ShadowMount+ 1.7** configuration (new format, safe-to-unplug), Fakelib manager, autoloader, AMPR index, Y2JB tools (firmware → YouTube version table, one-click install from your own YouTube packages) and package install. |
 | **Library** | Your dumps and images in a cover-art grid: formats at a glance, bulk build, backport, rename. **Check dump** says what is missing, damaged or left over; **Repair…** then cleans it in one go after one confirmation: junk to the Recycle Bin (the Trash on Linux and macOS), the originals put back from the app's own backup, a backport for your firmware, and the dump checked again, ready to build. |
-| **Queue** | Everything runs in a queue you can pause, reorder, cancel and retry while you keep working. The page you start a job from turns into its monitor: every stage with its time, a live progress bar, speed and time left, and the job's log as it is written. |
+| **Queue** | Everything runs in a queue you can pause, reorder, cancel and retry while you keep working, or set to start at a time of day (**Start later**). The page you start a job from turns into its monitor: every stage with its time, a live progress bar, speed and time left, and the job's log as it is written. |
 
 <p align="center">
   <img src="docs/screenshots/build.png" width="49%" alt="Build image">
