@@ -59,6 +59,8 @@ folders stay untouched.
 | FPKG: Publishing Tools not found | Settings › Tools, or `SCE_PROSPERO_PUBTOOLS`; the tools also need the VC++ 2015-2022 x64 runtime. Tests use `fw_fake_pubcmd` instead |
 | DLC: fpkg-cli not found | Settings › Tools › DLC engine, or `FW_FPKG_CLI` |
 | A `<name>.fw.part` file is left | An interrupted run; it is the app's own and is removed when the output is written again. A file called `<name>.part` is never touched |
+| Convert stops with "... holds file names this computer's drive cannot keep ..." | The image has names the drive of the temporary folder renames when the files are unpacked: two names that differ only in upper/lower case (Windows, macOS), or a name the system does not allow. Before 5.3.1 the conversion went on and gave a "Verified" image with the renamed files. An .exfat or .ffpkg converts to .ffpfsc without unpacking ("pack the image as it is"); anything else converts on Linux, or with the temporary folder on a drive that tells case apart. An exFAT image cannot hold case twins at all |
+| A build in Low impact or Balanced is as fast as in Maximum | The modes lower the priority of the build's threads (`core/WorkLoad.h`), they do not cap them: on an idle computer the build takes what is free and gives way as soon as something else wants the CPU or the drive. The job's log says "Performance mode: Low impact (lower CPU and disk priority)". On Linux the disk part needs the BFQ scheduler |
 | No update check or Discord message | `FW_OFFLINE` is set (as in every test) |
 | The computer did not sleep or shut down after the queue | `FW_NO_POWER_ACTIONS` is set, or the program is a test |
 

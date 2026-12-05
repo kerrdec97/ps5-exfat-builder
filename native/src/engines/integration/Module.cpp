@@ -97,6 +97,19 @@ QString asciiInnerName(const QString& fileName)
     return ext.isEmpty() ? out : out + u'.' + ext;
 }
 
+// The lines of an extraction's warnings that say a name was changed for this
+// drive (the extract jobs of the three engines and of the packed folders
+// write them the same way).
+QStringList renamedByTheDrive(const QStringList& warnings)
+{
+    QStringList out;
+    for (const QString& w : warnings)
+        if (w.startsWith(QStringLiteral("Renamed for this drive: ")) || w.endsWith(QStringLiteral(" more names were changed."))
+            || w.endsWith(QStringLiteral(" more name was changed.")))
+            out << w;
+    return out;
+}
+
 // Converts an image to another format (legacy Convert tab). Methods:
 //   direct — .exfat/.ffpkg -> .ffpfsc only: the image file itself is packed into
 //            a compressed PFS container (legacy 3.5.3+ "no extraction"); no
@@ -311,6 +324,27 @@ private:
             return Error::cancelled();
         if (extracted.verification == Verification::Failed)
             return Error(ErrorCode::VerificationFailed, QStringLiteral("The source image could not be read back correctly. %1").arg(extracted.verificationDetail));
+        // The new image must hold the image's own names. Where this drive
+        // could not keep one (two names that differ only in case on Windows
+        // and macOS, a name the system does not allow), the extraction gave
+        // the file another name: building from that would give a "Verified"
+        // image in which the game does not find its file.
+        if (const QStringList renamed = renamedByTheDrive(extracted.warnings); !renamed.isEmpty()) {
+            for (const QString& line : renamed)
+                ctx.log.error(line);
+            QString what = QStringLiteral("%1 holds file names this computer's drive cannot keep, for example names that differ only in "
+                                          "upper/lower case (%2). Repacking the files here would rename them, so nothing was written.")
+                               .arg(QFileInfo(image()).fileName(), renamed.first().section(QStringLiteral(": "), 1));
+            if (target() == u"exfat")
+                what += QStringLiteral(" An exFAT image cannot hold two names that differ only in upper/lower case at all: keep this "
+                                       "game in the format it has.");
+            else if (directPossible())
+                what += QStringLiteral(" Choose the method that packs the image as it is: it does not unpack the files.");
+            else
+                what += QStringLiteral(" Convert it on Linux, or with the temporary folder on a drive that tells upper and lower "
+                                       "case apart.");
+            return Error(ErrorCode::Unsupported, what);
+        }
 
         QJsonObject build{{QStringLiteral("source"), stage}, {QStringLiteral("output"), output()}};
         if (isPfsFormat(target()))

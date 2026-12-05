@@ -95,12 +95,9 @@ const Known kKnown[] = {
 #ifndef Q_OS_MACOS
     {"roundTrip:[^:]+/7z/unicode:compare", "F-MX-01 7z names are normalised to NFC"},
 #endif
-    // image.convert (repack) extracts to this drive first: names it cannot
-    // store are renamed ("LEVEL1.BIN (2)") and the new image is "Verified"
-    // with names the source image does not have; only a warning says so.
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS) // on a case-sensitive drive (Linux) the twins survive and are refused
-    {"caseOnlyNamesInImage::to-exfat-refused", "F-MX-03 convert renames case twins instead of refusing"},
-#endif
+    // F-MX-03 (image.convert built a "Verified" image from files the drive
+    // had renamed, "LEVEL1.BIN (2)") is fixed in the convert job's repack:
+    // the rows assert the refusal.
     // F-MX-04 (FPKG from an .ffpfsc packaged the image's .pfskeep markers as
     // files instead of declaring the empty folders) is fixed in
     // GameSources.cpp planStage: the row asserts it again.
@@ -1624,6 +1621,27 @@ private slots:
         MCHECK(g, "to-exfat-refused", c && c->state == JobState::Failed && c->error && c->error->message.contains(QStringLiteral("differ only in upper/lower case")),
                describe(c));
         MCHECK(g, "to-exfat-nothing", !QFileInfo::exists(exfatOut), QStringLiteral("an exFAT image was written"));
+
+        // To a format that can hold both names: where this drive kept them
+        // apart the new image has both; where it renamed one, nothing is
+        // built from the renamed file.
+        const QString pfsOut = QDir(dir).filePath(QStringLiteral("game.ffpfs"));
+        auto p = m_env->run(integration::kConvertJob, {{QStringLiteral("image"), image}, {QStringLiteral("format"), QStringLiteral("ffpfs")},
+                                                       {QStringLiteral("output"), pfsOut}});
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        MCHECK(g, "to-ffpfs-refused", p && p->state == JobState::Failed && p->error && p->error->code == ErrorCode::Unsupported
+                                          && p->error->message.contains(QStringLiteral("cannot keep")) && p->error->message.contains(QStringLiteral("LEVEL1.BIN")),
+               describe(p));
+        MCHECK(g, "to-ffpfs-nothing", !QFileInfo::exists(pfsOut) && !QFileInfo::exists(PartFile::partPathFor(pfsOut)),
+               QStringLiteral("an image was written from renamed files"));
+#else
+        MCHECK(g, "to-ffpfs-both", succeeded(p) && QFileInfo(pfsOut).isFile(), describe(p));
+        const QString back = freshDir(QDir(dir).filePath(QStringLiteral("back")));
+        auto bx = m_env->run(pfs::kinds::kExtract, extractParams(pfs::kinds::kExtract, pfsOut, back + QStringLiteral("/game")));
+        MCHECK(g, "to-ffpfs-extract", succeeded(bx), describe(bx));
+        const QStringList kept = listTop(back + QStringLiteral("/game/data"));
+        MCHECK(g, "to-ffpfs-names", kept.contains(QStringLiteral("LEVEL1.BIN")) && kept.contains(QStringLiteral("level1.bin")), kept.join(u", "));
+#endif
     }
 
     // ---- cancellation -------------------------------------------------------------------
