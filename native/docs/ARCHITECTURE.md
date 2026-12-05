@@ -179,6 +179,9 @@ exFAT in particular cannot say for file data.
   setting off too.
 * Edit jobs call `refreshFingerprintAfterEdit()`: this app's fingerprint is
   written again (setting on) or removed (off). An edit never creates one.
+* A conversion that deletes its verified source image
+  (`pfs.deleteSourceAfterConvert`) removes this app's fingerprint of that
+  image with it (`removeFingerprintOfDeletedImage()`).
 * Verify jobs call `checkFingerprint()` after their own checks passed,
   whenever the file is there, whatever the setting and whoever wrote it
   (`sha256sum`'s and BSD's forms and a bare hash are read). Another size is

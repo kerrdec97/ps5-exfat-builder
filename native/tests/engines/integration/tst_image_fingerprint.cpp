@@ -528,6 +528,32 @@ private slots:
         QVERIFY(!QFileInfo::exists(side));
     }
 
+    // A conversion that deletes its verified source image takes this app's
+    // fingerprint of it along, and leaves a file of the user's where it is.
+    void aDeletedSourceImageTakesItsFingerprintAlong()
+    {
+        const Fmt& f = fmt(QStringLiteral("exfat"));
+        const QString src = game(noise(200000, 30));
+        for (const bool ours : {true, false}) {
+            const QString image = fresh(QStringLiteral("Game.exfat"));
+            const auto built = m_env->run(f.buildKind, buildParams(f, src, image), {{kOn, ours}});
+            QVERIFY2(built.ok() && built->verification == Verification::Passed, qPrintable(describe(built)));
+            const QString side = fp::sidecarPath(image);
+            if (!ours)
+                QVERIFY(put(side, shaOf(image).toLatin1() + "  Game.exfat\n"));
+            QVERIFY(QFileInfo::exists(side));
+            const QString packed = QFileInfo(image).absolutePath() + QStringLiteral("/Game.ffpfsc");
+            const auto converted = m_env->run(pfs::kinds::kBuild,
+                                              {{QStringLiteral("source"), image}, {QStringLiteral("output"), packed},
+                                               {QStringLiteral("format"), QStringLiteral("ffpfsc")}},
+                                              {{pfs::keys::kDeleteSourceAfterConvert, true}});
+            QVERIFY2(converted.ok() && converted->verification == Verification::Passed, qPrintable(describe(converted)));
+            QVERIFY2(converted->details.value(QStringLiteral("sourceDeleted")).toBool(), qPrintable(describe(converted)));
+            QVERIFY(!QFileInfo::exists(image));
+            QCOMPARE(QFileInfo::exists(side), !ours);
+        }
+    }
+
     void aCancelNeverLeavesAWrongFingerprint()
     {
         const QString image = fresh(QStringLiteral("Game.exfat"));

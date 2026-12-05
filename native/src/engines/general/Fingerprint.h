@@ -62,6 +62,11 @@ void writeFingerprintAfterBuild(const QString& image, JobContext& ctx, JobOutcom
 // longer fits. A fingerprint from elsewhere stays.
 void refreshFingerprintAfterEdit(const QString& image, JobContext& ctx, JobOutcome& outcome);
 
+// For a job that deleted an image it was told to delete (the source of a
+// verified conversion): this app's fingerprint of it goes too, so that no
+// file is left that describes nothing. A fingerprint from elsewhere stays.
+void removeFingerprintOfDeletedImage(const QString& image, JobContext& ctx);
+
 // For verify jobs, after their own checks passed (does nothing otherwise, or
 // when no fingerprint lies beside the image): reads the image and compares; a
 // step of the running phase ("Checking fingerprint"). A difference makes the

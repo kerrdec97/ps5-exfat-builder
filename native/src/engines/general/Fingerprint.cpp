@@ -240,6 +240,12 @@ void refreshFingerprintAfterEdit(const QString& image, JobContext& ctx, JobOutco
         removeOwnStale(image, ctx, QStringLiteral("the image was edited, so its fingerprint no longer fits"));
 }
 
+void removeFingerprintOfDeletedImage(const QString& image, JobContext& ctx)
+{
+    if (!QFileInfo::exists(image))
+        removeOwnStale(image, ctx, QStringLiteral("it was the fingerprint of the image that was deleted"));
+}
+
 Status checkFingerprint(const QString& image, JobContext& ctx, JobOutcome& outcome)
 {
     if (outcome.verification != Verification::Passed)

@@ -34,8 +34,24 @@ Apple Silicon, they need Rosetta 2 (macOS offers to install it).
 ## What's new in 5.3.1
 
 A release about trust: the checks got stricter, the performance modes do
-what they say, and the app tells you what to do when something fails. The
-images themselves are byte for byte what 5.3.0 builds.
+what they say, and the app tells you what to do when something fails. Three
+small things are new. The images themselves are byte for byte what 5.3.0
+builds.
+
+* **New: is my image still good?** Turn on Settings › Verification › "Write
+  a fingerprint file beside each image" and every exFAT, FFPKG or PFS build
+  leaves a small `.sha256` file next to the image. Later, Image tools ›
+  Verify compares the image with it and tells you if a copy, an upload or
+  the drive changed even one byte. It is off by default because the image
+  is read once more after the build. The file is an ordinary `sha256sum`
+  file, so you can check it without the app too.
+* **New: "Which format do I need?"** A link on the Format card of Build
+  image and One Shot. Two questions (how you will use the game on the
+  console, and what matters most to you), one suggestion with the reason,
+  and a button that picks that tile for you.
+* **New: start the queue later.** On the Queue page, set a time and the
+  waiting jobs start then: set the list up in the evening and let it run
+  overnight. Keep the app open and the computer awake until that time.
 
 * **Verification catches more.** I changed one byte at a time in finished
   images to see what "Verified" lets through. For FFPKG and PFS images it
@@ -68,8 +84,9 @@ images themselves are byte for byte what 5.3.0 builds.
   firmware note is clearer about what the SDK number means.
 
 Not tried on a console yet: nothing here changes what ends up on the
-console, but One Shot's new check has only met the test engine, and the Mac
-side of the performance modes has only been built by CI. If something looks
+console, but One Shot's new check has only met the test engine, the Mac
+side of the performance modes has only been built by CI, and the format
+helper only repeats what the app already says about each format. If something looks
 off, please open an issue with the job's log.
 
 ## What's new in 5.3.0

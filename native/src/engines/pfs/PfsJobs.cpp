@@ -452,6 +452,7 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
         if (outcome.verification == Verification::Passed && depth == VerifyDepth::Full) {
             if (QFile::remove(m_source)) {
                 ctx.log.info(QStringLiteral("Deleted the source image %1").arg(native(m_source)));
+                general::removeFingerprintOfDeletedImage(m_source, ctx);
                 outcome.details.insert(QStringLiteral("sourceDeleted"), true);
             } else {
                 outcome.warnings << QStringLiteral("The source image could not be deleted: %1").arg(native(m_source));
