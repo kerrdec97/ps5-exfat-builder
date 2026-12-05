@@ -14,6 +14,7 @@
 
 #include "core/ArchiveStream.h"
 #include "core/FileUtil.h"
+#include "core/WorkLoad.h"
 #include "engines/pfs/PfsIo.h"
 #include "engines/pfs/PfscCodec.h"
 
@@ -254,7 +255,8 @@ public:
             bool finished = false; // the reader produced everything, or failed
             bool stop = false;     // the writer returned early
         } shared;
-        const auto readAhead = [&] {
+        const auto readAhead = [&, load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
             for (;;) {
                 {
                     std::unique_lock lock(shared.mutex);

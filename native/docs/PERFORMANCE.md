@@ -72,9 +72,43 @@ What changed:
 
 ### Performance modes
 
-For the image engines a mode sets the worker threads only (Low impact ½,
-Balanced ¾, Maximum all logical CPUs: 8 / 12 / 16 here); its priorities apply
-to Sony's publisher and the DLC engine.
+A mode sets two things: the worker threads (Low impact ½, Balanced ¾,
+Maximum all logical CPUs: 8 / 12 / 16 here) and, from 5.3.1, the CPU and disk
+priority of every thread that works for the job (`core/WorkLoad.h`). Before
+5.3.1 the priorities applied only to Sony's publisher, the DLC engine and the
+Backport engine (child processes, `applyProcessPriority`); the app's own
+builds ran at normal priority in every mode, so Low impact was only "half the
+cores".
+
+| Mode | Windows | Linux | macOS |
+|---|---|---|---|
+| Low impact | background mode: lowest CPU priority, very low disk priority, low memory priority | nice 19, idle disk class | background QoS, throttled disk |
+| Balanced | below-normal CPU priority, low disk priority | nice 10, lowest best-effort disk level | utility QoS, utility disk |
+| Maximum | unchanged | unchanged | unchanged |
+
+How it gets to the threads: the queue puts the job's thread into the mode of
+the job's settings (`WorkLoadScope` in `JobQueue::startEntry`; a job in a
+lower mode runs on a thread of its own, which ends with the job, because Linux
+does not let a thread raise its priority again), and every thread an engine
+starts takes the mode of the thread that started it (reader, writer and
+compression threads of the exFAT, UFS2, PFS, zstd-pack and FPKG code). On
+Windows the output file also carries the disk priority
+(`hintFileForWorkLoad`), which covers the write-behind from the file cache.
+A new engine thread must do the same:
+
+```cpp
+std::thread t([load = fw::currentWorkLoad()] { fw::WorkLoadScope scope(load); ... });
+```
+
+Limits. A priority gives way to other programs; it is not a cap: on an idle
+computer a Low impact build still uses its threads fully and is about as fast
+as the table below says. On Linux the disk classes act only under a disk
+scheduler that knows them (BFQ); `mq-deadline`, `kyber` and `none` ignore
+them. Work on Qt's shared thread pool (`QtConcurrent`, used for short
+scans) is not lowered. `tst_workload` checks what the system reports for the
+threads, that a Low impact thread sharing one core with a normal thread gets
+less than a fifth of it (measured here: under 1 %), and that real exFAT,
+FFPKG and FFPFSC builds run their threads in the mode.
 
 | Operation | Low impact (8) | Balanced (12) | Maximum (16) |
 |---|---|---|---|

@@ -1,6 +1,7 @@
 #include "engines/exfat/ExfatWriter.h"
 
 #include "core/FileUtil.h"
+#include "core/WorkLoad.h"
 #include "engines/exfat/Pipeline.h"
 #include "engines/exfat/PlatformFs.h"
 
@@ -497,6 +498,7 @@ Result<WriteStats> writeImage(const SourceTree& tree, const ImagePlan& plan, con
     QFile file(toLongPath(path));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return fileError(QStringLiteral("Could not create %1.").arg(QDir::toNativeSeparators(path)), file);
+    hintFileForWorkLoad(file);
     ImageSink sink(file);
     const Geometry& g = plan.geo;
     const qint64 clusterBytes = g.clusterBytes();
@@ -540,7 +542,8 @@ Result<WriteStats> writeImage(const SourceTree& tree, const ImagePlan& plan, con
                        .arg(o.bufferCount)
                        .arg(formatBytes(o.bufferBytes)));
     ChunkPipeline pipe(o.bufferCount, o.bufferBytes);
-    ScopedThread reader(std::thread([&] {
+    ScopedThread reader(std::thread([&, load = currentWorkLoad()] {
+        WorkLoadScope scope(load);
         for (int k = 0; k < int(plan.fileOrder.size()); ++k) {
             const SourceNode& n = tree.nodes[size_t(plan.fileOrder[size_t(k)])];
             if (n.size == 0 || (o.leaveArchiveData && n.archiveItem >= 0)) {

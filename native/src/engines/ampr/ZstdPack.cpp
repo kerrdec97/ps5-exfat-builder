@@ -1,6 +1,7 @@
 #include "engines/ampr/ZstdPack.h"
 
 #include "core/FileUtil.h"
+#include "core/WorkLoad.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -358,7 +359,10 @@ public:
         m_threads.reserve(size_t(threads));
         try {
             for (int i = 0; i < threads; ++i)
-                m_threads.emplace_back([this] { work(); });
+                m_threads.emplace_back([this, load = currentWorkLoad()] {
+                    WorkLoadScope scope(load);
+                    work();
+                });
         } catch (const std::system_error&) {
             // The system would not start another thread: the ones that run do the work.
             if (m_threads.empty()) {
@@ -493,6 +497,7 @@ public:
             if (!m_file.open(QIODevice::WriteOnly | QIODevice::Truncate))
                 return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(QDir::toNativeSeparators(m_file.fileName())),
                              m_file.errorString());
+            hintFileForWorkLoad(m_file);
             m_names << name;
             const QByteArray zero(kZstdVolumeHeaderBytes, '\0');
             FW_TRY(write(zero.constData(), zero.size()));

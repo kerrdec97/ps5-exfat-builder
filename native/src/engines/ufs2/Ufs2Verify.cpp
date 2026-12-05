@@ -3,6 +3,7 @@
 #include "core/ArchiveStream.h"
 #include "core/FileUtil.h"
 #include "core/PathSafety.h"
+#include "core/WorkLoad.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -33,7 +34,10 @@ PairRead readBoth(ContentStream& sa, char* a, ContentStream& sb, char* b, qint64
 {
     PairRead r;
     if (n >= kAsyncThreshold) {
-        auto fut = std::async(std::launch::async, [&sb, b, n] { return sb.read(b, n); });
+        auto fut = std::async(std::launch::async, [&sb, b, n, load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
+            return sb.read(b, n);
+        });
         r.a = sa.read(a, n);
         r.b = fut.get();
     } else {
@@ -309,7 +313,10 @@ Status writeOne(const SourceTree& tree, int node, const QString& path, QByteArra
         std::future<Result<qint64>> fut;
         const qint64 nextWant = std::min<qint64>(next->size(), remainingAfter);
         if (nextWant >= kAsyncThreshold)
-            fut = std::async(std::launch::async, [&in, next, nextWant] { return in->read(next->data(), nextWant); });
+            fut = std::async(std::launch::async, [&in, next, nextWant, load = currentWorkLoad()] {
+                WorkLoadScope scope(load);
+                return in->read(next->data(), nextWant);
+            });
         qint64 w = 0;
         while (w < curLen) {
             const qint64 k = out.write(cur->constData() + w, curLen - w);

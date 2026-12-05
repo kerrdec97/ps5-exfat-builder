@@ -4,6 +4,7 @@
 #include "core/FileUtil.h"
 #include "core/ProcessRunner.h"
 #include "core/Tr.h"
+#include "core/WorkLoad.h"
 #include "engines/fpkg/AsciiAliases.h"
 #include "engines/fpkg/BackportUpdate.h"
 #include "engines/fpkg/DumpRules.h"
@@ -1367,7 +1368,8 @@ Status prescanFiles(const QStringList& files, int threads, const CancellationTok
     const int n = std::max(1, std::min<int>(threads, int(files.size())));
     std::vector<std::thread> pool;
     for (int t = 0; t < n; ++t) {
-        pool.emplace_back([&] {
+        pool.emplace_back([&, load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
             for (qsizetype i = next++; i < files.size(); i = next++) {
                 if (!token.checkpoint())
                     return;
@@ -2318,7 +2320,8 @@ Result<JobOutcome> runBuild(const BuildRequest& req, const FpkgSettings& s, JobC
         const int threads = std::clamp(s.workerThreads / 2, 2, 8);
         std::vector<std::thread> pool;
         for (int t = 0; t < std::min<int>(threads, int(conv.size())); ++t) {
-            pool.emplace_back([&] {
+            pool.emplace_back([&, load = currentWorkLoad()] {
+                WorkLoadScope scope(load);
                 for (size_t i = next++; i < conv.size(); i = next++) {
                     if (!ctx.token.checkpoint())
                         return;

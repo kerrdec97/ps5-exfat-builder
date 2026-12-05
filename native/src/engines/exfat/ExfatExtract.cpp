@@ -2,6 +2,7 @@
 
 #include "core/FileUtil.h"
 #include "core/PathSafety.h"
+#include "core/WorkLoad.h"
 #include "engines/exfat/Pipeline.h"
 #include "engines/exfat/PlatformFs.h"
 
@@ -117,7 +118,8 @@ Result<ExtractStats> extractTree(const ExfatReader& reader, const ImageTree& tre
     if (!o.parallel || o.threads <= 1 || files.size() < 2) {
         // One reader thread streams the image in order; this thread writes.
         ChunkPipeline pipe(o.bufferCount, o.bufferBytes);
-        ScopedThread producer(std::thread([&] {
+        ScopedThread producer(std::thread([&, load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
             auto stream = reader.openStream();
             ImageFileStream& in = *stream;
             if (const Status st = in.open(); !st.ok()) {
@@ -269,7 +271,8 @@ Result<ExtractStats> extractTree(const ExfatReader& reader, const ImageTree& tre
         // An exception that leaves a thread ends the whole app. A buffer that
         // cannot be allocated (many threads, large I/O buffers) becomes this
         // job's error instead.
-        const auto guarded = [&] {
+        const auto guarded = [&, load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
             try {
                 worker();
             } catch (const std::exception& e) {

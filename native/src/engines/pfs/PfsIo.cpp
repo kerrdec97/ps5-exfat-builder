@@ -3,6 +3,7 @@
 #include "engines/pfs/PfsIo.h"
 
 #include "core/FileUtil.h"
+#include "core/WorkLoad.h"
 
 #include <QFileInfo>
 
@@ -274,6 +275,7 @@ Status ImageWriter::open()
     if (!m_file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Unbuffered))
         return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(QFileInfo(m_path).fileName()),
                      m_file.errorString());
+    hintFileForWorkLoad(m_file);
     m_bufStart = 0;
     m_bufLen = 0;
     m_fileEnd = 0;

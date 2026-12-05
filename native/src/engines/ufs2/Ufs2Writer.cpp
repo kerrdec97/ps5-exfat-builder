@@ -10,6 +10,7 @@
 #include "engines/ufs2/Ufs2Writer.h"
 
 #include "core/FileUtil.h"
+#include "core/WorkLoad.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -768,7 +769,10 @@ public:
         m_free.pop_front();
         m_cur->offset = 0;
         m_cur->used = 0;
-        m_thread = std::thread([this] { writerLoop(); });
+        m_thread = std::thread([this, load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
+            writerLoop();
+        });
     }
     ~OutputPipe() { stop(); }
 
@@ -1161,6 +1165,7 @@ Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToke
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(QDir::toNativeSeparators(path)),
                      out.errorString());
+    hintFileForWorkLoad(out);
 
     const qint64 bufBytes = std::max<qint64>(alignUp(m_opt.ioBufferBytes, g.bsize), g.bsize);
     OutputPipe pipe(out, bufBytes, m_opt.ioBuffers);

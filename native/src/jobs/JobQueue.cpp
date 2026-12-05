@@ -3,6 +3,7 @@
 #include "core/FileUtil.h"
 #include "core/Paths.h"
 #include "core/Power.h"
+#include "core/WorkLoad.h"
 #include "jobs/JobHistory.h"
 
 #include <QCoreApplication>
@@ -15,6 +16,7 @@
 #include <QPointer>
 #include <QRunnable>
 #include <QSignalBlocker>
+#include <QThread>
 #include <QTimer>
 
 #include <algorithm>
@@ -553,7 +555,14 @@ void JobQueue::startEntry(const std::shared_ptr<Entry>& e)
     emit jobChanged(id);
     Log(QStringLiteral("queue"), id).info(QStringLiteral("Started: %1").arg(title));
 
-    m_pool.start([self, id, job = std::shared_ptr<Job>(std::move(job)), settings, token, reporter]() mutable {
+    // Settings > Performance > Performance mode, also set per job on the Build
+    // page: Low impact and Balanced lower the CPU and disk priority of every
+    // thread that works for the job (core/WorkLoad.h).
+    const int load = workLoadFromSetting(settings.string(QStringLiteral("performance.mode")));
+    if (load != kWorkLoadMaximum)
+        Log(QStringLiteral("queue"), id).info(QStringLiteral("Performance mode: %1 (lower CPU and disk priority)").arg(workLoadName(load)));
+
+    auto body = [self, id, job = std::shared_ptr<Job>(std::move(job)), settings, token, reporter]() mutable {
         Result<JobOutcome> result = Error(ErrorCode::Internal, QStringLiteral("The job did not run."));
         {
             const QString tempParent = settings.string(QStringLiteral("storage.tempFolder")).trimmed();
@@ -596,6 +605,22 @@ void JobQueue::startEntry(const std::shared_ptr<Entry>& e)
                 if (self)
                     self->onWorkerFinished(id, std::move(result));
             }, Qt::QueuedConnection);
+    };
+    m_pool.start([body = std::move(body), load]() mutable {
+        if (load == kWorkLoadMaximum) {
+            body();
+            return;
+        }
+        // On a thread of its own, which ends with the job: Linux lets a thread
+        // lower its priority but not raise it again, and a thread of the pool
+        // runs the next job too. A Qt thread, as the pool's are (sockets and
+        // event loops need one).
+        std::unique_ptr<QThread> thread(QThread::create([&body, load] {
+            WorkLoadScope scope(load);
+            body();
+        }));
+        thread->start();
+        thread->wait();
     });
 }
 

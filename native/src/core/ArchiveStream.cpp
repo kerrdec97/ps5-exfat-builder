@@ -3,6 +3,7 @@
 #include "core/ArchiveReader.h"
 #include "core/FileUtil.h"
 #include "core/Zip.h"
+#include "core/WorkLoad.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -261,6 +262,7 @@ Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Pl
     if (!out.exists() || !out.open(QIODevice::ReadWrite))
         return Error(ErrorCode::IoError, QStringLiteral("Could not open %1.").arg(QDir::toNativeSeparators(image)),
                      out.errorString());
+    hintFileForWorkLoad(out);
     ImageWriter writer(out, bufferBytes);
     StreamStats stats;
     stats.digests.assign(game.items.size(), 0);

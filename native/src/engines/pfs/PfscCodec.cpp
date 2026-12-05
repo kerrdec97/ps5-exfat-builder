@@ -3,6 +3,7 @@
 
 #include "engines/pfs/PfscCodec.h"
 
+#include "core/WorkLoad.h"
 #include "engines/pfs/PfsFormat.h"
 
 #include <zlib.h>
@@ -41,7 +42,10 @@ CompressPool::CompressPool(int threads, int level) : m_threads(std::max(1, threa
     m_workers.reserve(size_t(m_threads));
     try {
         for (int i = 0; i < m_threads; ++i)
-            m_workers.emplace_back([this] { workerMain(); });
+            m_workers.emplace_back([this, load = currentWorkLoad()] {
+                WorkLoadScope scope(load);
+                workerMain();
+            });
     } catch (const std::system_error&) {
         // The system would not start another thread: go on with the ones
         // that run (or compress on the calling thread when none does).

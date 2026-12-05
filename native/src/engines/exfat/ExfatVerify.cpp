@@ -2,6 +2,7 @@
 
 #include "core/ArchiveStream.h"
 #include "core/FileUtil.h"
+#include "core/WorkLoad.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -335,7 +336,8 @@ Result<VerifyReport> verifyImage(const QString& imagePath, const std::vector<Exp
         // An exception that leaves a thread ends the whole app. Buffers that
         // cannot be allocated (many threads, large I/O buffers) become this
         // job's error instead.
-        const auto guarded = [&] {
+        const auto guarded = [&, load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
             try {
                 worker();
             } catch (const std::exception& e) {
