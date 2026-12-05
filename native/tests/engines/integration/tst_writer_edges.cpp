@@ -42,6 +42,11 @@
 
 #include <functional>
 
+#ifdef Q_OS_LINUX
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 using namespace fw;
 
 namespace {
@@ -522,7 +527,14 @@ private slots:
         // 86 of them are 258 bytes: exFAT takes the name (86 units), UFS2
         // cannot, and must say so instead of cutting the name.
         const QString tooLong = QString(86, QChar(0x6587));
-        QVERIFY(put(game, tooLong, noise(903, 43)));
+        if (!put(game, tooLong, noise(903, 43))) {
+#ifdef Q_OS_WIN
+            QFAIL("could not write a name of 86 units");
+#else
+            // ext4 and APFS stop at 255 bytes themselves: no folder there can hold the name.
+            QSKIP("this system's drives hold no name above 255 bytes; UFS2's refusal of one is checked on Windows");
+#endif
+        }
         roundTrip(fmt(QStringLiteral("exfat")), game, QStringLiteral("unicode-exfat-86"));
         const QString dir = freshDir(QStringLiteral("unicode-refused"));
         const Fmt& u = fmt(QStringLiteral("ffpkg"));
@@ -749,6 +761,63 @@ private slots:
             QVERIFY2(missedZero.size() <= (f.compressed() ? zeroCount / 20 : 0),
                      qPrintable(QStringLiteral("%1 of %2 images with a changed zero byte were saved: %3")
                                     .arg(missedZero.size()).arg(zeroCount).arg(hexList(missedZero))));
+    }
+
+    // ---- a write that fails part-way --------------------------------------------------
+
+    void aWriteThatFailsPartWayLeavesNothing_data() { addFormatRows(false); }
+
+    // What a drive that fills up while the image is written does, although
+    // the space check before the build said there was room (another program
+    // took it, a quota, a drive that lies about its size). Linux can make
+    // every write behind a given file size fail (RLIMIT_FSIZE), which stands
+    // in for that here: the build must end as an error, with no image and no
+    // unfinished file left, and the game as it was. Limits are chosen so that
+    // the failure falls into different stages of each writer.
+    void aWriteThatFailsPartWayLeavesNothing()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("needs a per-process file size limit (Linux)");
+#else
+        QFETCH(QString, format);
+        const Fmt& f = fmt(format);
+        const QString game = freshDir(QStringLiteral("full-game-") + f.id);
+        QVERIFY(putGameBase(game));
+        // Six files of noise (nothing a compressed container could shrink), about 6 MiB.
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(put(game, QStringLiteral("data/part%1.bin").arg(i), noise(kMiB + i * 4099, quint32(50 + i))));
+        const auto before = manifestOf(game);
+        const QString dir = freshDir(QStringLiteral("full-out-") + f.id);
+        const QString out = QDir(dir).filePath(QStringLiteral("game") + f.ext);
+
+        struct rlimit old{};
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &old), 0);
+        // A write behind the limit raises SIGXFSZ first, which ends the process unless ignored.
+        const auto oldHandler = std::signal(SIGXFSZ, SIG_IGN);
+        for (qint64 limit : {1 * kMiB, 5 * kMiB / 2, 9 * kMiB / 2}) {
+            struct rlimit low = old;
+            low.rlim_cur = rlim_t(limit);
+            QCOMPARE(setrlimit(RLIMIT_FSIZE, &low), 0);
+            const auto r = m_env->run(f.buildKind, buildParams(f, game, out), f.overrides);
+            QCOMPARE(setrlimit(RLIMIT_FSIZE, &old), 0);
+            const QString what = QStringLiteral("limit %1: ").arg(limit) + describe(r);
+            QVERIFY2(!r.ok(), qPrintable(what));
+            QVERIFY2(r.error().code == ErrorCode::IoError || r.error().code == ErrorCode::InsufficientSpace, qPrintable(what));
+            QVERIFY2(!r.error().message.isEmpty(), qPrintable(what));
+            QVERIFY2(QDir(dir).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty(),
+                     qPrintable(what + QStringLiteral(" | left behind: ")
+                                + QDir(dir).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).join(u' ')));
+            qInfo().noquote() << format << what;
+        }
+        std::signal(SIGXFSZ, oldHandler);
+        const QString diff = diffManifests(before, manifestOf(game));
+        QVERIFY2(diff.isEmpty(), qPrintable(QStringLiteral("the game changed:\n") + diff));
+        // With the limit gone the same build is saved and verified.
+        const auto r = m_env->run(f.buildKind, buildParams(f, game, out), f.overrides);
+        QVERIFY2(passed(r), qPrintable(describe(r)));
+        (void)removeTreeSafely(dir);
+        (void)removeTreeSafely(game);
+#endif
     }
 
 private:
