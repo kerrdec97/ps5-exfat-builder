@@ -422,6 +422,26 @@ failed verification instead of saving it unverified.
   plan. Raw blocks have no checksum in PFS, so a changed byte in an
   uncompressed block is only found by full verification.
 
+**Read-back of what was written (5.3.1).** PFS readers use little of an
+inode: of the twelve block pointers only the first (files are contiguous),
+and no times; the header's copy of the inode-table inode is not read at all.
+Three quarters of the non-zero bytes in front of the first file could be
+damaged without a full verification noticing. A build therefore notes the
+SHA-256 of everything in front of the first file's data as it wrote it
+(`BuildStats::metadata`: header, inode table, super root, flat path table,
+collision resolver, folders, with the zeros between them; for a container
+everything before the payload) and reads those bytes back before anything else
+in the Verifying stage (`verifyWrittenMetadata`), with verification turned off
+too and also when the verification is cancelled. A difference is
+`Verification::Failed`, "The image does not read back from the drive as it was
+written (its header, inode table or folders differ) …"; the image is removed.
+The nested image of a folder-built `.ffpfsc` lies inside the compressed
+payload, whose blocks carry zlib checksums; what is left uncovered there is
+padding behind a file's end inside the nested image, which no reader uses (the
+sweep sees about one such place in eighty). The standalone verify job has no
+written bytes to compare with and is unchanged. Tests:
+`tst_writer_edges::damagedWhileBuildingIsNeverSaved` and `damageIsCaught`.
+
 Structural damage and blocks that do not decompress are `ErrorCode::CorruptData`;
 content differences are listed (first 50) as "Missing from the image",
 "Not in the source", "Folder not in the source", "Different size",

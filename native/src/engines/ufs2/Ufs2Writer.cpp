@@ -1039,16 +1039,12 @@ std::vector<std::vector<archive::Extent>> Ufs2Writer::fileExtents() const
     return out;
 }
 
-Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToken& token, ProgressReporter* progress)
-{
-    if (!m_plan)
-        FW_TRY(plan());
-    const Plan& p = *m_plan;
-    const Geometry& g = p.g;
-    QElapsedTimer timer;
-    timer.start();
+namespace {
 
-    // Every region of the image, front to back.
+// Every region of the image, front to back.
+Result<std::vector<Segment>> allSegments(const Ufs2Writer::Plan& p)
+{
+    const Geometry& g = p.g;
     std::vector<Segment> segs;
     segs.reserve(p.data.size() + size_t(g.ncg) * 4 + 3);
     segs.push_back({kSuperblockOffset - kSectorSize, kSectorSize, SegKind::Recovery, 0, 0});
@@ -1072,68 +1068,42 @@ Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToke
     for (size_t i = 1; i < segs.size(); ++i)
         if (segs[i - 1].offset + segs[i - 1].length > segs[i].offset)
             return Error(ErrorCode::Internal, QStringLiteral("Image layout error (overlapping regions at %1).").arg(segs[i].offset));
+    return segs;
+}
 
-    if (const QString dir = QFileInfo(path).absolutePath(); !QDir().mkpath(dir))
-        return Error(ErrorCode::IoError, QStringLiteral("Could not create the folder %1.").arg(QDir::toNativeSeparators(dir)));
-    QFile out(toLongPath(path));
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(QDir::toNativeSeparators(path)),
-                     out.errorString());
+// The bytes of every region that is not a file's data, as the plan gives
+// them: what write() puts into the image and what verifyMetadata() expects to
+// read back. Directories are built once and handed out block by block.
+class MetadataSource {
+public:
+    explicit MetadataSource(const Ufs2Writer::Plan& p) : m_p(p), m_recovery(buildRecoverySector(p)) {}
 
-    const qint64 bufBytes = std::max<qint64>(alignUp(m_opt.ioBufferBytes, g.bsize), g.bsize);
-    OutputPipe pipe(out, bufBytes, m_opt.ioBuffers);
-    const QByteArray recovery = buildRecoverySector(p);
-
-    std::unique_ptr<ContentStream> stream;
-    int streamNode = -1;
-    qint64 streamDone = 0;
-    QByteArray dirCache;
-    int dirCacheIdx = -1;
-    QByteArray block(g.bsize, '\0');
-    qint64 segCount = 0;
-
-    auto failRead = [&](int node, const QString& what) {
-        return Error(ErrorCode::IoError, QStringLiteral("%1 %2").arg(m_tree.relativePath(node), what));
-    };
-
-    for (const Segment& s : segs) {
-        if ((++segCount & 0x3F) == 0 && !token.checkpoint())
-            return Error::cancelled();
-        FW_TRY(pipe.skipTo(s.offset));
+    Result<QByteArray> bytes(const Segment& s)
+    {
+        const Ufs2Writer::Plan& p = m_p;
+        const Geometry& g = p.g;
         switch (s.kind) {
         case SegKind::Recovery:
-            FW_TRY(pipe.bytes(recovery.constData(), recovery.size()));
-            break;
+            return m_recovery;
         case SegKind::Superblock:
-            FW_TRY(pipe.bytes(p.superblock.constData(), p.superblock.size()));
-            break;
-        case SegKind::CgHeader: {
-            const QByteArray h = buildCgHeader(p, s.ref);
-            FW_TRY(pipe.bytes(h.constData(), h.size()));
-            break;
-        }
-        case SegKind::InodeTable: {
-            const QByteArray t = buildInodeTable(p, s.ref);
-            FW_TRY(pipe.bytes(t.constData(), t.size()));
-            break;
-        }
-        case SegKind::Summary: {
-            const QByteArray sum = buildSummary(p);
-            FW_TRY(pipe.bytes(sum.constData(), sum.size()));
-            break;
-        }
+            return p.superblock;
+        case SegKind::CgHeader:
+            return buildCgHeader(p, s.ref);
+        case SegKind::InodeTable:
+            return buildInodeTable(p, s.ref);
+        case SegKind::Summary:
+            return buildSummary(p);
         case SegKind::DirData: {
-            if (dirCacheIdx != s.ref) {
+            if (m_dirIdx != s.ref) {
                 const PlanDir& d = p.dirs[size_t(s.ref)];
-                FW_TRY_ASSIGN(dirCache, buildDirBlocks(d.ino, d.parentIno, d.entries, d.nblocks, g.bsize));
-                dirCacheIdx = s.ref;
+                FW_TRY_ASSIGN(m_dir, buildDirBlocks(d.ino, d.parentIno, d.entries, d.nblocks, g.bsize));
+                m_dirIdx = s.ref;
             }
-            FW_TRY(pipe.bytes(dirCache.constData() + s.sub * g.bsize, s.length));
-            break;
+            return m_dir.mid(qsizetype(s.sub * g.bsize), qsizetype(s.length));
         }
         case SegKind::Indirect: {
             const PlanIndirect& ind = p.indirects[size_t(s.ref)];
-            std::memset(block.data(), 0, size_t(block.size()));
+            QByteArray block(g.bsize, '\0');
             if (ind.level == 1 && ind.dirIdx >= 0) {
                 const auto& blocks = p.dirs[size_t(ind.dirIdx)].blocks;
                 for (qint64 k = 0; k < ind.count; ++k)
@@ -1157,7 +1127,68 @@ Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToke
                 for (size_t k = 0; k < ind.children.size(); ++k)
                     wr64(block.data() + 8 * k, ind.children[k]);
             }
-            FW_TRY(pipe.bytes(block.constData(), g.bsize));
+            return block;
+        }
+        case SegKind::FileData:
+            break;
+        }
+        return Error(ErrorCode::Internal, QStringLiteral("Image layout error (not a metadata region)."));
+    }
+
+private:
+    const Ufs2Writer::Plan& m_p;
+    QByteArray m_recovery;
+    QByteArray m_dir;
+    int m_dirIdx = -1;
+};
+
+} // namespace
+
+Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToken& token, ProgressReporter* progress)
+{
+    if (!m_plan)
+        FW_TRY(plan());
+    const Plan& p = *m_plan;
+    const Geometry& g = p.g;
+    QElapsedTimer timer;
+    timer.start();
+
+    FW_TRY_ASSIGN(const std::vector<Segment> segs, allSegments(p));
+
+    if (const QString dir = QFileInfo(path).absolutePath(); !QDir().mkpath(dir))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not create the folder %1.").arg(QDir::toNativeSeparators(dir)));
+    QFile out(toLongPath(path));
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(QDir::toNativeSeparators(path)),
+                     out.errorString());
+
+    const qint64 bufBytes = std::max<qint64>(alignUp(m_opt.ioBufferBytes, g.bsize), g.bsize);
+    OutputPipe pipe(out, bufBytes, m_opt.ioBuffers);
+    MetadataSource metadata(p);
+
+    std::unique_ptr<ContentStream> stream;
+    int streamNode = -1;
+    qint64 streamDone = 0;
+    qint64 segCount = 0;
+
+    auto failRead = [&](int node, const QString& what) {
+        return Error(ErrorCode::IoError, QStringLiteral("%1 %2").arg(m_tree.relativePath(node), what));
+    };
+
+    for (const Segment& s : segs) {
+        if ((++segCount & 0x3F) == 0 && !token.checkpoint())
+            return Error::cancelled();
+        FW_TRY(pipe.skipTo(s.offset));
+        switch (s.kind) {
+        case SegKind::Recovery:
+        case SegKind::Superblock:
+        case SegKind::CgHeader:
+        case SegKind::InodeTable:
+        case SegKind::Summary:
+        case SegKind::DirData:
+        case SegKind::Indirect: {
+            FW_TRY_ASSIGN(const QByteArray b, metadata.bytes(s));
+            FW_TRY(pipe.bytes(b.constData(), b.size()));
             break;
         }
         case SegKind::FileData: {
@@ -1228,6 +1259,82 @@ Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToke
     st.elapsedMs = timer.elapsed();
     st.bytesPerSec = st.elapsedMs > 0 ? double(p.dataBytes) * 1000.0 / double(st.elapsedMs) : 0.0;
     return st;
+}
+
+Result<QStringList> Ufs2Writer::verifyMetadata(const QString& path, const CancellationToken& token) const
+{
+    if (!m_plan)
+        return Error(ErrorCode::Internal, QStringLiteral("The image was not planned."));
+    const Plan& p = *m_plan;
+    FW_TRY_ASSIGN(const std::vector<Segment> segs, allSegments(p));
+    QFile in(toLongPath(path));
+    if (!in.open(QIODevice::ReadOnly))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not read %1 back.").arg(QDir::toNativeSeparators(path)),
+                     in.errorString());
+    const auto describe = [&](const Segment& s) {
+        switch (s.kind) {
+        case SegKind::Recovery:
+            return QStringLiteral("the recovery sector");
+        case SegKind::Superblock:
+            return s.ref == 0 ? QStringLiteral("the superblock")
+                              : QStringLiteral("the superblock copy of cylinder group %1").arg(s.ref);
+        case SegKind::CgHeader:
+            return QStringLiteral("the header of cylinder group %1").arg(s.ref);
+        case SegKind::InodeTable:
+            return QStringLiteral("the inode table of cylinder group %1").arg(s.ref);
+        case SegKind::Summary:
+            return QStringLiteral("the cylinder group summary");
+        case SegKind::DirData: {
+            const QString rel = m_tree.relativePath(p.dirs[size_t(s.ref)].node);
+            return rel.isEmpty() ? QStringLiteral("the root folder's list of files")
+                                 : QStringLiteral("the list of files of the folder %1").arg(rel);
+        }
+        case SegKind::Indirect: {
+            const PlanIndirect& ind = p.indirects[size_t(s.ref)];
+            if (ind.fileNode >= 0)
+                return QStringLiteral("a block list of %1").arg(m_tree.relativePath(ind.fileNode));
+            return QStringLiteral("a block list");
+        }
+        case SegKind::FileData:
+            break;
+        }
+        return QString();
+    };
+    MetadataSource metadata(p);
+    QStringList problems;
+    qint64 more = 0;
+    QByteArray got;
+    qint64 count = 0;
+    for (const Segment& s : segs) {
+        if (s.kind == SegKind::FileData)
+            continue;
+        if ((++count & 0x3F) == 0 && !token.checkpoint())
+            return Error::cancelled();
+        FW_TRY_ASSIGN(const QByteArray want, metadata.bytes(s));
+        got.resize(want.size());
+        qint64 done = 0;
+        if (in.seek(s.offset)) {
+            qint64 r = 0;
+            while (done < want.size() && (r = in.read(got.data() + done, want.size() - done)) > 0)
+                done += r;
+        }
+        if (done == want.size() && std::memcmp(got.constData(), want.constData(), size_t(want.size())) == 0)
+            continue;
+        if (problems.size() >= 20) {
+            ++more;
+            continue;
+        }
+        qint64 at = 0;
+        while (at < done && got[qsizetype(at)] == want[qsizetype(at)])
+            ++at;
+        problems << (done == want.size() ? QStringLiteral("%1 reads back different from what was written (byte %2 of the image)")
+                                               .arg(describe(s))
+                                               .arg(s.offset + at)
+                                         : QStringLiteral("%1 could not be read back (byte %2 of the image)").arg(describe(s)).arg(s.offset + done));
+    }
+    if (more > 0)
+        problems << QStringLiteral("and %1 more").arg(more);
+    return problems;
 }
 
 } // namespace fw::ufs2

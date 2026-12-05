@@ -17,6 +17,8 @@
 #include "engines/ufs2/Ufs2Format.h"
 #include "engines/ufs2/Ufs2Tree.h"
 
+#include <QStringList>
+
 #include <memory>
 
 namespace fw::ufs2 {
@@ -75,6 +77,16 @@ public:
     // advances by source bytes copied. On failure the file is left for the
     // caller to delete (callers write to a PartFile).
     Result<WriteStats> write(const QString& path, const CancellationToken& token, ProgressReporter* progress);
+    // After write(): reads back every region of `path` that is not a file's
+    // data (recovery sector, superblocks, cylinder group headers, inode
+    // tables, the summary, directory blocks, indirect blocks) and compares it,
+    // byte for byte, with what the plan put there. The reader and the
+    // structure check go through these records too, but use only some of
+    // their fields; a console's file system uses others (rounding masks,
+    // permission bits, times). Returns what differs, one line per region
+    // (empty: all as written). Reads metadata only.
+    Result<QStringList> verifyMetadata(const QString& path, const CancellationToken& token) const;
+
     // After plan(): where each node's bytes are in the image, in file order
     // (indexed like the tree's nodes; empty for folders and empty files).
     std::vector<std::vector<archive::Extent>> fileExtents() const;

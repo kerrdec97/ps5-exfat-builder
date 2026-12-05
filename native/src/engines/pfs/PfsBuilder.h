@@ -70,7 +70,17 @@ struct BuildInput {
     QByteArray fileName; // name inside the image (single file); defaults to the file's name
 };
 
+// Everything in front of the first file's data (header, inode table, FPT,
+// folders; for a container, all before the payload) as the writer put it
+// there: its length and SHA-256. The build job reads it back from the drive
+// before the image is saved (verifyWrittenMetadata).
+struct WrittenMetadata {
+    qint64 length = 0;
+    QByteArray sha256;
+};
+
 struct BuildStats {
+    WrittenMetadata metadata;
     qint64 files = 0;
     qint64 compressedFiles = 0;
     qint64 sourceBytes = 0;     // bytes of the packed files
@@ -120,5 +130,12 @@ Result<BuildStats> writeImage(const BuildInput& input, OutputFormat format, cons
 Result<BuildStats> writeFolderImageFromArchive(SourcePlan& plan, const archive::GameListing& game, const BuildOptions& options,
                                                const QString& path, const CancellationToken& token,
                                                ProgressReporter* progress = nullptr, const Log& log = Log(QStringLiteral("pfs")));
+
+// Reads the first `written.length` bytes of the image back and compares them
+// with what the writer put there. False: the image on the drive is not the one
+// that was written (a failed verification, not an error). Full verification
+// compares the files' data; this covers the records in front of them, most of
+// which no reader looks at (times, unused block pointers, reserved fields).
+Result<bool> verifyWrittenMetadata(const QString& path, const WrittenMetadata& written, const CancellationToken& token);
 
 } // namespace fw::pfs

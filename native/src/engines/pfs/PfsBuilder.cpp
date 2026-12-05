@@ -17,10 +17,12 @@
 #include "engines/pfs/PfsIo.h"
 #include "engines/pfs/PfscCodec.h"
 
+#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 
+#include <algorithm>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -340,6 +342,49 @@ private:
 
 int effectiveThreads(int threads) { return std::max(1, std::min(threads, 256)); }
 
+// The digest of the image's first `end` bytes, which hold `pieces` (offset,
+// bytes; none overlap) and zeros everywhere else.
+WrittenMetadata digestOf(std::vector<std::pair<qint64, QByteArray>> pieces, qint64 end)
+{
+    std::sort(pieces.begin(), pieces.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    const QByteArray zeros(0x10000, '\0');
+    qint64 pos = 0;
+    const auto zerosUntil = [&](qint64 to) {
+        while (pos < to) {
+            const qint64 n = std::min<qint64>(zeros.size(), to - pos);
+            h.addData(QByteArrayView(zeros.constData(), qsizetype(n)));
+            pos += n;
+        }
+    };
+    for (const auto& [offset, bytes] : pieces) {
+        if (bytes.isEmpty() || offset < pos || offset + bytes.size() > end)
+            continue; // cannot happen with a valid layout; the read-back then fails, which is the safe side
+        zerosUntil(offset);
+        h.addData(bytes);
+        pos = offset + bytes.size();
+    }
+    zerosUntil(end);
+    return {end, h.result()};
+}
+
+// What a folder image holds in front of its first file, once every file is
+// placed (the header and the inode table are final then).
+WrittenMetadata folderMetadata(const FolderLayout& L)
+{
+    const qint64 bs = L.options.blockSize;
+    std::vector<std::pair<qint64, QByteArray>> pieces;
+    pieces.emplace_back(0, layoutHeader(L));
+    pieces.emplace_back(bs, inodeTableBytes(L.inodes, int(bs), L.inodeBlockCount));
+    pieces.emplace_back(L.inodes[size_t(L.superInode)].db[0] * bs, L.superBlob);
+    pieces.emplace_back(L.inodes[size_t(L.fptInode)].db[0] * bs, L.fptBlob);
+    if (L.collisionInode >= 0)
+        pieces.emplace_back(L.inodes[size_t(L.collisionInode)].db[0] * bs, L.collisionBlob);
+    for (const FolderLayout::Dir& d : L.dirs)
+        pieces.emplace_back(L.inodes[size_t(d.inode)].db[0] * bs, d.blob);
+    return digestOf(std::move(pieces), L.firstFileBlock * bs);
+}
+
 // Lazy build_pfs_stream_single_file.
 Status writeSingleFile(SeqSource& src, const QByteArray& name, const BuildOptions& o, const PfscParams& p,
                        ImageWriter& out, const CancellationToken& token, const BuildHooks& hooks, bool advanceRaw,
@@ -401,6 +446,7 @@ Status writeSingleFile(SeqSource& src, const QByteArray& name, const BuildOption
     const QByteArray meta = singleFileMetadata(L, nd);
     FW_TRY(out.writeAt(0, meta.constData(), meta.size()));
     FW_TRY(out.resize(nd * bs));
+    st.metadata = digestOf({{qint64(0), meta}}, base);
 
     st.files = 1;
     st.compressedFiles = r.compressed ? 1 : 0;
@@ -442,6 +488,7 @@ Status writeRawFolder(const SourcePlan& plan, const BuildOptions& o, ImageWriter
         off += got;
     }
     FW_TRY(out.resize(img.size()));
+    st.metadata = folderMetadata(L);
     st.files = qint64(plan.files.size());
     st.sourceBytes = plan.totalBytes;
     st.storedBytes = plan.totalBytes;
@@ -520,6 +567,7 @@ Status writeCompressedFolder(const SourcePlan& plan, const BuildOptions& o, Imag
     const QByteArray table = inodeTableBytes(L.inodes, int(bs), L.inodeBlockCount);
     FW_TRY(out.writeAt(bs, table.constData(), table.size()));
     FW_TRY(out.resize(cursor * bs));
+    st.metadata = folderMetadata(L);
     st.files = qint64(plan.files.size());
     st.sourceBytes = plan.totalBytes;
     st.imageBytes = cursor * bs;
@@ -617,6 +665,31 @@ Result<BuildStats> writeImage(const BuildInput& input, OutputFormat format, cons
     return finishStats(st, timer, log);
 }
 
+Result<bool> verifyWrittenMetadata(const QString& path, const WrittenMetadata& written, const CancellationToken& token)
+{
+    if (written.length <= 0 || written.sha256.isEmpty())
+        return Error(ErrorCode::Internal, QStringLiteral("The image's records were not noted when it was written."));
+    QFile in(toLongPath(path));
+    if (!in.open(QIODevice::ReadOnly))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not read %1 back.").arg(QFileInfo(path).fileName()), in.errorString());
+    if (in.size() < written.length)
+        return false;
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    QByteArray buf(qsizetype(std::min<qint64>(kCopyChunk, written.length)), Qt::Uninitialized);
+    qint64 left = written.length;
+    while (left > 0) {
+        if (!token.checkpoint())
+            return Error::cancelled();
+        const qint64 want = std::min<qint64>(buf.size(), left);
+        const qint64 got = in.read(buf.data(), want);
+        if (got != want)
+            return Error(ErrorCode::IoError, QStringLiteral("Could not read %1 back.").arg(QFileInfo(path).fileName()), in.errorString());
+        h.addData(QByteArrayView(buf.constData(), qsizetype(got)));
+        left -= got;
+    }
+    return h.result() == written.sha256;
+}
+
 Result<BuildStats> writeFolderImageFromArchive(SourcePlan& plan, const archive::GameListing& game, const BuildOptions& options,
                                                const QString& path, const CancellationToken& token, ProgressReporter* progress,
                                                const Log& log)
@@ -630,6 +703,7 @@ Result<BuildStats> writeFolderImageFromArchive(SourcePlan& plan, const archive::
     FW_TRY_ASSIGN(FolderLayout L, rawFolderLayout(plan, options.layout));
     const qint64 bs = options.layout.blockSize;
     const qint64 size = L.ndblock * bs;
+    st.metadata = folderMetadata(L);
 
     // Everything FolderImageSource holds except the archive's files, at the
     // same offsets; the rest of the image is zeros, as there.

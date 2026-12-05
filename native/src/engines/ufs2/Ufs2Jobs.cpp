@@ -127,11 +127,36 @@ Result<VerifyResult> compareWithTree(Ufs2Reader& reader, const SourceTree& tree,
     return v;
 }
 
+// Reads back what the writer put into `imagePath` apart from the files' data
+// (Ufs2Writer::verifyMetadata). A record that is not on the disk as it was
+// written is a failed verification: the image is not saved. It is part of the
+// structure check, so it runs with verification turned off too; it reads the
+// file system's records only.
+Result<VerifyResult> verifyWrittenRecords(const Ufs2Writer& writer, const QString& imagePath, JobContext& ctx)
+{
+    VerifyResult v;
+    FW_TRY_ASSIGN(const QStringList problems, writer.verifyMetadata(imagePath, ctx.token));
+    if (problems.isEmpty()) {
+        v.verification = Verification::Passed;
+        return v;
+    }
+    logProblems(ctx.log, problems, QStringLiteral("Read back"));
+    v.verification = Verification::Failed;
+    v.detail = QStringLiteral("The image does not read back from the drive as it was written: %1%2. The drive, its cable or "
+                              "the computer's memory may be faulty.")
+                   .arg(problems.mid(0, 3).join(QStringLiteral("; ")),
+                        problems.size() > 3 ? QStringLiteral("; and more") : QString());
+    return v;
+}
+
 // Opens `imagePath`, runs the structure check and, when `compare`, compares it
 // with `tree`. Damage is a failed verification, not a job error.
 // `structurePassed` (optional) is set once the structure check has passed.
+// `written` (optional) is the writer that has just written the image: its
+// records are read back as part of the structure check.
 Result<VerifyResult> verifyImage(const QString& imagePath, const SourceTree& tree, bool compare, CompareDepth depth,
-                                 JobContext& ctx, int checkPhase, int comparePhase, bool* structurePassed = nullptr)
+                                 JobContext& ctx, int checkPhase, int comparePhase, bool* structurePassed = nullptr,
+                                 const Ufs2Writer* written = nullptr)
 {
     VerifyResult v;
     FW_TRY_ASSIGN(const std::shared_ptr<Ufs2Reader> reader, openForVerify(imagePath, v));
@@ -156,6 +181,11 @@ Result<VerifyResult> verifyImage(const QString& imagePath, const SourceTree& tre
         return v;
     }
     ctx.log.info(check.summary());
+    if (written) {
+        FW_TRY_ASSIGN(const VerifyResult records, verifyWrittenRecords(*written, imagePath, ctx));
+        if (records.verification == Verification::Failed)
+            return records;
+    }
     ctx.progress->setDone(inodes); // the inodes in use include the reserved ones, which the check does not visit
     if (structurePassed)
         *structurePassed = true;
@@ -176,7 +206,7 @@ Result<VerifyResult> verifyImage(const QString& imagePath, const SourceTree& tre
 // check is a failed verification, as always. While the app is closing nothing
 // is kept: the cancel stands.
 Result<VerifyResult> afterCancelledVerification(const QString& imagePath, const SourceTree* edited, bool structurePassed,
-                                                JobContext& ctx, int phase)
+                                                JobContext& ctx, int phase, const Ufs2Writer* written = nullptr)
 {
     if (!ctx.token.keepFinishedWork())
         return Error::cancelled();
@@ -186,10 +216,10 @@ Result<VerifyResult> afterCancelledVerification(const QString& imagePath, const 
     if (!structurePassed && edited) {
         ctx.log.info(QStringLiteral("Verification was cancelled; checking the structure, names and sizes of the edited image before "
                                     "it is kept."));
-        FW_TRY_ASSIGN(v, verifyImage(imagePath, *edited, true, CompareDepth::Structure, rest, phase, phase));
+        FW_TRY_ASSIGN(v, verifyImage(imagePath, *edited, true, CompareDepth::Structure, rest, phase, phase, nullptr, written));
     } else if (!structurePassed) {
         ctx.log.info(QStringLiteral("Verification was cancelled; checking the image's structure before it is kept."));
-        FW_TRY_ASSIGN(v, verifyImage(imagePath, SourceTree(), false, CompareDepth::Structure, rest, phase, phase));
+        FW_TRY_ASSIGN(v, verifyImage(imagePath, SourceTree(), false, CompareDepth::Structure, rest, phase, phase, nullptr, written));
     } else if (edited) {
         // The structure check passed before the cancel: the names and sizes are left.
         ctx.log.info(QStringLiteral("Verification was cancelled; checking the names and sizes of the edited image before it is kept."));
@@ -365,10 +395,10 @@ public:
         const bool compare = verifyEnabled(ctx.settings);
         const CompareDepth depth = verifyDepth(ctx.settings);
         bool structurePassed = false;
-        auto checked = verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed);
+        auto checked = verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer);
         const bool cancelled = !checked.ok() && ctx.token.isCancelled() && !ctx.token.isShutdown();
         if (cancelled)
-            checked = afterCancelledVerification(part.partPath(), nullptr, structurePassed, ctx, 2);
+            checked = afterCancelledVerification(part.partPath(), nullptr, structurePassed, ctx, 2, &writer);
         FW_TRY_ASSIGN(VerifyResult v, std::move(checked));
         outcome.verification = v.verification;
         outcome.verificationDetail = v.detail;
@@ -775,10 +805,10 @@ public:
             ctx.log.info(QStringLiteral("Rebuilt image: %1 in %2").arg(formatBytes(ws.imageBytes), seconds(ws.elapsedMs)));
 
             bool structurePassed = false;
-            auto checked = verifyImage(part.partPath(), tree, true, depth, ctx, 2, 2, &structurePassed);
+            auto checked = verifyImage(part.partPath(), tree, true, depth, ctx, 2, 2, &structurePassed, &writer);
             const bool cancelled = !checked.ok() && ctx.token.isCancelled();
             if (cancelled)
-                checked = afterCancelledVerification(part.partPath(), &tree, structurePassed, ctx, 2);
+                checked = afterCancelledVerification(part.partPath(), &tree, structurePassed, ctx, 2, &writer);
             FW_TRY_ASSIGN(VerifyResult v, std::move(checked));
             outcome.verification = v.verification;
             outcome.verificationDetail = v.detail;

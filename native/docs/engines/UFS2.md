@@ -172,6 +172,34 @@ the image holds.
 
 It accepts the NetBSD `makefs` image in the tests and UFS2Tool's own images.
 
+### Read-back of what was written (builds and edits, 5.3.1)
+
+The check and the comparison look at what a reader uses. An image also holds
+fields nobody reads back: inode times, `di_gen`, `di_blksize`, `fs_id`,
+`fs_qbmask`/`fs_qfmask`, `fs_maxfilesize`, the recovery block, unused bytes of
+the tables. A sweep that changed one byte at a time showed about half of the
+non-zero bytes outside file data in such fields: damaged there, the image
+still passed full verification.
+
+So a build and an edit read back **every region the writer wrote apart from
+file data** (recovery block, superblock and its copies, CG headers, inode
+tables, summary, directory blocks, indirect blocks) and compare it byte for
+byte with what the plan produces (`Ufs2Writer::verifyMetadata`; the writer
+and the read-back take the bytes from the same `MetadataSource`). It runs
+right after the structure check, so with verification turned off too, and
+again after a cancelled verification. A difference is a failed verification:
+"The image does not read back from the drive as it was written: the inode
+table of cylinder group 0 reads back different … (byte N of the image)", and
+nothing is saved. File data is covered by the full comparison as before.
+
+The standalone `image.ffpkg.verify` has no writer to compare with and stays
+as it was: structure check plus comparison. Test:
+`tst_writer_edges::damagedWhileBuildingIsNeverSaved` (the image is damaged
+between its last write and the verification, at 250 non-zero and 80 zero
+places outside file data and in every file: no damaged image may be saved),
+`damageIsCaught` (the same against the Verify job, with the share it lets
+through measured and capped).
+
 ## Jobs
 
 | Kind | Parameters | Phases | Notes |

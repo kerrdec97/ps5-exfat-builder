@@ -353,26 +353,53 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
 
     // ---- Verifying ----
     const auto depth = verifyDepthFrom(ctx.settings);
+    VerifyExpectation ex;
+    ex.format = fmt;
+    if (isFolder) {
+        ex.kind = VerifyExpectation::Kind::Folder;
+        ex.plan = &in.plan;
+    } else {
+        ex.kind = VerifyExpectation::Kind::File;
+        ex.file = m_source;
+        ex.fileName = in.fileName;
+    }
+    if (depth && pr) {
+        auto work = verifyWorkBytes(part.partPath(), ex, *depth);
+        pr->beginPhase(2, work.ok() ? *work : 0);
+    }
+    // The header, the inode table, the path table and the folders are read
+    // back from the drive and compared with what was written, whatever the
+    // verification setting: a few megabytes, and nothing else looks at most of
+    // those bytes (times, unused block pointers, reserved fields). A cancel
+    // does not skip it: an image that is kept unverified has at least this.
+    bool cancelledEarly = false;
+    {
+        auto same = verifyWrittenMetadata(part.partPath(), st.metadata, ctx.token);
+        if (!same.ok() && ctx.token.isCancelled()) {
+            if (!ctx.token.keepFinishedWork())
+                return Error::cancelled();
+            cancelledEarly = true;
+            same = verifyWrittenMetadata(part.partPath(), st.metadata, ctx.token.untilShutdown());
+        }
+        if (!same.ok())
+            return same.takeError();
+        if (!*same) {
+            outcome.verification = Verification::Failed;
+            outcome.verificationDetail = QStringLiteral("The image does not read back from the drive as it was written (its header, "
+                                                        "inode table or folders differ). The drive, its cable or the computer's "
+                                                        "memory may be faulty.");
+            ctx.log.error(QStringLiteral("Verification failed: %1").arg(outcome.verificationDetail));
+            outcome.summary = QStringLiteral("Verification failed; the image was removed.");
+            return outcome; // the .part is removed; nothing keeps the final name
+        }
+    }
     if (!depth) {
         outcome.verification = Verification::Skipped;
         outcome.verificationDetail = QStringLiteral("Checking PFS images is off in Settings > Verification.");
         outcome.warnings << outcome.verificationDetail;
     } else {
-        VerifyExpectation ex;
-        ex.format = fmt;
-        if (isFolder) {
-            ex.kind = VerifyExpectation::Kind::Folder;
-            ex.plan = &in.plan;
-        } else {
-            ex.kind = VerifyExpectation::Kind::File;
-            ex.file = m_source;
-            ex.fileName = in.fileName;
-        }
-        if (pr) {
-            auto work = verifyWorkBytes(part.partPath(), ex, *depth);
-            pr->beginPhase(2, work.ok() ? *work : 0);
-        }
-        auto vr = verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr));
+        auto vr = cancelledEarly ? Result<VerifyReport>(Error::cancelled())
+                                 : verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr));
         if (!vr.ok() && ctx.token.isShutdown())
             return vr.takeError(); // the app closes: the image is discarded, the job comes back as interrupted
         if (!vr.ok() && ctx.token.isCancelled()) {

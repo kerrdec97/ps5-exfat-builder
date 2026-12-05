@@ -31,3 +31,10 @@ if(TARGET tst_archive_stream_more)
     target_link_libraries(tst_archive_stream_more PRIVATE fw_libarchive_write)
     target_compile_definitions(tst_archive_stream_more PRIVATE FW_LIBARCHIVE_TEST_DATA="${FW_LIBARCHIVE_TEST_DATA}")
 endif()
+
+# tst_writer_edges makes a 7z of its boundary game with libarchive's writer
+# and runs some hundred small builds in its damage sweeps.
+if(TARGET tst_writer_edges)
+    target_link_libraries(tst_writer_edges PRIVATE fw_libarchive_write)
+    set_tests_properties(tst_writer_edges PROPERTIES TIMEOUT 1800 RESOURCE_LOCK fw_heavy_disk LABELS heavy)
+endif()
