@@ -1476,6 +1476,75 @@ private slots:
         QVERIFY(!cands[2].supported);
     }
 
+    // The Verify job judges img_verify's messages as a build does: the ones
+    // every package built from a dump gets (and the VRR rule for store
+    // submissions) are no failure, anything else is, and the result names
+    // that problem, not the first fake-signed executables.
+    void verifyJobSortsImgVerifyMessages()
+    {
+        const QString game = dir(QStringLiteral("vjs/game"));
+        const QString out = m_root.filePath(QStringLiteral("vjs/out"));
+        QVERIFY(makeSimpleDump(game));
+        auto build = buildJob(game, out);
+        QVERIFY(run(build).result.ok());
+        const QString pkg = QDir(out).filePath(kStem + QStringLiteral(".pkg"));
+        FpkgVerifyJob verify(requestFrom<VerifyRequest>({{QStringLiteral("package"), pkg}}));
+        const auto hasWarning = [](const JobOutcome& o, const QString& text) {
+            return std::any_of(o.warnings.begin(), o.warnings.end(), [&](const QString& w) { return w.contains(text); });
+        };
+        {
+            // SDK version 0 in the package: the three usual messages, and the warning a build gives.
+            EnvVar mode("FAKE_PUBCMD_VERIFY", "dump");
+            auto v = run(verify);
+            QVERIFY(v.result.ok());
+            QCOMPARE(v.result->verification, Verification::Passed);
+            QVERIFY2(v.result->verificationDetail.contains(QStringLiteral("found nothing beyond the 3 messages")),
+                     qPrintable(v.result->verificationDetail));
+            QVERIFY(v.result->summary.endsWith(QStringLiteral(" verified")));
+            QVERIFY(hasWarning(*v.result, QStringLiteral("SDK version 0")));
+        }
+        {
+            // A real SDK version: the two SDK messages are the problem, and the detail says so.
+            EnvVar mode("FAKE_PUBCMD_VERIFY", "dump");
+            EnvVar sdk("FAKE_PUBCMD_VERIFY_SDK", "6.00.00.00-00.00.00.0.0.");
+            auto v = run(verify);
+            QVERIFY(v.result.ok());
+            QCOMPARE(v.result->verification, Verification::Failed);
+            QVERIFY2(v.result->verificationDetail.contains(QStringLiteral("SDK version must be")), qPrintable(v.result->verificationDetail));
+            QVERIFY2(!v.result->verificationDetail.contains(QStringLiteral("Format of the SELF file")),
+                     qPrintable(v.result->verificationDetail));
+            QVERIFY2(v.result->verificationDetail.contains(QStringLiteral("It also reported the 1 message")),
+                     qPrintable(v.result->verificationDetail));
+            QVERIFY(!hasWarning(*v.result, QStringLiteral("SDK version 0")));
+        }
+        {
+            EnvVar mode("FAKE_PUBCMD_VERIFY", "dumpvrr");
+            auto v = run(verify);
+            QVERIFY(v.result.ok());
+            QCOMPARE(v.result->verification, Verification::Passed);
+            QVERIFY2(v.result->verificationDetail.contains(QStringLiteral("rule for store submissions")),
+                     qPrintable(v.result->verificationDetail));
+            QVERIFY(v.result->warnings.isEmpty());
+        }
+        {
+            EnvVar mode("FAKE_PUBCMD_VERIFY", "dumpvrrbad");
+            auto v = run(verify);
+            QVERIFY(v.result.ok());
+            QCOMPARE(v.result->verification, Verification::Failed);
+            QVERIFY2(v.result->verificationDetail.contains(QStringLiteral("pic1.png")), qPrintable(v.result->verificationDetail));
+            QVERIFY2(!v.result->verificationDetail.contains(QStringLiteral("eboot.bin")), qPrintable(v.result->verificationDetail));
+            QVERIFY(v.result->summary.endsWith(QStringLiteral(" failed verification")));
+        }
+        {
+            EnvVar mode("FAKE_PUBCMD_VERIFY", "softfail");
+            auto v = run(verify);
+            QVERIFY(v.result.ok());
+            QCOMPARE(v.result->verification, Verification::Failed);
+            QVERIFY2(v.result->verificationDetail.contains(QStringLiteral("Integrity check failed")),
+                     qPrintable(v.result->verificationDetail));
+        }
+    }
+
     void verifyAndExtractJobs()
     {
         const QString game = dir(QStringLiteral("vx/game"));

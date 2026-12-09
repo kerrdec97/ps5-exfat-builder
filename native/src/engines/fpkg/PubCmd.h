@@ -76,6 +76,10 @@ struct ImgVerifyFindings {
     int vrrFirmwareRule = 0;
 };
 ImgVerifyFindings sortImgVerifyErrors(const QStringList& errors, bool sdkFieldsExpected = true);
+// What is not a problem, as a phrase for a result text: "the 64 messages
+// every package built from a dump gets (fake-signed executables)", with "and
+// one rule for store submissions (…)" for the VRR rule, which it explains.
+QString usualImgVerifyMessages(const ImgVerifyFindings& found, bool sdkFieldsExpected);
 
 class PubCmdOutputParser {
 public:

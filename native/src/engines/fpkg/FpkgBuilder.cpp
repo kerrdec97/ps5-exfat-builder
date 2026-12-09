@@ -1775,28 +1775,12 @@ Result<JobOutcome> packAndFinish(PackJob& j)
                 : QStringLiteral("Header checked; img_verify passed (format).");
             log.info(QStringLiteral("img_verify passed."));
         } else {
-            const QString kinds = sdkZero ? QStringLiteral("fake-signed executables, SDK version fields")
-                                          : QStringLiteral("fake-signed executables");
-            QString usual = found.expected == 1
-                ? QStringLiteral("1 message every package built from a dump gets (%1)").arg(kinds)
-                : QStringLiteral("%1 messages every package built from a dump gets (%2)").arg(found.expected).arg(kinds);
-            // "Required System Software version < 05.00 (VRR flag
-            // requirement)": param.json has the VRR flag and requires a
-            // firmware below 5.00, as a backported dump does. It is a rule for
-            // store submissions and says nothing about the package's bytes,
-            // so it is explained, not reported as a problem.
-            const bool vrrRule = found.vrrFirmwareRule > 0;
-            const QString vrrText = QStringLiteral("one rule for store submissions (the game has the VRR flag, which Sony "
-                                                   "allows only with required firmware 5.00 or later; this package requires "
-                                                   "an earlier one, which is usual for a backported dump). The rule says "
-                                                   "nothing about the package's content");
-            if (vrrRule)
-                usual = found.expected > 0 ? QStringLiteral("%1 and %2").arg(usual, vrrText) : vrrText;
+            const QString usual = usualImgVerifyMessages(found, sdkZero);
             if (vr.ok() && !vr->crashed && !vr->errors.isEmpty() && found.problems.isEmpty()) {
                 j.outcome.verificationDetail = s.postVerify == PostVerify::ToolFull
-                    ? QStringLiteral("Header checked; img_verify (format and integrity) found nothing beyond the %1.").arg(usual)
-                    : QStringLiteral("Header checked; img_verify (format) found nothing beyond the %1.").arg(usual);
-                log.info(QStringLiteral("img_verify: only the %1.").arg(usual));
+                    ? QStringLiteral("Header checked; img_verify (format and integrity) found nothing beyond %1.").arg(usual)
+                    : QStringLiteral("Header checked; img_verify (format) found nothing beyond %1.").arg(usual);
+                log.info(QStringLiteral("img_verify: only %1.").arg(usual));
             } else {
                 QString why;
                 if (!found.problems.isEmpty()) {
@@ -1810,9 +1794,7 @@ Result<JobOutcome> packAndFinish(PackJob& j)
                 }
                 j.outcome.verification = Verification::Inconclusive;
                 j.outcome.verificationDetail = QStringLiteral("The header check passed, but img_verify reported a problem: %1").arg(why);
-                if (found.expected > 0)
-                    j.outcome.verificationDetail += QStringLiteral(" It also reported the %1.").arg(usual);
-                else if (vrrRule)
+                if (found.expected > 0 || found.vrrFirmwareRule > 0)
                     j.outcome.verificationDetail += QStringLiteral(" It also reported %1.").arg(usual);
                 j.outcome.warnings << QStringLiteral("img_verify reported a problem (%1). The package was kept; check it before "
                                                      "use.").arg(why);
@@ -2663,6 +2645,15 @@ Result<JobOutcome> runVerify(const VerifyRequest& req, const FpkgSettings& s, Jo
     ro.environment = publisherEnv(QDir(ctx.tempDir).filePath(QStringLiteral("verify-tmp")), aliases, ctx.log);
     ro.withBar = false;
     ro.onLine = [&ctx](const ToolLine& l) { logToolLine(ctx.log, l); };
+    // The SDK version the package carries, as in a build ("param.json: SDK
+    // Version = …", with or without an [Info] prefix).
+    QString packagedSdk;
+    ro.onAnyLine = [&](const QString& raw) {
+        static const QLatin1String marker("param.json: SDK Version = ");
+        const qsizetype at = raw.indexOf(marker);
+        if (at >= 0)
+            packagedSdk = raw.mid(at + marker.size()).trimmed();
+    };
     applyJobLimits(ro, s, ctx);
     auto r = runPubTool(ro, ctx.token);
     if (!r.ok())
@@ -2670,9 +2661,44 @@ Result<JobOutcome> runVerify(const VerifyRequest& req, const FpkgSettings& s, Jo
     if (r->cancelled || !ctx.token.checkpoint())
         return Error::cancelled();
     o.outputs << QFileInfo(target).absoluteFilePath();
-    if (r->ok()) {
+    // A package built from a dump never passes img_verify cleanly (see the
+    // build above): only what is left after the messages every such package
+    // gets, and the VRR rule for store submissions, fails the check.
+    const QString checks = req.integrity ? QStringLiteral("format and integrity") : QStringLiteral("format");
+    const bool sdkZero = packagedSdk.isEmpty() || packagedSdk.startsWith(QLatin1String("0.00."));
+    const ImgVerifyFindings found = !r->crashed && !r->errors.isEmpty() ? sortImgVerifyErrors(r->errors, sdkZero)
+                                                                        : ImgVerifyFindings{};
+    const bool onlyUsual = !r->crashed && !r->errors.isEmpty() && found.problems.isEmpty();
+    if (onlyUsual) {
+        const QString usual = usualImgVerifyMessages(found, sdkZero);
         o.verification = hc.ok ? Verification::Passed : Verification::Inconclusive;
-        o.verificationDetail = hc.ok ? QStringLiteral("Header checked; img_verify passed (%1).").arg(req.integrity ? QStringLiteral("format and integrity") : QStringLiteral("format"))
+        o.verificationDetail = hc.ok
+            ? QStringLiteral("Header checked; img_verify (%1) found nothing beyond %2.").arg(checks, usual)
+            : QStringLiteral("img_verify (%1) found nothing beyond %2. The header check found: %3").arg(checks, usual, hc.summary());
+        o.summary = QStringLiteral("%1 verified").arg(QFileInfo(target).fileName());
+        ctx.log.info(QStringLiteral("img_verify: only %1.").arg(usual));
+        if (packagedSdk.startsWith(QLatin1String("0.00."))) {
+            o.warnings << sdkVersionZeroWarning();
+            ctx.log.warn(sdkVersionZeroWarning());
+        }
+    } else if (!found.problems.isEmpty()) {
+        // The problems, not the first fake-signed executables of the list.
+        QStringList why = found.problems.mid(0, 3);
+        if (found.problems.size() > 3)
+            why << QStringLiteral("(and %1 more in the log)").arg(found.problems.size() - 3);
+        why << explainToolErrors(found.problems);
+        for (const QString& problem : found.problems)
+            ctx.log.warn(QStringLiteral("img_verify: %1").arg(problem));
+        o.verification = Verification::Failed;
+        o.verificationDetail = QStringLiteral("img_verify: %1").arg(why.join(QLatin1Char(' ')));
+        if (found.expected > 0 || found.vrrFirmwareRule > 0)
+            o.verificationDetail += QStringLiteral(" It also reported %1.").arg(usualImgVerifyMessages(found, sdkZero));
+        if (!hc.ok)
+            o.verificationDetail += QStringLiteral(" Header: %1.").arg(hc.summary());
+        o.summary = QStringLiteral("%1 failed verification").arg(QFileInfo(target).fileName());
+    } else if (r->ok()) {
+        o.verification = hc.ok ? Verification::Passed : Verification::Inconclusive;
+        o.verificationDetail = hc.ok ? QStringLiteral("Header checked; img_verify passed (%1).").arg(checks)
                                      : QStringLiteral("img_verify passed, but the header check found: %1").arg(hc.summary());
         o.summary = QStringLiteral("%1 verified").arg(QFileInfo(target).fileName());
     } else {

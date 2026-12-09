@@ -196,7 +196,8 @@ installs over exactly the base package it was built against.
   messages every such package gets and warns only about the others. A
   backported game that kept its VRR flag adds "Required System Software
   version < 05.00 (VRR flag requirement)": a submission rule too, explained
-  in the job's result and not a fault in the package.
+  in the job's result and not a fault in the package. Verifying a package
+  later (Image tools) judges the messages the same way.
 * Left out of every package, and listed in the log: files the tools generate
   themselves (`param.sfo`, PlayGo tables, `sce_sys\about`, `.dds` …), image
   and package files in the game's top folder, dump helper libraries, and

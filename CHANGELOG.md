@@ -16,6 +16,15 @@ minds the flag is untested. `engines/fpkg/PubCmd.*`, `FpkgBuilder.cpp`;
 tests `tst_fpkg_rules` (`imgVerifyVrrFirmwareRuleIsNoProblem`) and
 `tst_fpkg_build` (`verifyVrrFirmwareRuleIsExplained`).
 
+Fixed: verifying an FPKG package on its own (the `fpkg.verify` job) reported
+every package built from a dump as failed, because `img_verify` always
+complains about fake-signed executables there, and named the first three of
+those as the reason. The job now sorts the messages as a build does: the
+ones every dump package gets (and the VRR rule above) are no failure, with
+the SDK version 0 warning when the package carries 0; anything else fails
+the check and the result names that problem. Test
+`verifyJobSortsImgVerifyMessages`.
+
 ## [5.3.1] - 2026-12-05
 
 A correctness and polish release with three small additions: no new formats,

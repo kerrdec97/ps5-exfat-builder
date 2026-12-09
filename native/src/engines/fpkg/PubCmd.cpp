@@ -146,6 +146,23 @@ ImgVerifyFindings sortImgVerifyErrors(const QStringList& errors, bool sdkFieldsE
     return f;
 }
 
+QString usualImgVerifyMessages(const ImgVerifyFindings& found, bool sdkFieldsExpected)
+{
+    const QString kinds = sdkFieldsExpected ? QStringLiteral("fake-signed executables, SDK version fields")
+                                            : QStringLiteral("fake-signed executables");
+    const QString usual = found.expected == 1
+        ? QStringLiteral("the 1 message every package built from a dump gets (%1)").arg(kinds)
+        : QStringLiteral("the %1 messages every package built from a dump gets (%2)").arg(found.expected).arg(kinds);
+    if (found.vrrFirmwareRule <= 0)
+        return usual;
+    // "Required System Software version < 05.00 (VRR flag requirement)":
+    // param.json has the VRR flag and requires a firmware below 5.00.
+    const QString vrr = QStringLiteral("one rule for store submissions (the game has the VRR flag, which Sony allows only "
+                                       "with required firmware 5.00 or later; this package requires an earlier one, which "
+                                       "is usual for a backported dump). The rule says nothing about the package's content");
+    return found.expected > 0 ? QStringLiteral("%1 and %2").arg(usual, vrr) : vrr;
+}
+
 QStringList explainToolErrors(const QStringList& errors)
 {
     struct Known {
