@@ -1777,9 +1777,21 @@ Result<JobOutcome> packAndFinish(PackJob& j)
         } else {
             const QString kinds = sdkZero ? QStringLiteral("fake-signed executables, SDK version fields")
                                           : QStringLiteral("fake-signed executables");
-            const QString usual = found.expected == 1
+            QString usual = found.expected == 1
                 ? QStringLiteral("1 message every package built from a dump gets (%1)").arg(kinds)
                 : QStringLiteral("%1 messages every package built from a dump gets (%2)").arg(found.expected).arg(kinds);
+            // "Required System Software version < 05.00 (VRR flag
+            // requirement)": param.json has the VRR flag and requires a
+            // firmware below 5.00, as a backported dump does. It is a rule for
+            // store submissions and says nothing about the package's bytes,
+            // so it is explained, not reported as a problem.
+            const bool vrrRule = found.vrrFirmwareRule > 0;
+            const QString vrrText = QStringLiteral("one rule for store submissions (the game has the VRR flag, which Sony "
+                                                   "allows only with required firmware 5.00 or later; this package requires "
+                                                   "an earlier one, which is usual for a backported dump). The rule says "
+                                                   "nothing about the package's content");
+            if (vrrRule)
+                usual = found.expected > 0 ? QStringLiteral("%1 and %2").arg(usual, vrrText) : vrrText;
             if (vr.ok() && !vr->crashed && !vr->errors.isEmpty() && found.problems.isEmpty()) {
                 j.outcome.verificationDetail = s.postVerify == PostVerify::ToolFull
                     ? QStringLiteral("Header checked; img_verify (format and integrity) found nothing beyond the %1.").arg(usual)
@@ -1800,6 +1812,8 @@ Result<JobOutcome> packAndFinish(PackJob& j)
                 j.outcome.verificationDetail = QStringLiteral("The header check passed, but img_verify reported a problem: %1").arg(why);
                 if (found.expected > 0)
                     j.outcome.verificationDetail += QStringLiteral(" It also reported the %1.").arg(usual);
+                else if (vrrRule)
+                    j.outcome.verificationDetail += QStringLiteral(" It also reported %1.").arg(usual);
                 j.outcome.warnings << QStringLiteral("img_verify reported a problem (%1). The package was kept; check it before "
                                                      "use.").arg(why);
                 log.warn(j.outcome.verificationDetail);

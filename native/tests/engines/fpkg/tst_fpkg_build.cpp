@@ -499,6 +499,48 @@ private slots:
         }
     }
 
+    // A backported dump that kept its VRR flag: img_verify adds a rule for
+    // store submissions ("Required System Software version < 05.00 (VRR flag
+    // requirement)") to the usual messages. That is not a problem with the
+    // package: the build is verified, says what the message means and warns
+    // about nothing. A real problem beside it is still one.
+    void verifyVrrFirmwareRuleIsExplained()
+    {
+        const QString game = dir(QStringLiteral("vvrr/game"));
+        QVERIFY(makeSimpleDump(game));
+        const auto hasWarning = [](const JobOutcome& o, const QString& text) {
+            return std::any_of(o.warnings.begin(), o.warnings.end(), [&](const QString& w) { return w.contains(text); });
+        };
+        {
+            EnvVar mode("FAKE_PUBCMD_VERIFY", "dumpvrr");
+            auto job = buildJob(game, m_root.filePath(QStringLiteral("vvrr/out")));
+            auto rr = run(job);
+            QVERIFY2(rr.result.ok(), qPrintable(rr.result.ok() ? QString() : rr.result.error().toLogString()));
+            QCOMPARE(rr.result->verification, Verification::Passed);
+            QVERIFY2(rr.result->verificationDetail.contains(QStringLiteral("found nothing beyond the 2 messages")),
+                     qPrintable(rr.result->verificationDetail));
+            QVERIFY2(rr.result->verificationDetail.contains(QStringLiteral("VRR")), qPrintable(rr.result->verificationDetail));
+            QVERIFY2(!hasWarning(*rr.result, QStringLiteral("img_verify")), qPrintable(rr.result->warnings.join(QLatin1Char('|'))));
+            QVERIFY2(!hasWarning(*rr.result, QStringLiteral("VRR")), qPrintable(rr.result->warnings.join(QLatin1Char('|'))));
+            // The result says in plain words what the message means.
+            QVERIFY2(rr.result->verificationDetail.contains(QStringLiteral("rule for store submissions")),
+                     qPrintable(rr.result->verificationDetail));
+            QVERIFY2(rr.result->verificationDetail.contains(QStringLiteral("firmware 5.00")), qPrintable(rr.result->verificationDetail));
+        }
+        {
+            EnvVar mode("FAKE_PUBCMD_VERIFY", "dumpvrrbad");
+            auto job = buildJob(game, m_root.filePath(QStringLiteral("vvrr/outbad")));
+            auto rr = run(job);
+            QVERIFY2(rr.result.ok(), qPrintable(rr.result.ok() ? QString() : rr.result.error().toLogString()));
+            QCOMPARE(rr.result->verification, Verification::Inconclusive);
+            QVERIFY2(rr.result->verificationDetail.contains(QStringLiteral("pic1.png")), qPrintable(rr.result->verificationDetail));
+            QVERIFY2(!rr.result->verificationDetail.contains(QStringLiteral("problem: Required System Software version < 05.00")),
+                     qPrintable(rr.result->verificationDetail));
+            QVERIFY(hasWarning(*rr.result, QStringLiteral("pic1.png")));
+            QVERIFY2(!hasWarning(*rr.result, QStringLiteral("VRR flag requirement")), qPrintable(rr.result->warnings.join(QLatin1Char('|'))));
+        }
+    }
+
     // "Overwrite" deletes the old package only after img_verify passed; when it
     // does not, the old one is back under its name and the new one is kept.
     void overwriteKeepsTheOldPackageUntilVerified()

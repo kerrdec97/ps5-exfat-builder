@@ -63,9 +63,17 @@ QStringList explainToolErrors(const QStringList& errors);
 // `sdkFieldsExpected` false: the package carries a real SDK version (a fix15
 // toolkit keeps it), so the two SDK version messages are real problems too
 // (sdkVersion does not match eboot.bin, or the required version is below it).
+//
+// One message is a rule for store submissions and says nothing about the
+// package's bytes: "Required System Software version < 05.00 (VRR flag
+// requirement)". param.json has the VRR flag and requires a firmware below
+// 5.00: a backported dump, or a required firmware the app lowered to the
+// firmware of the game's SDK (`fpkg.lowerRequiredFirmware`). It is counted in
+// `vrrFirmwareRule`, in neither of the other two, whatever the SDK version.
 struct ImgVerifyFindings {
     QStringList problems;
     int expected = 0;
+    int vrrFirmwareRule = 0;
 };
 ImgVerifyFindings sortImgVerifyErrors(const QStringList& errors, bool sdkFieldsExpected = true);
 

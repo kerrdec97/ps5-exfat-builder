@@ -2,7 +2,21 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
-## [5.3.1] - unreleased
+## [Unreleased]
+
+Fixed: an FPKG build of a backported game that kept its VRR flag ended as
+"img_verify reported a problem … check it before use". `img_verify` says
+"Required System Software version < 05.00 (VRR flag requirement)" for it: a
+rule for store submissions (`param.json` has the VRR flag and requires a
+firmware below 5.00), not a fault in the package. The message is now counted
+on its own, the build stays verified, and the result says in plain words
+what it means. Any other message is still reported. Found in a user's 5.3.1
+log (Marvel's Spider-Man: Miles Morales, 8 December 2026). Whether a console
+minds the flag is untested. `engines/fpkg/PubCmd.*`, `FpkgBuilder.cpp`;
+tests `tst_fpkg_rules` (`imgVerifyVrrFirmwareRuleIsNoProblem`) and
+`tst_fpkg_build` (`verifyVrrFirmwareRuleIsExplained`).
+
+## [5.3.1] - 2026-12-05
 
 A correctness and polish release with three small additions: no new formats,
 no change to the bytes of any image the app builds (the golden and reference

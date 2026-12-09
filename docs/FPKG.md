@@ -191,6 +191,12 @@ installs over exactly the base package it was built against.
   the job is marked with a warning; when you cancel `img_verify`, the package
   is kept and marked as not verified. Backport packages must pass the
   integrity check, or nothing is published.
+  `img_verify` was made for store submissions, so the red "Result : ERROR"
+  at its end is normal for a package built from a dump: the app counts the
+  messages every such package gets and warns only about the others. A
+  backported game that kept its VRR flag adds "Required System Software
+  version < 05.00 (VRR flag requirement)": a submission rule too, explained
+  in the job's result and not a fault in the package.
 * Left out of every package, and listed in the log: files the tools generate
   themselves (`param.sfo`, PlayGo tables, `sce_sys\about`, `.dds` …), image
   and package files in the game's top folder, dump helper libraries, and

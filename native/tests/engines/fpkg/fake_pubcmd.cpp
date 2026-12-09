@@ -33,7 +33,10 @@
 // FAKE_PUBCMD_VERIFY=fail|softfail ([Error], exit 0)|dump (a package built
 //   from a dump: "param.json: SDK Version = <FAKE_PUBCMD_VERIFY_SDK, default
 //   0.00.00.00-00.00.00.0.0.>" without a prefix, then the SELF and SDK version
-//   errors, exit 0)|slow (writes FAKE_PUBCMD_VERIFY_STARTED's file, if named,
+//   errors, exit 0)|dumpvrr (a backported dump that kept its VRR flag: SDK
+//   version 1.00, two fake-signed executables and "Required System Software
+//   version < 05.00 (VRR flag requirement)", exit 0)|dumpvrrbad (the same with
+//   a missing mandatory file)|slow (writes FAKE_PUBCMD_VERIFY_STARTED's file, if named,
 //   then idles for 10 s before it passes)|slowfail (the same after an
 //   "[Error] Integrity check failed" line); with FAKE_PUBCMD_VERIFY_ONLY=<text>
 //   slow and slowfail apply only to a package whose path contains <text>, and
@@ -722,6 +725,17 @@ int imgVerify(const std::vector<std::string>& args)
         out("[Error] SDK version must be 6.00.00.00-00.00.00.0.0." + nl());
         out("[Error] Required System Software version < Required SDK version." + nl());
         out("Number of Error(s) : 3" + nl());
+        return 0;
+    }
+    if (env("FAKE_PUBCMD_VERIFY") == "dumpvrr" || env("FAKE_PUBCMD_VERIFY") == "dumpvrrbad") {
+        out("param.json: SDK Version = 1.00.00.00-00.00.00.0.0." + nl());
+        out("[Error] Format of the SELF file is not valid. (eboot.bin, library version (lower/upper limit) is not consistent)" + nl());
+        out("[Error] Format of the SELF file is not valid. (libSceAgc.sprx, sceversion format)" + nl());
+        if (env("FAKE_PUBCMD_VERIFY") == "dumpvrrbad")
+            out("[Error] The following file is mandatory, but not found. (pic1.png)" + nl());
+        out("[Error] Required System Software version < 05.00 (VRR flag requirement)." + nl());
+        out("[Error] Number of Error(s) : 3" + nl());
+        out("[Error] Result : ERROR" + nl());
         return 0;
     }
     const std::string only = env("FAKE_PUBCMD_VERIFY_ONLY");

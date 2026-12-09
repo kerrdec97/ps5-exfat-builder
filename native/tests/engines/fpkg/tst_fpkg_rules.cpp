@@ -399,6 +399,40 @@ private slots:
         QCOMPARE(c.expected, 3);
     }
 
+    // A backported dump keeps its VRR flag and requires firmware 1.00:
+    // img_verify then reports a rule for store submissions. It is no problem
+    // with the package, with or without a real SDK version in it (the lines
+    // of a 5.3.1 log, 8 December 2026).
+    void imgVerifyVrrFirmwareRuleIsNoProblem()
+    {
+        const QStringList lines = {
+            QStringLiteral("Format of the SELF file is not valid. (eboot.bin, library version (lower/upper limit) is not consistent)"),
+            QStringLiteral("Format of the SELF file is not valid. (libSceAgc.sprx, sceversion format)"),
+            QStringLiteral("Format of the SELF file is not valid. (libSceAppContent.sprx, SDK version is not consistent (expected:4.00.00.00-00.00.00.0.0, actual:2.00.00.00-00.00.00.0.0))"),
+            QStringLiteral("Required System Software version < 05.00 (VRR flag requirement)."),
+            QStringLiteral("Number of Error(s) : 65"),
+            QStringLiteral("Number of Warning(s) : 5"),
+            QStringLiteral("Result : ERROR"),
+            QStringLiteral("2026-12-08 18:44:27 Verify Process finished with error(s)."),
+        };
+        for (const bool sdkFieldsExpected : {false, true}) {
+            const ImgVerifyFindings f = sortImgVerifyErrors(lines, sdkFieldsExpected);
+            QVERIFY2(f.problems.isEmpty(), qPrintable(f.problems.join(QLatin1Char('|'))));
+            QCOMPARE(f.expected, 3);
+            QCOMPARE(f.vrrFirmwareRule, 1);
+        }
+        // The other message about the required firmware is not touched by this.
+        const ImgVerifyFindings other = sortImgVerifyErrors({QStringLiteral("Required System Software version < Required SDK version.")}, false);
+        QCOMPARE(other.problems.size(), 1);
+        QCOMPARE(other.vrrFirmwareRule, 0);
+        // A real problem beside the rule is still reported.
+        QStringList more = lines;
+        more << QStringLiteral("The following file is mandatory, but not found. (pic1.png)");
+        const ImgVerifyFindings both = sortImgVerifyErrors(more, false);
+        QCOMPARE(both.problems, QStringList{QStringLiteral("The following file is mandatory, but not found. (pic1.png)")});
+        QCOMPARE(both.vrrFirmwareRule, 1);
+    }
+
     // ---- dump rules and scanner -----------------------------------------------------------
     void exclusionRules()
     {

@@ -130,6 +130,11 @@ ImgVerifyFindings sortImgVerifyErrors(const QStringList& errors, bool sdkFieldsE
             skip = skip || e.startsWith(QLatin1String(s), Qt::CaseInsensitive);
         if (skip)
             continue;
+        // A rule for store submissions, not a fault in the package (PubCmd.h).
+        if (e.contains(QLatin1String("VRR flag requirement"), Qt::CaseInsensitive)) {
+            ++f.vrrFirmwareRule;
+            continue;
+        }
         bool known = false;
         for (int i = 0; i < knownCount; ++i)
             known = known || e.contains(QLatin1String(expected[i]), Qt::CaseInsensitive);
