@@ -2,7 +2,10 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
-## [Unreleased]
+## [5.3.2] - 2026-12-11
+
+A fix release for FPKG verification: two false alarms from `img_verify`.
+No change to the bytes of any package or image the app builds.
 
 Fixed: an FPKG build of a backported game that kept its VRR flag ended as
 "img_verify reported a problem … check it before use". `img_verify` says

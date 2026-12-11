@@ -1,6 +1,6 @@
-# exFAT Image Builder 5.3.1 · release notes
+# exFAT Image Builder 5.3.2 · release notes
 
-5.3.1 runs on **Windows, Linux and macOS**. Pick the download for your
+5.3.2 runs on **Windows, Linux and macOS**. Pick the download for your
 system and check it against `SHA256SUMS.txt`.
 
 **Windows 10 / 11:** download `exFAT Image Builder.exe` (GitHub lists it as
@@ -9,7 +9,7 @@ no administrator rights, no OSFMount, no .NET, no Python, no VC++
 Redistributable. The first start unpacks the program once to
 `%LOCALAPPDATA%\kerrdec97\exFAT Image Builder\runtime` (with `portable.txt`
 next to the exe: beside the exe instead). Antivirus removes the exe? Download
-the **folder edition** (`exFAT-Image-Builder-5.3.1-win64-folder.zip`) instead:
+the **folder edition** (`exFAT-Image-Builder-5.3.2-win64-folder.zip`) instead:
 the same program, already unpacked. Extract it anywhere and run the exe
 inside.
 
@@ -30,6 +30,28 @@ not signed by Apple: if macOS still refuses it, or says it is damaged, open
 Terminal in that folder and run `xattr -cr "exFAT Image Builder.app"`. FPKG
 builds use Wine, which the app downloads once when you first need it. On
 Apple Silicon, they need Rosetta 2 (macOS offers to install it).
+
+## What's new in 5.3.2
+
+A small fix release for FPKG packages: two false alarms are gone. Nothing
+else changed, and packages and images are byte for byte what 5.3.1 builds.
+
+* **No more false alarm for backported games with VRR.** Building an FPKG
+  from a backported game that supports VRR ended with "img_verify reported
+  a problem … check it before use". The message behind it ("Required System
+  Software version < 05.00 (VRR flag requirement)") is one of Sony's rules
+  for store submissions, not a fault in your package. The app knows it now:
+  the build is marked verified, and the result says in plain words what the
+  message means. Thanks to the user who sent the log.
+* **Verifying a package no longer fails for every dump.** Image tools ›
+  Verify said "failed" for any package built from a dump, because Sony's
+  tool always complains about the game's executables there. It now judges
+  the messages the way a build does: the usual ones pass, a real problem
+  fails, and the result names that problem.
+
+The red "Result : ERROR" at the end of Sony's check still shows in the log.
+That is normal for a package built from a dump: what counts is the app's
+own line under it.
 
 ## What's new in 5.3.1
 
