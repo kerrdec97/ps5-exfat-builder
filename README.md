@@ -24,11 +24,12 @@ verify and send them to your console — from one app, in one download.**
 > stricter, makes Low impact and Balanced really hold back, tells you what
 > to do when a job fails, and adds an image fingerprint (is my image still
 > good?), a "Which format do I need?" helper and a timed queue start.
+> 5.3.2 removes two false alarms when verifying FPKG packages.
 >
 > 🐧🍎 Windows, Linux and Mac (Apple Silicon and Intel): the same app, the
 > same pages and formats.
 >
-> ⬇️ **Download 5.3.1** from the
+> ⬇️ **Download 5.3.2** from the
 > [Releases page](https://github.com/kerrdec97/ps5-exfat-builder/releases):
 > one exe on Windows, an AppImage on Linux, an app on macOS. Nothing to
 > install.
