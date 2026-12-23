@@ -105,6 +105,10 @@ private slots:
         const QString source = qEnvironmentVariable("FW_BACKPORT_E2E_GAME");
         m_e2e = !qEnvironmentVariable("FW_BACKPORT_ENGINE").isEmpty() && !source.isEmpty();
         if (m_e2e) {
+            // This run has folders of its own, the engine's work folder too, so
+            // a PS5 Backport GUI at work on this PC does not stop it.
+            qputenv("D97BETA_ENGINE_HOME", QDir::toNativeSeparators(m_root.filePath(QStringLiteral("bp-engine"))).toUtf8());
+            bp::setForeignEngineCheckForTests([] { return false; });
             QVERIFY(copyTree(source, QDir(m_games).filePath(QFileInfo(source).fileName())));
         } else {
             const QString g = QDir(m_games).filePath(QStringLiteral("PPSA11111 Sample Game"));
