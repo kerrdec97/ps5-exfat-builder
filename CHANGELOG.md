@@ -63,6 +63,10 @@ Fixed: a dialog is as wide as its row of buttons needs. Three buttons with
 long texts, as in a German question, were cut off at both ends. A note that
 had once been narrow no longer keeps the space it needed then.
 
+Fixed: in the Balanced performance mode, an app that was started at a
+low disk priority went up to normal after its first job. It keeps the priority
+it was started with. Test `tst_workload` (`aLowDiskPriorityIsNotRaised`).
+
 Fixed: Windows' own Explorer is started by its full path.
 
 Tests: `tst_backport_dumpcheck`, `tst_backport_imports` and

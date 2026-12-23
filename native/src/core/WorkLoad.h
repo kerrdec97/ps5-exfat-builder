@@ -58,7 +58,8 @@ public:
 private:
     int m_previous = kWorkLoadMaximum;
     bool m_changed = false;
-    int m_savedCpu = 0; // what the platform needs to go back
+    int m_savedCpu = 0;  // what the platform needs to go back
+    int m_savedDisk = 2; // Windows: the thread's disk priority before
 };
 
 // Windows: tells the system which disk priority the writes to `file` (an open

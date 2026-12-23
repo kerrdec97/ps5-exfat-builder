@@ -104,6 +104,19 @@ jobs:
         shell: pwsh
         run: cmake --build build --parallel
 
+      - name: Temporary files on the drive with the most free space
+        shell: pwsh
+        # The image leaves about 1 GB free on C:, too little for the tests that
+        # build images (and for the app's own free-space reserve).
+        run: |
+          $drives = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 } | Sort-Object Free -Descending
+          $drives | ForEach-Object { '{0}: {1:N1} GB free' -f $_.Name, ($_.Free / 1GB) }
+          $temp = Join-Path $drives[0].Root 'fw-temp'
+          New-Item -ItemType Directory -Force $temp | Out-Null
+          "TEMP=$temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TMP=$temp" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Temporary files: $temp"
+
       - name: Automated tests
         shell: pwsh
         env:

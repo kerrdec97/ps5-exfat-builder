@@ -102,10 +102,10 @@ void checkMode(const Seen& s, int mode, const ThreadLoad& normal)
         QCOMPARE(s.load.disk, 0); // very low
     } else if (mode == kWorkLoadBalanced) {
         QCOMPARE(s.load.cpu, int(THREAD_PRIORITY_BELOW_NORMAL));
-        QCOMPARE(s.load.disk, 1); // low
+        QCOMPARE(s.load.disk, std::min(1, normal.disk)); // low
     } else {
         QCOMPARE(s.load.cpu, normal.cpu);
-        QCOMPARE(s.load.disk, 2);
+        QCOMPARE(s.load.disk, normal.disk);
     }
 #elif defined(Q_OS_MACOS)
     // The classes a thread starts with differ between kinds of thread there:
@@ -189,6 +189,47 @@ private slots:
         QCOMPARE(workLoadFromSetting(QString()), kWorkLoadMaximum);
         QCOMPARE(currentWorkLoad(), kWorkLoadMaximum);
     }
+
+#ifdef Q_OS_WIN
+    // The system or another program (a scheduled task, a build server) may
+    // start the app with a low disk priority: a mode never raises it, inside
+    // the scope or after it.
+    void aLowDiskPriorityIsNotRaised_data()
+    {
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<int>("start");
+        QTest::newRow("balanced, starts low") << kWorkLoadBalanced << 1;
+        QTest::newRow("balanced, starts very low") << kWorkLoadBalanced << 0;
+        QTest::newRow("low impact, starts low") << kWorkLoadLowImpact << 1;
+    }
+
+    void aLowDiskPriorityIsNotRaised()
+    {
+        QFETCH(int, mode);
+        QFETCH(int, start);
+        ThreadLoad before, inside, after;
+        std::thread t([&] {
+            using SetFn = LONG(WINAPI*)(HANDLE, ULONG, PVOID, ULONG);
+            auto set = reinterpret_cast<SetFn>(
+                reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationThread")));
+            ULONG level = ULONG(start);
+            if (set)
+                (void)set(GetCurrentThread(), 22, &level, sizeof(level)); // ThreadIoPriority
+            before = currentThreadLoad();
+            {
+                WorkLoadScope scope(mode);
+                inside = currentThreadLoad();
+            }
+            after = currentThreadLoad();
+        });
+        t.join();
+        if (!before.known || before.disk != start)
+            QSKIP("the system does not take a disk priority for this thread");
+        QVERIFY2(inside.disk <= start, qPrintable(QString::number(inside.disk)));
+        QCOMPARE(after.disk, start);
+        QCOMPARE(after.cpu, before.cpu);
+    }
+#endif
 
     void aScopeLowersTheThreadAndGivesItBack_data()
     {
