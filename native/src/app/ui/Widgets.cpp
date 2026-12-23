@@ -38,6 +38,10 @@
 #include <algorithm>
 #include <cmath>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 namespace fw::ui {
 
 using namespace theme;
@@ -136,9 +140,11 @@ public:
                 m_pending = false;
                 if (!l)
                     return;
+                // Measured without the minimum of before: QLabel counts that
+                // in, so a label once narrow would stay tall for good.
+                l->setMinimumHeight(0);
                 const int h = l->text().isEmpty() ? 0 : std::max(0, l->heightForWidth(l->width()));
-                if (h != l->minimumHeight())
-                    l->setMinimumHeight(h); // only the height: the width, and so this value, stays as it is
+                l->setMinimumHeight(h); // only the height: the width, and so this value, stays as it is
             });
         }
         return false;
@@ -2547,8 +2553,14 @@ bool openInFileManager(const QString& path)
         return false;
     const QFileInfo fi(path);
 #if defined(Q_OS_WIN)
-    if (fi.exists() && !fi.isDir())
-        return QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(fi.absoluteFilePath())});
+    if (fi.exists() && !fi.isDir()) {
+        // Windows' own Explorer, never one found through the search path.
+        wchar_t win[MAX_PATH + 1] = {};
+        const UINT n = GetWindowsDirectoryW(win, MAX_PATH);
+        const QString explorer = n == 0 || n > MAX_PATH ? QStringLiteral("explorer.exe")
+                                                        : QDir(QString::fromWCharArray(win, int(n))).filePath(QStringLiteral("explorer.exe"));
+        return QProcess::startDetached(explorer, {QStringLiteral("/select,"), QDir::toNativeSeparators(fi.absoluteFilePath())});
+    }
 #elif defined(Q_OS_MACOS)
     if (fi.exists() && !fi.isDir())
         return QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-R"), fi.absoluteFilePath()});

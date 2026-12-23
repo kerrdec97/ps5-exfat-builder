@@ -196,6 +196,28 @@ class TstUiWidgets : public QObject {
     }
 
 private slots:
+    // A wrapped note measured while its column was narrow (a closed section, a
+    // small window) takes only its own height again once it is wide.
+    void aWrappedNoteShrinksAgainWhenWidened()
+    {
+        QWidget w(nullptr, Qt::ToolTip); // takes no focus from the window of the other tests
+        w.setAttribute(Qt::WA_ShowWithoutActivating);
+        auto* l = new QVBoxLayout(&w);
+        l->setContentsMargins(0, 0, 0, 0);
+        auto* note = new QLabel(QStringLiteral("A long explanation that takes many lines in a narrow column and only a few in a wide one, as the "
+                                               "notes of a settings card do."));
+        fw::ui::keepWrappedHeight(note);
+        l->addWidget(note);
+        l->addStretch(1);
+        w.resize(90, 900);
+        w.show();
+        QTRY_VERIFY(note->minimumHeight() > 5 * note->fontMetrics().height());
+        const int narrow = note->minimumHeight();
+        w.resize(900, 900);
+        QTRY_VERIFY2(note->minimumHeight() < narrow / 2, qPrintable(QStringLiteral("%1 of %2").arg(note->minimumHeight()).arg(narrow)));
+        QTRY_VERIFY(note->height() < narrow / 2);
+    }
+
     void initTestCase()
     {
         QVERIFY(m_root.isValid());
