@@ -205,7 +205,11 @@ void Sheet::relayout()
     if (!parentWidget())
         return;
     setGeometry(parentWidget()->rect());
-    const int w = std::min(m_width, width() - 2 * space::lg);
+    // Wide enough for the row of buttons: a long translation of three of them
+    // was cut off at both ends.
+    const QMargins around = m_panel->layout() ? m_panel->layout()->contentsMargins() : QMargins();
+    const int buttons = m_buttons->sizeHint().width() + around.left() + around.right() + 2; // and the border
+    const int w = std::min(std::max(m_width, buttons), width() - 2 * space::lg);
     m_panel->setFixedWidth(w);
     // The height the wrapped text needs at this width (sizeHint() is for the
     // labels' preferred width), and never taller than the window, so the

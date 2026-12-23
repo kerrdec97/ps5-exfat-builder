@@ -637,7 +637,11 @@ private slots:
         QTest::addColumn<QByteArray>("expected");
         auto row = [](const char* name, const char* text, const char* expected) { QTest::newRow(name) << QByteArray(text) << QByteArray(expected); };
         row("home, JSON forms", "C:/Users/Jo/x C:\\\\Users\\\\Jo\\\\y /c/Users/Jo/z file:///C:/Users/Jo/w C:/Users/John/v",
+#ifdef Q_OS_WIN
             "~/x ~\\\\y ~/z file:///~/w C:/Users/<user>/v");
+#else // a home folder is never written with backslashes there: another account's path, hidden as one
+            "~/x C:\\\\Users\\\\<user>\\\\y ~/z file:///~/w C:/Users/<user>/v");
+#endif
         row("other accounts", "D:\\Users\\Jane Doe\\x \"C:\\Users\\Jane Doe\" C:\\Users\\Jane is here C:\\Users\\Public\\y",
             "D:\\Users\\<user>\\x \"C:\\Users\\<user>\" C:\\Users\\<user> is here C:\\Users\\Public\\y");
         row("Unix accounts", "/home/joe/x /Users/Shared/y /user/home/1000 /media/pam/usb/z", "/home/<user>/x /Users/Shared/y /user/home/1000 /media/<user>/usb/z");

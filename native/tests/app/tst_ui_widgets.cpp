@@ -196,6 +196,42 @@ class TstUiWidgets : public QObject {
     }
 
 private slots:
+    // Three buttons with long texts (a translation) are shown whole: the
+    // dialog grows for them. Short ones leave it at its usual width.
+    void aSheetIsWideEnoughForItsButtons()
+    {
+        const auto shown = [this](const QStringList& texts, bool* whole) {
+            auto* s = new Sheet(m_window.get(), QStringLiteral("Question"));
+            s->addText(QStringLiteral("Which one?"));
+            QList<QPushButton*> all;
+            for (const QString& t : texts)
+                all << s->addButton(t, Sheet::Role::Safe);
+            s->open();
+            QCoreApplication::processEvents();
+            *whole = true;
+            for (QPushButton* b : all) {
+                *whole = *whole && b->width() >= b->sizeHint().width();
+                if (b->width() < b->sizeHint().width())
+                    qWarning() << b->text() << "is" << b->width() << "px wide and asks for" << b->sizeHint().width();
+            }
+            const int w = all.first()->parentWidget()->width();
+            s->close(0);
+            delete s;
+            return w;
+        };
+        const QSize before = m_window->size();
+        m_window->resize(1800, before.height()); // the tests' font is about twice as wide as the app's
+        const auto back = qScopeGuard([this, before] { m_window->resize(before); });
+        bool whole = false;
+        const int usual = shown({QStringLiteral("No"), QStringLiteral("Yes")}, &whole);
+        QVERIFY(whole);
+        QCOMPARE(usual, int(theme::size::dialog));
+        const int wide = shown({QStringLiteral("Dieses Spiel überspringen"), QStringLiteral("Alle erstellen, in diesem Lauf nicht mehr fragen"),
+                                QStringLiteral("Trotzdem erstellen")}, &whole);
+        QVERIFY2(whole, qPrintable(QStringLiteral("dialog %1 px in a window of %2").arg(wide).arg(m_window->width())));
+        QVERIFY2(wide > usual && wide <= m_window->width(), qPrintable(QString::number(wide)));
+    }
+
     // A wrapped note measured while its column was narrow (a closed section, a
     // small window) takes only its own height again once it is wide.
     void aWrappedNoteShrinksAgainWhenWidened()

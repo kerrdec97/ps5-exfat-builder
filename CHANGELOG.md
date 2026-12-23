@@ -59,6 +59,10 @@ builds it from the game folder, then the update against it. The version
 counted up from a base package goes when that package is cleared. Test
 `tst_build_page` (`backportUpdatesSubmitBackportJobs`).
 
+Fixed: a dialog is as wide as its row of buttons needs. Three buttons with
+long texts, as in a German question, were cut off at both ends. A note that
+had once been narrow no longer keeps the space it needed then.
+
 Fixed: Windows' own Explorer is started by its full path.
 
 Tests: `tst_backport_dumpcheck`, `tst_backport_imports` and
