@@ -928,6 +928,26 @@ private slots:
         QCOMPARE(clean(rec->parameters.value(QStringLiteral("game")).toString()), clean(m_asciiGame));
         QVERIFY(q.remove(id));
 
+        // GitHub #102: the Backport tab's "Package as an installable update"
+        // for a dump. There is no base package: the job builds it from the
+        // game folder, then the update against it, instead of refusing.
+        m_window->navigate(QStringLiteral("build"), {{QStringLiteral("format"), pages::kFormatFpkg},
+                                                     {QStringLiteral("packageType"), QStringLiteral("backport")},
+                                                     {QStringLiteral("basePackage"), QString()},
+                                                     {QStringLiteral("backport4xx"), b4},
+                                                     {QStringLiteral("source"), m_asciiGame}});
+        QVERIFY(selectSource(m_asciiGame));
+        QTRY_COMPARE_WITH_TIMEOUT(version->text(), QStringLiteral("01.000.000"), 15000);
+        id = addToQueue();
+        QVERIFY2(!id.isEmpty(), "a dump with a backport and no base package was refused");
+        rec = q.record(id);
+        QCOMPARE(rec->kind, QStringLiteral("fpkg.backport"));
+        QCOMPARE(rec->parameters.value(QStringLiteral("buildBase")).toBool(), true);
+        QVERIFY(rec->parameters.value(QStringLiteral("package")).toString().isEmpty());
+        QCOMPARE(clean(rec->parameters.value(QStringLiteral("game")).toString()), clean(m_asciiGame));
+        QCOMPARE(clean(rec->parameters.value(QStringLiteral("backport4xx")).toString()), clean(b4));
+        QVERIFY(q.remove(id));
+
         // App type with a backport: the package and its update in one job.
         m_window->navigate(QStringLiteral("build"), {{QStringLiteral("format"), pages::kFormatFpkg},
                                                      {QStringLiteral("packageType"), QStringLiteral("app")},

@@ -974,7 +974,8 @@ void BuildImagePage::buildPackageCard()
     {
         auto* bl = vbox(m_baseField, space::xs);
         bl->addWidget(field(FW_TR("Base package"), m_basePackage,
-                            FW_TR("The .pkg the console already has; updates are built against it."), m_baseField));
+                            FW_TR("The .pkg the console already has; updates are built against it. With a game folder above you "
+                                  "can leave it empty: the base package is then built from that folder too."), m_baseField));
         m_baseInfo = new MessageRow(m_baseField);
         m_baseInfo->hide();
         bl->addWidget(m_baseInfo);
@@ -1957,10 +1958,10 @@ void BuildImagePage::onPackageTypeChanged()
     m_titleAllRow->setVisible(!backport && t != QLatin1String("addon"));
     m_dlcField->setVisible(t == QLatin1String("app"));
     if (backport) {
-        m_backportNote->setText(QStringLiteral(
-            "Each backport becomes its own small update that installs over the base package, so the base stays the original "
-            "game. Choosing both makes two alternative updates. The game folder above is optional (without it the base is "
-            "unpacked). Needs a verified SDK Fix toolchain."));
+        m_backportNote->setText(FW_TR("Each backport becomes its own small update that installs over the base package, so the base stays the "
+                                      "original game. Choosing both makes two alternative updates. Give the base package, the game folder "
+                                      "above, or both: without a base package it is built from the folder first, without a folder the base is "
+                                      "unpacked. Needs a verified SDK Fix toolchain."));
     } else {
         m_backportNote->setText(hasBackports()
                                     ? FW_TR("This game's package is built first, then a separate update for each "
@@ -2143,6 +2144,10 @@ void BuildImagePage::inspectBase()
     m_baseCancel = std::make_shared<CancellationSource>();
     if (base.isEmpty() || !QFileInfo(base).isFile()) {
         m_baseInfo->hide();
+        // The version counted up from a base package goes with that package.
+        if (!m_autoVersion.isEmpty() && m_version->text().trimmed() == m_autoVersion)
+            m_version->setText(m_summary.exists ? m_summary.version : QString());
+        m_autoVersion.clear();
         renderFileName();
         return;
     }
@@ -2572,6 +2577,15 @@ void BuildImagePage::showSpaceError(qint64 needed, qint64 freeBytes, const QStri
     m_spaceBar->show();
 }
 
+bool BuildImagePage::buildsBasePackage() const
+{
+    if (!isFpkg() || !hasBackports())
+        return false;
+    const PackageType t = packageTypeKind();
+    return t == PackageType::App
+        || (t == PackageType::Backport && !m_sourcePath.isEmpty() && m_basePackage->path().trimmed().isEmpty());
+}
+
 // ---- validation and submit ----------------------------------------------------------------
 
 QString BuildImagePage::validateForm()
@@ -2665,10 +2679,17 @@ QString BuildImagePage::validateForm()
         if (ptype == PackageType::Backport) {
             if (kind != QLatin1String("folder"))
                 return FW_TR("The game for a backport update is a game folder (or leave it empty to unpack the base package).");
-            if (m_basePackage->path().trimmed().isEmpty() || !QFileInfo(m_basePackage->path().trimmed()).isFile())
+            const QString base = m_basePackage->path().trimmed();
+            if (!base.isEmpty() && !QFileInfo(base).isFile())
                 return FW_TR("Choose the base package (.pkg).");
             if (!hasBackports())
                 return FW_TR("Choose at least one backport (a folder or a ZIP): 4.xx or 5.xx+.");
+            // No base package (GitHub #102: the game is a dump, there is none
+            // yet): the job builds it from the game folder first, so the
+            // game's own version is the one both packages are made for.
+            if (base.isEmpty() && !v.isEmpty() && v != m_summary.version)
+                return FW_TR("The base package is built from the game folder, so its version cannot be changed here. Clear the "
+                             "version, or choose the base package (.pkg) you have.");
         }
         if (ptype == PackageType::App && !m_dlcFolders.isEmpty()) {
             if (kind == QLatin1String("gp5"))
@@ -2742,7 +2763,7 @@ Result<QString> BuildImagePage::submit(bool)
         const PackageType ptype = packageTypeKind();
         if (ptype == PackageType::Backport || (ptype == PackageType::App && hasBackports())) {
             QJsonObject p;
-            const bool buildBase = ptype == PackageType::App;
+            const bool buildBase = buildsBasePackage();
             if (!buildBase)
                 p.insert(QStringLiteral("package"), m_basePackage->path().trimmed());
             if (!m_sourcePath.isEmpty() && sourceKind() == QLatin1String("folder"))

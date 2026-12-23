@@ -172,6 +172,10 @@ private:
     enum class PackageType { App, Addon, Update, Backport };
     QString packageType() const;   // the tile's value: app / addon / update / backport
     PackageType packageTypeKind() const;
+    // This job also builds the base package from the game folder: an App
+    // package with backports, or the Backport type with a game folder and no
+    // base package chosen (GitHub #102).
+    bool buildsBasePackage() const;
     bool hasBackports() const;     // a 4.xx or 5.xx+ backport is chosen
     void inspectBase();            // reads the base .pkg (title, version) for Backport
     void browseBackport(ui::PathField* field, const QString& label);
