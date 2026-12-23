@@ -2,6 +2,7 @@
 
 #include "app/backport/BackportCore.h"
 #include "app/backport/BackportHost.h"
+#include "app/backport/BackportImportCheck.h"
 #include "app/backport/EngineLock.h"
 #include "core/FileUtil.h"
 #include "core/Tr.h"
@@ -260,6 +261,16 @@ public:
         }
         if (status == QLatin1String("PARTIAL"))
             o.warnings << QStringLiteral("The engine finished only part of the backport: %1").arg(headline);
+        // Built without a question: what the engine found is said here instead
+        // (0.3.6: imports a firmware lacks, module files it could not convert).
+        const QJsonObject imports = result.value(QStringLiteral("engine")).toObject().value(QStringLiteral("import_check")).toObject();
+        if (!imports.isEmpty())
+            if (const auto seen = importcheck::seenInResult(result); seen && seen->ask) {
+                const QString said = imports.value(QStringLiteral("summary")).toString();
+                o.warnings << (said.isEmpty() ? QStringLiteral("Import check: %1").arg(seen->text) : said);
+            }
+        if (const QString note = result.value(QStringLiteral("dump")).toObject().value(QStringLiteral("incomplete_note")).toString(); !note.isEmpty())
+            o.warnings << note;
         o.summary = kept.isEmpty() ? QStringLiteral("No backport needed for FW %1.xx: %2").arg(targetSdk()).arg(headline)
                                    : QStringLiteral("Backport ZIP for FW %1.xx: %2").arg(targetSdk()).arg(QFileInfo(kept).fileName());
         o.details = QJsonObject{{QStringLiteral("zip"), kept},

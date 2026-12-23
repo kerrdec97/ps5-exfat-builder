@@ -1,7 +1,8 @@
-// Explain a console crash (PS5 Backport GUI 0.3.5-test8): the part this app
+// Explain a console crash (PS5 Backport GUI 0.3.6-test9): the part this app
 // runs natively (app/backport/BackportCrash.h) on synthetic console logs and
 // build records made here. The engine's own part (firmware and model, the
-// imports the call stack reaches) is given as its worker would answer. MOCK:
+// imports the call stack reaches) is given as its worker would answer. The
+// texts are the ones that program's crashinfo.py gives for the same logs. MOCK:
 // no console log of a real crash is involved.
 
 #include "app/backport/BackportCrash.h"
@@ -12,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -82,6 +84,25 @@ QJsonObject result(const QString& titleId, int sdk, const QJsonArray& mf, const 
 }
 
 QByteArray json(const QJsonObject& o) { return QJsonDocument(o).toJson(); }
+
+// A small crash block of a game, as the console writes it.
+QString block(const QString& exception, const QString& extra = {}, const QString& modules = {})
+{
+    return QStringLiteral("# A user thread receives a fatal signal\n")
+        + (exception.isEmpty() ? QString() : QStringLiteral("# exception: %1\n").arg(exception)) + extra
+        + QStringLiteral("# thread name: Main\n# proc name: eboot.bin\n# registers:\n# rip: 0000000900000010  eflags: 00000246\n"
+                         "# backtrace:\n# 0000000000412345\n# dynamic libraries:\n# /app0/eboot.bin\n"
+                         "#  xotext: 0000000000400000:0000000002034000 nsegs: 4\n")
+        + modules;
+}
+
+QJsonObject identityOf(const QString& fw, const QString& model = QStringLiteral("BASE"))
+{
+    return {{QStringLiteral("firmware"), QJsonObject{{QStringLiteral("value"), fw}}},
+            {QStringLiteral("model"), QJsonObject{{QStringLiteral("value"), model}}}};
+}
+
+Explanation explainText(const QString& text, const QJsonObject& identity = {}) { return explain({{QStringLiteral("klog.txt"), text}}, {}, identity); }
 
 QJsonArray twoMissing()
 {
@@ -246,7 +267,7 @@ private slots:
         text = reportText(explain({{QStringLiteral("k"), crashLog(QStringLiteral("0xa0029999 (SOMETHING_NEW)"))}}, {})).join(u'\n');
         QVERIFY(text.contains(QStringLiteral("(segmentation fault)"))); // an unknown code: the signal says it
 
-        text = reportText(explain({{QStringLiteral("k"), QStringLiteral("<118>[Syscore App] nothing\nShadowMount ready\nBackPork loaded\n"
+        text = reportText(explain({{QStringLiteral("k"), QStringLiteral("<118>[Syscore App] nothing\nShadowMountPlus ready\nBackPork loaded\n"
                                                                       "apr_resolve_vnode error -2\n")}},
                                   {}))
                    .join(u'\n');
@@ -254,6 +275,244 @@ private slots:
         QVERIFY(text.contains(QStringLiteral("Also in the log: Both ShadowMountPlus and BackPork appear")));
         QVERIFY(text.contains(QStringLiteral("Also in the log: The AMPR library could not open a game file")));
         QVERIFY(text.contains(QStringLiteral("PS5 connect \u203a Kernel log")));
+        QVERIFY(text.contains(QStringLiteral("No crash, refused start or known error line of a game was found in this log.")));
+
+        // ShadowMountPlus naming BackPork in its own line is not the BackPork payload running.
+        QVERIFY(explainText(QStringLiteral("shadowmount: backpork integration: off\nShadowMountPlus ready\n")).hints.isEmpty());
+
+        // Signals without a known exception.
+        QCOMPARE(explainText(block({}, QStringLiteral("# signal: 6 (SIGABRT)\n"))).verdict,
+                 QStringLiteral("The game ended itself (abort): a check in the game or in its C library failed."));
+        QVERIFY(explainText(block({}, QStringLiteral("# signal: 4 (SIGILL)\n"))).advice.contains(QStringLiteral("build from an unmodified dump")));
+    }
+
+    // Every explanation says how sure its cause is and what is missing; a
+    // function is "most likely" only when something points to it.
+    void saysHowSureItIs()
+    {
+        const auto one = buildFromResult(result(QStringLiteral("PPSA01234"), 4,
+                                                {missing(QStringLiteral("BBB"), QStringLiteral("sceBarSet"), QStringLiteral("libSceBar"),
+                                                         QStringLiteral("4.00"), QStringLiteral("6.50"), {QStringLiteral("sce_module/libother.prx")})}),
+                                         QStringLiteral("r"));
+        const QList<LogText> log{{QStringLiteral("k"), crashLog()}};
+        Explanation ex = explain(log, {}, {}, {}, one); // no firmware, not on the stack: nothing points to it
+        QString text = reportText(ex).join(u'\n');
+        QCOMPARE(ex.first.kind, QStringLiteral("import"));
+        QCOMPARE(ex.first.confidence, QStringLiteral("none"));
+        QVERIFY(!text.contains(QStringLiteral("ost likely function")));
+        QVERIFY2(text.contains(QStringLiteral("The build's record lists one function without a replacement, and nothing in this log points to it")), qPrintable(text));
+        QVERIFY(text.contains(QStringLiteral("How sure of the cause: the cause is not known from this log. Not in this log: the console's firmware; "
+                                             "the calls on the game's stack (they are named only with the backport ZIP the console ran).")));
+
+        ex = explain(log, {}, identityOf(QStringLiteral("6.02")), {}, one); // missing there: a possibility
+        text = reportText(ex).join(u'\n');
+        QCOMPARE(ex.first.confidence, QStringLiteral("low"));
+        QVERIFY2(text.contains(QStringLiteral("A possible function (not a finding): sceBarSet (libSceBar, NID BBB) (missing on FW 6.02).")), qPrintable(text));
+
+        const auto two = buildFromResult(result(QStringLiteral("PPSA01234"), 4, twoMissing()), QStringLiteral("r"));
+        ex = explain(log, {}, identityOf(QStringLiteral("6.02")), {}, two); // and imported by the module on the stack
+        QCOMPARE(ex.first.confidence, QStringLiteral("medium"));
+        QCOMPARE(ex.first.cause, QStringLiteral("Likely sceFooGet (libSceFoo, NID AAA) (missing on FW 6.02; imported by eboot.bin)."));
+        QCOMPARE(explainedLine(ex), QStringLiteral("Console crash explained: The game called a system function that this firmware does not have. "
+                                                   "How sure of the cause: medium."));
+        QCOMPARE(explainedLine(explainText(QStringLiteral("x"))),
+                 QStringLiteral("Console log read (no crash of a game in it): No crash of a game is in this log."));
+    }
+
+    // The build record belongs to the game that crashed, not to the last one
+    // the console started; another title's record is not used.
+    void theRecordOfTheGameThatCrashed()
+    {
+        const auto a = buildFromResult(result(QStringLiteral("PPSA01234"), 4, twoMissing()), QStringLiteral("a"));
+        const auto b = buildFromResult(result(QStringLiteral("PPSA05555"), 4, twoMissing()), QStringLiteral("b"));
+        const QString log = crashLog() + QStringLiteral("<118>[Syscore App] createApp PPSA05555\n");
+        const QList<FatalBlock> blocks = fatalBlocks(log);
+        QCOMPARE(blocks[0].titleId, QStringLiteral("PPSA01234"));
+        QCOMPARE(crashTitle(mainBlock(blocks), titles(log)).titleId, QStringLiteral("PPSA01234"));
+        QCOMPARE(crashTitle(mainBlock(blocks), titles(log)).from, QStringLiteral("before"));
+        QCOMPARE(explain({{QStringLiteral("k"), log}}, {*a, *b}).build->titleId, QStringLiteral("PPSA01234"));
+
+        Explanation ex = explain({{QStringLiteral("k"), log}}, {}, {}, {}, b);
+        QVERIFY(!ex.build && ex.buildMismatch);
+        QVERIFY(reportText(ex).contains(QStringLiteral("The build record given is of PPSA05555, but the game that crashed is PPSA01234: it was not used.")));
+
+        // The log names no game: the record is not tied to the crash, and one step less sure.
+        ex = explain({{QStringLiteral("k"), block(QStringLiteral("0xa0020101 (PRX_NOT_RESOLVED_FUNCTION)"))}}, {}, identityOf(QStringLiteral("6.02")), {}, a);
+        QVERIFY(ex.build && !ex.buildBound);
+        QCOMPARE(ex.first.confidence, QStringLiteral("low"));
+        QVERIFY(ex.first.cause.startsWith(QStringLiteral("Possibly sceFooGet")));
+
+        // A call named from another crash's stack is left out.
+        const QJsonArray named{QJsonObject{{QStringLiteral("nid"), QStringLiteral("AAA")}, {QStringLiteral("member"), QStringLiteral("eboot.bin")}, {QStringLiteral("offset"), QStringLiteral("0x12345")}},
+                               QJsonObject{{QStringLiteral("nid"), QStringLiteral("BBB")}, {QStringLiteral("member"), QStringLiteral("eboot.bin")}, {QStringLiteral("offset"), QStringLiteral("0x99")}}};
+        ex = explain({{QStringLiteral("k"), crashLog()}}, {}, {}, named, a);
+        QCOMPARE(ex.named.size(), 1);
+        QCOMPARE(ex.namedOtherCrashes, 1);
+        QCOMPARE(ex.first.confidence, QStringLiteral("high"));
+    }
+
+    // A record without an import check cannot say that nothing is missing.
+    void aBuildThatWasNotImportChecked()
+    {
+        QJsonObject r = result(QStringLiteral("PPSA01234"), 4, {});
+        QVERIFY(buildFromResult(r, {})->importChecked);
+        r.insert(QStringLiteral("engine"), QJsonObject{{QStringLiteral("missing_functions"), QJsonValue(QJsonValue::Null)}});
+        const auto b = buildFromResult(r, {});
+        QVERIFY(b && !b->importChecked);
+        const QString text = reportText(explain({{QStringLiteral("k"), crashLog()}}, {}, {}, {}, b)).join(u'\n');
+        QVERIFY2(text.contains(QStringLiteral("This build was not import-checked, so its record does not list the functions the firmware lacks")), qPrintable(text));
+        r.insert(QStringLiteral("engine"), QJsonObject{{QStringLiteral("missing_functions"), QJsonArray()}, {QStringLiteral("title_recipe"), true}});
+        QVERIFY(!buildFromResult(r, {})->importChecked);
+        r.insert(QStringLiteral("engine"), QJsonObject{{QStringLiteral("import_check"), QStringLiteral("NOT_CHECKED")}});
+        QVERIFY(!buildFromResult(r, {})->importChecked);
+
+        // Gaps in the record's range: only the firmware it lists is certain.
+        QJsonObject f = missing(QStringLiteral("A"), {}, {}, QStringLiteral("4.00"), QStringLiteral("9.00"), {});
+        f.insert(QStringLiteral("range_has_gaps"), true);
+        f.insert(QStringLiteral("missing_fw"), QJsonArray{QStringLiteral("6.02")});
+        QCOMPARE(missingOn(f, QStringLiteral("6.02")), std::optional<bool>(true));
+        QCOMPARE(missingOn(f, QStringLiteral("9.00")), std::optional<bool>(true));
+        QVERIFY(!missingOn(f, QStringLiteral("7.61")));
+        QCOMPARE(missingOn(f, QStringLiteral("9.60")), std::optional<bool>(false));
+    }
+
+    // The kernel refused the game's eboot.bin (GitHub #43): no crash block;
+    // the reason is the kernel's line before it, another process's lines
+    // come between, and a later start that worked makes it history.
+    void aRefusedStart()
+    {
+        const QString size = QStringLiteral("<118>the specified GPU page table size %1 is smaller than the default size\n");
+        const QString refused = QStringLiteral("<77> EXEC /app0/eboot.bin x\n<88> EXEC /other\n<77> EXECFAIL error=22\n");
+        Explanation ex = explainText(size.arg(QStringLiteral("0x2000000")) + refused);
+        QCOMPARE(ex.launchFailures.size(), 1);
+        QCOMPARE(ex.launchFailures[0].error, 22);
+        QCOMPARE(ex.verdict, QStringLiteral("The console refused to start the game (EXECFAIL error=22): the game asks for a GPU page table of "
+                                            "0x2000000 bytes, and this firmware accepts nothing below its default size."));
+        QVERIFY(ex.advice.contains(QStringLiteral("a Target SDK 4 build leaves that size out")));
+        QVERIFY(ex.advice.contains(QStringLiteral("remove it there and add it again")));
+        QCOMPARE(ex.first.kind, QStringLiteral("launch"));
+        QCOMPARE(ex.first.confidence, QStringLiteral("medium"));
+        QVERIFY(!ex.hasCrash);
+        // A size this program does not take out.
+        QVERIFY(explainText(size.arg(QStringLiteral("0x4000000")) + refused).advice.startsWith(QStringLiteral("That size is not below 64 MiB")));
+        // No reason in the log; the complaint of an earlier start is not this one's.
+        ex = explainText(size.arg(QStringLiteral("0x2000000")) + refused + refused);
+        QCOMPARE(ex.launchFailures.size(), 2);
+        QCOMPARE(ex.launchFailures[0].pageTable, QStringLiteral("GPU"));
+        QVERIFY(ex.launchFailures[1].pageTable.isEmpty());
+        QVERIFY(ex.verdict.contains(QStringLiteral("The game's own code never ran")));
+        // Started after it: not the verdict any more.
+        ex = explainText(refused + QStringLiteral("<99> EXEC /app0/eboot.bin x\n"));
+        QVERIFY(ex.launchFailures[0].startedLater);
+        QCOMPARE(ex.verdict, QStringLiteral("No crash of a game is in this log."));
+        // Another process's refusal is not the game's; more than 60 lines later is not its either.
+        QVERIFY(launchFailures(QStringLiteral("<77> EXEC /app0/eboot.bin x\n<88> EXECFAIL error=2\n")).isEmpty());
+        QCOMPARE(launchFailures(QStringLiteral("<7> EXEC /app0/eboot.bin x\n") + QString(60, u'\n') + QStringLiteral("<7> EXECFAIL error=2")).size(), 1);
+        QVERIFY(launchFailures(QStringLiteral("<7> EXEC /app0/eboot.bin x\n") + QString(61, u'\n') + QStringLiteral("<7> EXECFAIL error=2")).isEmpty());
+    }
+
+    // The console's kernel stopped itself while a game was closed (GitHub #37).
+    void aKernelStop()
+    {
+        const Explanation ex = explainText(QStringLiteral("[ppr-resume] hooked\nSuspend App : 0x12ab PPSA01234\n"
+                                                          "[A53MM] assertion failed(W:\\k\\a53mm_page_table.c:657) : count == 0\n"
+                                                          "  State : A53MM_STATE_PROC_SUSPEND\n"));
+        QCOMPARE(ex.kernelStops.size(), 1);
+        QCOMPARE(ex.verdict, QStringLiteral("The console's kernel stopped itself while PPSA01234 was being suspended (closing a game suspends it "
+                                            "first): memory-manager assertion count == 0 (a53mm_page_table.c:657). The console restarts after "
+                                            "this. It is not a crash of the game's code."));
+        QVERIFY(ex.advice.contains(QStringLiteral("a test with the regular kstuff release is worth making")));
+        QCOMPARE(ex.first.kind, QStringLiteral("kernel"));
+    }
+
+    // GPU_FAULT_BAD_COMMAND_ASYNC and other codes of the GPU's family.
+    void graphicsFaults()
+    {
+        const QString code = QStringLiteral("0xa0d0c006 (GPU_FAULT_BAD_COMMAND_ASYNC)");
+        const QString sdk4 = QStringLiteral("<118>SDK vesion: PS4:00000000 PPR:04000031\n");
+        Explanation ex = explainText(sdk4 + block(code), identityOf(QStringLiteral("9.60")));
+        QCOMPARE(ex.verdict, QStringLiteral("The graphics processor refused a command from the game (GPU_FAULT_BAD_COMMAND_ASYNC)."));
+        QVERIFY(ex.advice.contains(QStringLiteral("build the game again with a higher Target SDK, up to the console's own SDK")));
+        QCOMPARE(ex.first.confidence, QStringLiteral("medium"));
+        QVERIFY(ex.first.evidence.contains(QStringLiteral("the console ran a build for FW 4.00+ on firmware 9.60")));
+        QCOMPARE(explainText(sdk4 + block(code), identityOf(QStringLiteral("4.03"))).first.confidence, QStringLiteral("low"));
+
+        ex = explainText(block(QStringLiteral("0xa0d0c0ff (GPU_NEW)")));
+        QVERIFY(ex.verdict.startsWith(QStringLiteral("Possibly a graphics fault: the console's code 0xa0d0c0ff (GPU_NEW) is in the same family")));
+        // No known code, but the crash address is in the build's own graphics library.
+        ex = explainText(block({}, QStringLiteral("# signal: 11 (SIGSEGV)\n"),
+                               QStringLiteral("# /app0/fakelib/libSceAgc.sprx\n#  xotext: 0000000900000000:0000000900040000\n")));
+        QCOMPARE(ex.first.kind, QStringLiteral("graphics"));
+        QCOMPARE(ex.first.cause, QStringLiteral("Possible: a graphics problem; the game stopped inside the build's own libSceAgc.sprx (fakelib)."));
+    }
+
+    // The game ended itself: the last message of one of Sony's libraries is
+    // where to look; a save-data error there is the likely cause.
+    void theLastLibraryMessage()
+    {
+        const QString ended = QStringLiteral("0xa0020318 (SYSTEM_ABNORMAL_TERMINATION_REQUEST)");
+        Explanation ex = explainText(QStringLiteral("[libSceNpManager] first\n<3>[libSceSaveData] mount failed 0x809F0101 user_id: 1a2b\n") + block(ended)
+                                     + QStringLiteral("[libSceVideoOut] later\n"));
+        QVERIFY(reportText(ex).contains(QStringLiteral("Last library message before it: [libSceSaveData] mount failed 0x809F0101 user_id: \u2026")));
+        QCOMPARE(ex.first.kind, QStringLiteral("save"));
+        QCOMPARE(ex.first.confidence, QStringLiteral("medium"));
+        ex = explainText(QStringLiteral("[libSceNpManager] first\n") + block(ended));
+        QCOMPARE(ex.first.confidence, QStringLiteral("none"));
+    }
+
+    // Lines that name a failure without a crash: evidence is quoted, and what
+    // is normal by itself (no save data yet) explains nothing.
+    void linesThatNameAFailure()
+    {
+        Explanation ex = explainText(QStringLiteral("<3>cannot open /app0/sce_module/libx.prx: no\n"));
+        QCOMPARE(ex.verdict, QStringLiteral("No crash of a game is in this log. A library of the game could not be opened: /app0/sce_module/libx.prx."));
+        QCOMPARE(ex.first.evidence, QStringList{QStringLiteral("cannot open /app0/sce_module/libx.prx: no")});
+        QVERIFY(ex.hints.isEmpty());
+        ex = explainText(QStringLiteral("sceAudioOut2Set3DLatency ret=0x80268001\nrtld: error: 46\n"), identityOf(QStringLiteral("10.01")));
+        QCOMPARE(ex.explanations.size(), 2);
+        QCOMPARE(ex.first.what, QStringLiteral("The console's loader refused a library (rtld error 46)."));
+        QCOMPARE(ex.hints.size(), 1);
+        QVERIFY(ex.hints[0].contains(QStringLiteral("This console is on FW 10.01, outside that band.")));
+        QVERIFY(ex.hints[0].endsWith(QStringLiteral("(how sure: low (a possibility, not a finding))")));
+        ex = explainText(QStringLiteral("[libSceSaveData] 0x809F0008\n"));
+        QCOMPARE(ex.first.kind, QStringLiteral("unknown"));
+        QCOMPARE(ex.explanations.size(), 2); // kept, but not said
+        QVERIFY(ex.hints.isEmpty());
+    }
+
+    // What a log holds about the person and their network is not in a report;
+    // console paths, times, hex dumps and C++ names stay.
+    void privateDataIsLeftOut()
+    {
+        QCOMPARE(scrub(QStringLiteral("user name: Jane Smith at 192.168.1.20 (00:1A:2b:3C:4d:5e, fe80::1ff:fe23) a.b@c-d.org")),
+                 QStringLiteral("user name: \u2026 at \u2026 (\u2026, \u2026) \u2026@\u2026"));
+        QCOMPARE(scrub(QStringLiteral("C:\\Users\\Jane Smith\\My Games\\a.cpp")), QStringLiteral("\u2026/a.cpp"));
+        QCOMPARE(scrub(QStringLiteral("/home/jane/x /user/home/1a2b3c/y")), QStringLiteral("/home/\u2026/x /user/home/\u2026/y"));
+        const QString stays = QStringLiteral("12:34:56 ace::add /app0/Media/Modules/x.prx 00 v1.2.3 aa:bb:cc");
+        QCOMPARE(scrub(stays), stays);
+        QCOMPARE(noFolders(QStringLiteral("D:\\Out dir\\a.zip at 10.0.0.1")), QStringLiteral("\u2026/a.zip at 10.0.0.1"));
+        const QString text = reportText(explainText(block({}, QStringLiteral("# signal: 11 (SIGSEGV)\n# reason: assert in E:\\Jane\\x.cpp from 10.0.0.7\n")))).join(u'\n');
+        QVERIFY2(text.contains(QStringLiteral("The console's reason: assert in \u2026/x.cpp from \u2026")), qPrintable(text));
+    }
+
+    // A 700 KB log with bare carriage returns is explained at once.
+    void aLongLogIsReadAtOnce()
+    {
+        QString log;
+        while (log.size() < 700000)
+            log += QStringLiteral("ShadowMountPlus x\rPlayGo ") + QString(300, u'y') + QStringLiteral("\r<77> EXEC /app0/eboot.bin a\r[libSceFoo] hello\r");
+        log += block(QStringLiteral("0xa0020318 (SYSTEM_ABNORMAL_TERMINATION_REQUEST)")).replace(u'\n', u'\r');
+        const QString path = m_dir.filePath(QStringLiteral("long.txt"));
+        QVERIFY(fwtest::writeTextFile(path, log.toUtf8()));
+        QElapsedTimer t;
+        t.start();
+        const auto r = readLogs({path});
+        QVERIFY(r.ok());
+        QVERIFY(!r.value().first().text.contains(u'\r'));
+        const Explanation ex = explain(r.value(), {});
+        QVERIFY(ex.hasCrash);
+        QCOMPARE(ex.before, QStringLiteral("[libSceFoo] hello"));
+        QVERIFY2(t.elapsed() < 5000, qPrintable(QString::number(t.elapsed())));
     }
 
     // The logs: a text file whole; from a ZIP only the members that look like

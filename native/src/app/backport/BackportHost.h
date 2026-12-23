@@ -2,9 +2,9 @@
 
 // Host side of the bundled PS5 Backport engine (the owner's PS5 Backport GUI,
 // run as `<engine> --worker job.json`). Which release is bundled is chosen in
-// cmake/BackportEngine.cmake: the 0.3.5-test8 testing build by default (it has
-// Windows, Linux and macOS builds of the same engine), or 0.3.5-test7 or
-// 0.3.5-test5 (the same platforms); on Windows also 0.3.5-test4 or 0.3.4 with
+// cmake/BackportEngine.cmake: the 0.3.6-test9 testing build by default (it has
+// Windows, Linux and macOS builds of the same engine), or 0.3.5-test8, test7
+// or test5 (the same platforms); on Windows also 0.3.5-test4 or 0.3.4 with
 // -DFW_BACKPORT_ENGINE_VERSION=<version>.
 //
 // The Backport page replaces that program's window; every build, rebuild,
@@ -15,8 +15,12 @@
 //  * cwd = DATA_DIR, every PYTHON* variable removed, CREATE_NO_WINDOW on
 //    Windows; on Linux and macOS the worker leads a session (and process group)
 //    of its own, as the standalone program starts its workers;
-//  * stdout: one JSON object per line; `progress` and `result` are used,
-//    anything else (non-JSON, unknown events) is ignored;
+//  * stdout: one JSON object per line; `progress`, `result` and (0.3.6)
+//    `question` are used, anything else (non-JSON, unknown events) is ignored;
+//  * a `question` (sent only when the job asked for it, for example
+//    ask_import_risk) waits for one line on stdin: "answer build", "answer
+//    skip" or "answer cancel". Nobody to answer means "cancel": the worker
+//    never waits forever;
 //  * stdin stays open for the worker's whole life (EOF means cancel);
 //    cancel = "cancel\n", then after 1.5 s the process TREE is killed (Windows:
 //    taskkill /T /F; Linux and macOS: SIGTERM to the worker's process group,
@@ -59,10 +63,10 @@ namespace fw::bp {
 // One source for the engine version: cmake/BackportEngine.cmake
 // (FW_BACKPORT_ENGINE_VERSION; the fallbacks are its default).
 #ifndef FW_BACKPORT_ENGINE_VERSION_STR
-#define FW_BACKPORT_ENGINE_VERSION_STR "0.3.5-test8"
+#define FW_BACKPORT_ENGINE_VERSION_STR "0.3.6-test9"
 #endif
 #ifndef FW_BACKPORT_ENGINE_REVISION_STR
-#define FW_BACKPORT_ENGINE_REVISION_STR "3e08eda5-69525da297"
+#define FW_BACKPORT_ENGINE_REVISION_STR "3e08eda5-29ef078fd3"
 #endif
 #ifndef FW_BACKPORT_ENGINE_TESTING
 #define FW_BACKPORT_ENGINE_TESTING 1
@@ -147,6 +151,10 @@ public:
     // Starts `job`. On failure emits nothing and returns false with `error`.
     bool start(const QJsonObject& job, QString* error);
     void cancel();               // idempotent; restores ignore the kill rule
+    // Answers the open question: "build", "skip" or "cancel" (any other word
+    // is "cancel"). Does nothing when no question is open.
+    void answer(const QString& word);
+    bool hasOpenQuestion() const { return m_question; }
     bool isRunning() const;
     QString phase() const { return m_phase; }
     QString command() const { return m_cmd; }
@@ -154,6 +162,8 @@ public:
 
 signals:
     void progress(const QJsonObject& event); // {stage, label, detail, pct, phase}
+    // {kind, title, summary, ...}: the worker waits until answer() is called.
+    void question(const QJsonObject& event);
     void finished(const QJsonObject& result); // always exactly once after a successful start()
 
 private:
@@ -171,6 +181,7 @@ private:
     bool m_haveResult = false;
     bool m_cancelled = false;
     bool m_done = false;
+    bool m_question = false; // the worker waits for answer()
     QString m_phase; // the last progress phase; empty until the worker reports one
     QString m_cmd;
     QString m_jobPath;

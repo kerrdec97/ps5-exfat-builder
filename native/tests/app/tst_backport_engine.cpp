@@ -416,7 +416,9 @@ private slots:
 
     // A file that exists but cannot be parsed (cut short by a crash, bytes that
     // are not UTF-8) is never replaced: its content is all there is to recover.
-    void unreadableSettingsFileIsNotOverwritten()
+    // PS5 Backport GUI 0.3.6: a damaged file is set aside under a new name,
+    // byte for byte, and the change is saved in a fresh file.
+    void aDamagedSettingsFileIsSetAside()
     {
         const QByteArray cutShort = QByteArray("{\"scan_roots\": [\"D:/Games\", \"E:/Mo");
         const QByteArray notUtf8 = QByteArray("{\"output_dir\":\"D:/Sp") + QByteArray::fromHex("e4df") + QByteArray("\"}");
@@ -426,18 +428,22 @@ private slots:
             SettingsFile state = SettingsFile::Ok;
             QString why;
             const Settings s = loadSettings(&state, &why);
-            QCOMPARE(state, SettingsFile::Unreadable);
+            QCOMPARE(state, SettingsFile::Damaged);
             QVERIFY(!why.isEmpty());
             QVERIFY(s.scanRoots.isEmpty());
             Settings mine;
             mine.scanRoots = {QStringLiteral("D:\\New")};
             QString err;
-            QVERIFY(!saveSettings(mine, ScanRootsKey, &err));
-            QVERIFY2(err.contains(QStringLiteral("cannot be read")), qPrintable(err));
-            QVERIFY(!saveSettings(mine)); // the four-key form refuses as well
-            QFile f(folders().settingsPath);
+            QVERIFY2(saveSettings(mine, ScanRootsKey, &err), qPrintable(err));
+            QCOMPARE(loadSettings().scanRoots, mine.scanRoots);
+            const QFileInfo settings(folders().settingsPath);
+            const QFileInfoList kept = settings.dir().entryInfoList({settings.fileName() + QStringLiteral(".damaged-*")}, QDir::Files);
+            QCOMPARE(kept.size(), 1);
+            QFile f(kept.first().absoluteFilePath());
             QVERIFY(f.open(QIODevice::ReadOnly));
             QCOMPARE(f.readAll(), bytes);
+            f.close();
+            QVERIFY(f.remove());
         }
         // A file with nothing in it holds nothing to lose: it counts as absent.
         QVERIFY(writeFile(folders().settingsPath, "  \r\n"));

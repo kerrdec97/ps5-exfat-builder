@@ -388,6 +388,23 @@ private slots:
         QVERIFY(noOverlap());
     }
 
+    // One Shot does not stop for the import question: what the engine found is
+    // a warning of the finished job, in the engine's own words.
+    void whatTheEngineFoundIsAWarning()
+    {
+        const QString out = freshDir(QStringLiteral("export-findings"));
+        const QJsonObject params{{QStringLiteral("game"), m_game}, {QStringLiteral("targetSdk"), 4}, {QStringLiteral("output"), out}};
+        auto plain = runDirect(bp::kExportJob, params);
+        QVERIFY(plain.ok());
+        const QStringList usual = plain->warnings;
+        setMode("findings");
+        auto r = runDirect(bp::kExportJob, params);
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : r.error().toLogString()));
+        QVERIFY(!lastJob().contains(QStringLiteral("ask_import_risk"))); // nobody is there to answer
+        QCOMPARE(r->warnings, usual + QStringList({QStringLiteral("Import check: 2 functions are missing on FW 4.03"),
+                                                   QStringLiteral("1 possible module was not converted")}));
+    }
+
     // Apply off is the engine's promise. An engine that writes into the game
     // folder all the same is caught: the job fails and says what changed, and
     // nothing is built from the changed folder.

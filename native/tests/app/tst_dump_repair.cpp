@@ -43,7 +43,9 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QLabel>
 #include <QTest>
+#include <QTimer>
 #include <QtEndian>
 
 #include <atomic>
@@ -242,6 +244,29 @@ class TstDumpRepair : public QObject {
                 return s;
         return nullptr;
     }
+    // Waits for the check that ends a repair. A message in the middle of it
+    // waits for the user in an event loop of its own: a timer names it and
+    // closes it, or the test would hang until it is killed.
+    bool repairEnds()
+    {
+        QTimer watch;
+        QStringList stuck;
+        connect(&watch, &QTimer::timeout, this, [this, &stuck] {
+            for (auto* s : m_window->findChildren<ui::Sheet*>())
+                if (s->isOpen() && !qobject_cast<pages::DumpCheckSheet*>(s)) {
+                    QStringList said;
+                    for (auto* l : s->findChildren<QLabel*>())
+                        said << l->text();
+                    stuck << said.join(u'|');
+                    s->close(-1);
+                }
+        });
+        watch.start(15000);
+        const bool ended = QTest::qWaitFor([this] { return resultAfterRepair() != nullptr; }, 60000);
+        if (!stuck.isEmpty())
+            qWarning().noquote() << "The repair stopped at a message:" << stuck.join(u'\n');
+        return ended && stuck.isEmpty();
+    }
     void closeSheets()
     {
         for (auto* s : m_window->findChildren<ui::Sheet*>())
@@ -380,7 +405,7 @@ private slots:
         QVERIFY(sheet->repairButton()->isEnabled());
         sheet->repairButton()->click();
 
-        QTRY_VERIFY_WITH_TIMEOUT(resultAfterRepair(), 60000);
+        QVERIFY(repairEnds());
         QStringList expected{game + QStringLiteral("/Thumbs.db"), game + QStringLiteral("/data/.DS_Store"), game + QStringLiteral("/__MACOSX")};
         QStringList got = trashed();
         expected.sort();
@@ -409,7 +434,7 @@ private slots:
     void aHalfBackportedDumpIsRestoredThenBackported()
     {
         const QString game = makeGame(m_root.filePath(QStringLiteral("games/PPSA30002 Half Game")), QStringLiteral("PPSA30002"), QStringLiteral("Half Game"));
-        QVERIFY(write(game + QStringLiteral("/fakelib/libSceAgc.sprx"), "another tool's library"));
+        QVERIFY(write(game + QStringLiteral("/fakelib/libSceAgc.sprx"), plainElf())); // another tool's library
         QVERIFY(fwtest::writeTextFile(m_journal, R"({"state":"APPLIED"})"));
         QVERIFY(fwtest::writeTextFile(
             bp::folders().ledgerPath,
@@ -431,7 +456,7 @@ private slots:
         QVERIFY(engineJobs().isEmpty());
         sheet->repairButton()->click();
 
-        QTRY_VERIFY_WITH_TIMEOUT(resultAfterRepair(), 60000);
+        QVERIFY(repairEnds());
         const QList<QJsonObject> jobs = engineJobs();
         QCOMPARE(jobs.size(), 2);
         QCOMPARE(jobs[0].value(QStringLiteral("cmd")).toString(), QStringLiteral("restore"));
@@ -447,6 +472,27 @@ private slots:
         QVERIFY(trashed().isEmpty());
         QVERIFY(!backport()->isRepairing());
         QVERIFY(!backport()->isBusy());
+    }
+
+    // A dump the engine would refuse (an earlier backport copied into the game folder): the
+    // repair ends with the reason in its report. No message waits for an
+    // answer in the Backport tab, and no backport job is sent.
+    void aDumpNoBuildCanBeMadeFromEndsTheRepairWithTheReason()
+    {
+        const QString game = makeGame(m_root.filePath(QStringLiteral("games/PPSA30009 Cut Game")), QStringLiteral("PPSA30009"), QStringLiteral("Cut Game"));
+        QVERIFY(write(game + QStringLiteral("/FW 4xx backport files/fakelib/libSceAgc.sprx"), plainElf()));
+        QVERIFY(checked(game));
+        pages::DumpRepairSheet* sheet = library()->openRepair(game);
+        QVERIFY(sheet);
+        sheet->firmwareBox()->setCurrentIndex(sheet->firmwareBox()->findData(6));
+        QVERIFY(sheet->plan().backport && !sheet->plan().restore);
+        sheet->repairButton()->click();
+        QVERIFY(repairEnds());
+        QCOMPARE(stepStatuses(lastCheckDetails(game)), QStringList{QStringLiteral("backport:failed")});
+        const QString said = resultAfterRepair()->repairLines().join(u'\n');
+        QVERIFY2(said.contains(QStringLiteral("FW 4xx backport files")), qPrintable(said));
+        QVERIFY(engineJobs().isEmpty());
+        QVERIFY(!backport()->isBusy() && !backport()->isRepairing());
     }
 
     // eboot.bin missing: the sheet names it, there is no backport, and with

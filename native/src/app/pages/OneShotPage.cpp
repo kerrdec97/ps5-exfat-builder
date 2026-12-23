@@ -293,9 +293,11 @@ void OneShotPage::buildOptionsCard()
     card->setTitle(FW_TR("Options"));
     auto* body = card->body();
     // The Backport tab's options, with its names.
-    body->addWidget(switchRow(FW_TR("PS5 Pro fix"), FW_TR("For a black screen or GPU hang on a PS5 Pro."), m_proFix, card));
+    body->addWidget(switchRow(FW_TR("PS5 Pro GPU fix (Pro firmware below 12)"),
+                              FW_TR("Only for a black screen or GPU hang on a PS5 Pro, when a higher firmware did not help. Proved on one game."),
+                              m_proFix, card));
     body->addWidget(switchRow(FW_TR("PS5 Pro console (Pro FW 9.00+)"),
-                              FW_TR("A build for a PS5 Pro only: the game's own Pro checks answer Pro on every Pro firmware."),
+                              FW_TR("Turns on the game's own Pro mode on every Pro firmware from 9.00. Leave off for a base PS5."),
                               m_proConsole, card));
     m_offlineRow = switchRow(FW_TR("Offline mode (skip PSN sign-in)"),
                              FW_TR("For games that stop at a PSN sign-in or online screen. Online play is off."), m_offline, card);

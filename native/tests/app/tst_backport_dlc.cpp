@@ -1,4 +1,4 @@
-// Add DLC of the Backport tab (PS5 Backport GUI 0.3.5-test5, dlc.py ported in
+// Add DLC of the Backport tab (PS5 Backport GUI 0.3.6-test9, dlc.py ported in
 // app/backport/BackportDlc) and the job keys test5 reads: the "dlc" job, the
 // fakelib job's omit_appcontent / game_dir, the GTA VI title-package result.
 // Everything here is MOCK: canned web pages, synthetic folders and ZIPs, and
@@ -175,6 +175,167 @@ private slots:
         QCOMPARE(e[1].contentId, kDlcB.toLower());     // as written; offlineFind upper-cases it
         QCOMPARE(e[1].mountPoint, QStringLiteral("/app0/addcont0"));
         QCOMPARE(e[2].name, QStringLiteral("Named by key"));
+    }
+
+    // An existing dlc_emu.ini keeps what it sets: section type, settings,
+    // entries without a content ID; what dlc_emu 0.3 would not read is named.
+    void anExistingIniKeepsItsSettings()
+    {
+        const QString key = QStringLiteral("00112233445566778899AABBCCDDEEFF");
+        const QString text = QStringLiteral("\uFEFF[PSAC] ; first\ncontent_id=%1\nentitlement_key=%3\ndownload_status=NO_EXTRA_DATA\n"
+                                            "# Cars\n[PSAL]\ncontent_id=%2\ncolour=red\n"
+                                            "# Coins\n[PSAC]\nentitlement_label=COINS\nconsumable=true\nmount_point=/app0/dlc1\n"
+                                            "[PSVC]\ncontent_id=%2\n[PSAC]\ncontent_id=EP12\n[PSAC]\nmountable=true\n")
+                                 .arg(kDlcA.toLower(), kDlcB, key);
+        const dlc::IniRead r = dlc::iniEntries(text);
+        QCOMPARE(r.entries.size(), size_t(2));
+        QCOMPARE(r.entries[0].contentId, kDlcA);
+        QVERIFY(r.entries[0].hasKey() && r.entries[0].hasOwnSettings());
+        QCOMPARE(r.entries[1].section, QStringLiteral("PSAL"));
+        QCOMPARE(r.entries[1].name, QStringLiteral("Cars"));
+        QVERIFY(!r.entries[1].hasKey() && r.entries[1].hasOwnSettings());
+        QCOMPARE(r.notes, (QStringList{QStringLiteral("dlc_emu.ini: colour of CARPACK000000002 is not a dlc_emu 0.3 setting and is left out (dlc_emu "
+                                                      "skips an entry that has one)"),
+                                       QStringLiteral("dlc_emu.ini: [PSVC] is not a dlc_emu 0.3 section, so CARPACK000000002 is left out"),
+                                       QStringLiteral("dlc_emu.ini: EP12 is not a 36-character content ID, so it is left out"),
+                                       QStringLiteral("dlc_emu.ini: an entry without a content ID is not a 36-character content ID, so it is left out")}));
+        // What the worker's job gets (worker.dlc_job: entries and kept).
+        QCOMPARE(r.entries[0].toJob(),
+                 (QJsonObject{{QStringLiteral("content_id"), kDlcA}, {QStringLiteral("name"), QString()}, {QStringLiteral("mount_point"), QString()},
+                              {QStringLiteral("section"), QStringLiteral("PSAC")},
+                              {QStringLiteral("settings"), QJsonObject{{QStringLiteral("entitlement_key"), key},
+                                                                       {QStringLiteral("download_status"), QStringLiteral("NO_EXTRA_DATA")}}}}));
+        QCOMPARE(dlc::keptJob(r.kept),
+                 (QJsonArray{QJsonObject{{QStringLiteral("section"), QStringLiteral("PSAC")}, {QStringLiteral("name"), QStringLiteral("Coins")},
+                                         {QStringLiteral("settings"), QJsonObject{{QStringLiteral("entitlement_label"), QStringLiteral("COINS")},
+                                                                                  {QStringLiteral("consumable"), QStringLiteral("true")},
+                                                                                  {QStringLiteral("mount_point"), QStringLiteral("/app0/dlc1")}}}}}));
+        // The key is never shown, only that one is set.
+        QVERIFY(dlc::entryText(r.entries[0]).endsWith(QStringLiteral("entitlement key")));
+        QVERIFY(dlc::entryText(r.entries[1]).endsWith(QStringLiteral("own settings")));
+        const QString tip = dlc::entryTip(r.entries[0]);
+        QVERIFY2(tip.endsWith(QStringLiteral("Kept from the dlc_emu.ini: [PSAC] entitlement_key=(set), download_status=NO_EXTRA_DATA")), qPrintable(tip));
+        QVERIFY(!tip.contains(key));
+    }
+
+    // The package's own list through findDlc: settings survive the store's
+    // copy of an entry, another region's entries are said with what to do.
+    void theOwnListSurvivesTheSearch()
+    {
+        QTemporaryDir root;
+        const QString game = root.filePath(QStringLiteral("game"));
+        QVERIFY(write(game + QStringLiteral("/sce_sys/param.json"), param(kBase, QStringLiteral("The Game"))));
+        QVERIFY(write(game + QStringLiteral("/dlc_emu.ini"),
+                      QStringLiteral("[PSAL]\ncontent_id=%1\nentitlement_key=AB\n[PSAC]\ncontent_id=UP9999-PPSA01234_00-REGIONONLY000001\n"
+                                     "[PSAC]\nlabel=SERVICE\n")
+                          .arg(kDlcA)
+                          .toUtf8()));
+        FakeWeb web;
+        const auto r = dlc::findDlc(QString(), {game, game}, true, web.fetch());
+        QVERIFY(r.ok());
+        const dlc::Found& f = r.value();
+        const auto a = std::find_if(f.entries.begin(), f.entries.end(), [](const dlc::Entry& e) { return e.contentId == kDlcA; });
+        QVERIFY(a != f.entries.end());
+        QCOMPARE(a->name, QStringLiteral("Map Pack (store name)"));
+        QCOMPARE(a->section, QStringLiteral("PSAL"));
+        QVERIFY(a->hasKey());
+        QCOMPARE(f.kept.size(), size_t(1)); // once, though the folder was read twice
+        const QString lost = QStringLiteral("the package's dlc_emu.ini lists 1 DLC with another store region's content ID (UP9999, this game is EP1234): "
+                                            "left out. If they belong to this copy of the game, add them with \"Read a dlc_emu.ini\u2026\".");
+        QVERIFY2(f.warnings.contains(lost), qPrintable(f.warnings.join(u'\n')));
+        const QString status = dlc::statusText(f);
+        QVERIFY2(status.contains(QStringLiteral("\nFrom a dlc_emu.ini: 1 DLC keep their own settings (1 with an entitlement key); 1 other entry of it (no "
+                                                "content ID) is kept as it is.\n")),
+                 qPrintable(status));
+        QVERIFY(status.contains(lost)); // whole: what to do is at its end
+    }
+
+    // "Read a dlc_emu.ini...": into the found list, or a new one.
+    void readingAnIniTheUserPicks()
+    {
+        QTemporaryDir root;
+        const QString ini = root.filePath(QStringLiteral("mine.ini"));
+        QVERIFY(write(ini, QStringLiteral("\uFEFF[PSAC]\ncontent_id=%1\nentitlement_key=AB\n[PSAC]\ncontent_id=%2\n"
+                                          "[PSAC]\ncontent_id=EP1234-PPSA99999_00-NOTTHISGAME00001\n")
+                               .arg(kPass, kDlcB)
+                               .toUtf8()));
+        dlc::Found have;
+        have.titleId = QStringLiteral("PPSA01234");
+        dlc::Entry pass, map;
+        pass.contentId = kPass;
+        pass.name = QStringLiteral("Season Pass");
+        pass.ticked = false;
+        pass.reason = QStringLiteral("a season pass");
+        map.contentId = kDlcA;
+        have.entries = {map, pass};
+        dlc::setTicks(have, {{map.label(), false}});
+        QVERIFY(!have.entries[0].ticked);
+        auto r = dlc::readIniFile(ini, have, QString(), {});
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : r.error().message));
+        QCOMPARE(r.value().warnings, (QStringList{QStringLiteral("Read mine.ini: 1 DLC took its settings, 1 added."),
+                                                  QStringLiteral("1 entry of that file belongs to another game and is not used")}));
+        QCOMPARE(r.value().entries.size(), size_t(3));
+        QCOMPARE(r.value().entries[2].contentId, kDlcA); // the user's own untick stays
+        QVERIFY(!r.value().entries[2].ticked);
+        const auto p = std::find_if(r.value().entries.begin(), r.value().entries.end(), [](const dlc::Entry& e) { return e.contentId == kPass; });
+        QVERIFY(p->ticked && p->reason.isEmpty() && p->hasKey());
+        QCOMPARE(p->sources, QStringList{QStringLiteral("the dlc_emu.ini you chose")});
+
+        // Nothing found yet: the file itself names the game; then what is typed.
+        r = dlc::readIniFile(ini, std::nullopt, QString(), {});
+        QVERIFY(r.ok());
+        QCOMPARE(r.value().titleId, QStringLiteral("PPSA01234"));
+        QCOMPARE(r.value().entries.size(), size_t(2));
+        r = dlc::readIniFile(ini, std::nullopt, QStringLiteral("PPSA05555"), {});
+        QVERIFY(!r.ok());
+        QCOMPARE(r.error().message, QStringLiteral("mine.ini was not read: That file has no dlc_emu entry for PPSA05555"));
+        QVERIFY(write(ini, QByteArray(32 * 1024 + 1, '#')));
+        QCOMPARE(dlc::readIniFile(ini, have, QString(), {}).error().message,
+                 QStringLiteral("mine.ini was not read: That file is larger than the 32 KiB dlc_emu reads"));
+        QVERIFY(write(ini, "[PSAC]\nlabel=X\n"));
+        QCOMPARE(dlc::readIniFile(ini, std::nullopt, QString(), {}).error().message,
+                 QStringLiteral("mine.ini was not read: Type the game's ID first, or press Find DLC"));
+
+        // Mounting DLC data needs AppContent, also for an entry that is only kept.
+        QVERIFY(!dlc::needsAppContent(have));
+        have.kept.push_back({QStringLiteral("PSAC"), {}, {{QStringLiteral("label"), QStringLiteral("X")}, {QStringLiteral("mount_point"), QStringLiteral("/app0/dlc1")}}});
+        QVERIFY(dlc::needsAppContent(have));
+    }
+
+    // A list or param.json too large to be one is not read, and that is said.
+    void filesThatAreTooLargeAreNotRead()
+    {
+        QTemporaryDir root;
+        const QString game = root.filePath(QStringLiteral("game"));
+        QVERIFY(write(game + QStringLiteral("/dlc_emu.ini"), QByteArray((8 << 20) + 1, ' ')));
+        QCOMPARE(dlc::offlineFind(game, QStringLiteral("PPSA01234")).notes,
+                 QStringList{QStringLiteral("game could not be read completely: dlc_emu.ini is larger than 8 MiB; it is not read")});
+        const QString zipPath = root.filePath(QStringLiteral("a.zip"));
+        zip::Writer w;
+        QVERIFY(w.open(zipPath).ok());
+        QVERIFY(w.addData(QStringLiteral("dlc_emu.ini"), QByteArray((8 << 20) + 1, ' ')).ok());
+        QVERIFY(w.finish().ok());
+        QCOMPARE(dlc::offlineFind(zipPath, QStringLiteral("PPSA01234")).notes,
+                 QStringList{QStringLiteral("a.zip could not be read completely: dlc_emu.ini in the ZIP is larger than 8 MiB; it is not read")});
+
+        // A password-protected member (the flag set in both of its headers).
+        const QString locked = root.filePath(QStringLiteral("b.zip"));
+        zip::Writer l;
+        QVERIFY(l.open(locked).ok());
+        QVERIFY(l.addData(QStringLiteral("dlc_emu.ini"), "[PSAC]\n").ok());
+        QVERIFY(l.finish().ok());
+        QFile f(locked);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QByteArray b = f.readAll();
+        const qsizetype central = b.indexOf("PK\x01\x02");
+        QVERIFY(central > 0);
+        b[6] = char(b[6] | 1);
+        b[central + 8] = char(b[central + 8] | 1);
+        QVERIFY(f.seek(0) && f.write(b) == b.size());
+        f.close();
+        QCOMPARE(dlc::offlineFind(locked, QStringLiteral("PPSA01234")).notes,
+                 QStringList{QStringLiteral("b.zip could not be read completely: the file dlc_emu.ini in the ZIP is password-protected (encrypted). This "
+                                            "program cannot open a password-protected ZIP: make the ZIP again without a password")});
     }
 
     void contentIdsInAStream()
@@ -490,8 +651,7 @@ private slots:
         QCOMPARE(d.first().second, QStringLiteral("V24 PRO (PS5 Pro FW 9.05+). Console results: users"));
         const QJsonObject note{{QStringLiteral("title_recipe"), QJsonObject{{QStringLiteral("used"), false}, {QStringLiteral("note"), QStringLiteral("Another version")}}}};
         QCOMPARE(pages::BackportPage::newerEngineDetails(note).first().second, QStringLiteral("Another version"));
-        if (QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test5") || QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test7")
-            || QLatin1String(kEngineVersion) == QLatin1String("0.3.5-test8"))
+        if (QLatin1String(kEngineVersion) != QLatin1String("0.3.4") && QLatin1String(kEngineVersion) != QLatin1String("0.3.5-test4"))
             QVERIFY(pages::BackportPage::engineHasDlc());
     }
 };

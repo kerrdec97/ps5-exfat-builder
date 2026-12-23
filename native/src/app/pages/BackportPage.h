@@ -1,8 +1,9 @@
 #pragma once
 
-// Backport — the owner's PS5 Backport GUI (the 0.3.5-test8 testing build by
-// default on Windows, Linux and macOS, or 0.3.5-test7 or test5; on Windows
-// 0.3.5-test4 or 0.3.4 too, see cmake/BackportEngine.cmake), built into the app.
+// Backport — the owner's PS5 Backport GUI (the 0.3.6-test9 testing build by
+// default on Windows, Linux and macOS, or 0.3.5-test8, test7 or test5; on
+// Windows 0.3.5-test4 or 0.3.4 too, see cmake/BackportEngine.cmake), built
+// into the app.
 //
 // The page is a native, v5-styled replacement for that program's window and
 // behaves one-to-one: the same scan rules, options, dialogs, texts, run order
@@ -12,13 +13,19 @@
 //
 // Layout: Game library (scan folders, search, tick games) · Progress and
 // Activity on the left; Save to (backport ZIPs, originals backup ZIPs),
-// Options (Target SDK, Apply, PS5 Pro fix, PS5 Pro console / build, Offline
-// mode, and from 0.3.5-test7 "Allow a Target SDK above a game's own SDK"), the
-// black-screen tip and Backups & support on the right; Start Backport /
-// Cancel, "Switch AMPR / PlayGo…" and (0.3.5-test5) "Add DLC…" in the page
-// header. From 0.3.5-test8: "Extra builds" (the + beside Target SDK),
-// "Explain a console crash…" (Backups & support and a game's menu), "Report a
-// test result…" and the ShadowMountPlus 1.7 package (a game's menu).
+// Options (Target SDK with its Extra builds +, Apply, PS5 Pro console, Offline
+// mode: what that window has, and nothing else), the black-screen tip,
+// Settings (Your console, Game packages, Troubleshooting with the PS5 Pro GPU
+// fix and "Allow a Target SDK above a game's own SDK") and Backups & support on
+// the right; Start Backport / Cancel, "Switch AMPR / PlayGo…", "Add DLC…" and
+// "More tools" (the jobs on a ZIP or folder the user chooses, and the checks of
+// the ticked games) in the page header. A game's own jobs are in its menu.
+//
+// Before a run (0.3.6) every ticked game folder is checked for a broken dump
+// (BackportDumpCheck.h) and, when the console's firmware is set, the Target
+// SDK is checked against it (BackportConsoleFw.h). During it the worker may ask
+// whether to build a game whose imports a firmware lacks (onQuestion).
+// What the 0.3.6 window added lives in BackportPageChecks.cpp.
 //
 // A dump repair (GitHub #26, app/services/DumpRepair.h) hands its restore and
 // backport steps to this page (navigation argument "repair"): the game is
@@ -30,6 +37,7 @@
 
 #include "app/backport/BackportCore.h"
 #include "app/backport/BackportCrash.h"
+#include "app/backport/BackportDumpCheck.h"
 #include "app/backport/BackportHost.h"
 #include "app/pages/Page.h"
 #include "app/services/AppStores.h"
@@ -40,6 +48,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QUrl>
 
@@ -75,6 +86,11 @@ struct BackportRow {
     QString detail;
     QJsonObject result;
     int pct = 0;
+    // This session's checks of the game (no build): the import report, what the
+    // game has for a PS5 Pro, and whether the dump check stops a build.
+    QJsonObject importCheck;
+    QString proInfo;
+    bool dumpStop = false;
 };
 
 class BackportGameModel : public QAbstractTableModel {
@@ -171,6 +187,9 @@ public:
     // on a pool thread, as the real one); an empty function restores it.
     using PreflightFn = std::function<bp::Preflight(const QString& out, const QString& bak, const QStringList& games)>;
     static void setPreflightForTests(PreflightFn fn);
+    // Tests only: replaces the check of each game folder before a run.
+    using DumpCheckFn = std::function<bp::dumpcheck::Report(const QString& folder, const QString& sdk)>;
+    static void setDumpCheckForTests(DumpCheckFn fn);
 
     // The "sdk" job that rebuilds a backport ZIP with Target SDK `pair`. For
     // the row's own ZIP from this session (`ownRow`), the job also names the
@@ -196,6 +215,17 @@ public:
     // True for 0.3.5-test8 and later: the explain and smplus jobs, and the
     // window's Extra builds and test-result report that came with them.
     static bool engineHasTest8Tools();
+    // True for 0.3.6 and later: the import check (its question before a build
+    // and the "check" job), the console's firmware in a job, game packages
+    // (.pkg) as a source and their update package.
+    static bool engineHasImportCheck();
+    // A game left out at the import check question ("Skip this game"): shown
+    // as "Skipped", neither a failure nor a cancelled run.
+    static bool skippedByUser(const QJsonObject& result);
+    // "about 12 min left" from the time the finished games took; "" when not known.
+    static QString batchLeft(const QList<qint64>& tookMs, int remaining);
+    // This session's results as plain text for a report (file names, no folders).
+    static QString sessionResultsText(const std::vector<BackportRow>& rows);
 
     // Extra builds (0.3.5-test8, the + beside Target SDK): after each game's
     // backport, the SDK N builds of its FW 4xx ZIP and a PS5 Pro build, each
@@ -243,10 +273,11 @@ public:
     struct DlcChoice {
         QString titleId, title;
         QJsonArray entries;     // dlc::Entry::toJob() of the ticked DLC
+        QJsonArray kept;        // dlc::keptJob(): what an existing dlc_emu.ini holds besides DLC
         bool appcontent = true; // false: "Leave out libSceAppContent.sprx"
     };
     // The "dlc" job for a backport ZIP or backported folder (worker.dlc_job of
-    // 0.3.5-test5): package, output_root, entries, appcontent, title_id,
+    // 0.3.5-test5): package, output_root, entries, kept, appcontent, title_id,
     // title (the game's when the lookup found none) and version.
     static QJsonObject dlcJob(const QString& src, const QString& outputRoot, const DlcChoice& c, const QString& rowTitle,
                               const QString& rowVersion);
@@ -260,7 +291,8 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class Kind { Backport, Sdk, ProBuild, Fakelib, Restore, Dlc, Explain, SmPlus };
+    enum class Kind { Backport, Sdk, ProBuild, Fakelib, Restore, Dlc, Explain, SmPlus, Check, DumpCheck };
+    static PreflightFn preflightHook(); // what setPreflightForTests() set
     struct Item {
         QJsonObject job;
         QString rowKey; // empty for a chosen file
@@ -272,6 +304,7 @@ private:
     void buildLibraryCard();
     void buildProgressCard();
     void buildSideColumn(QVBoxLayout* into);
+    void buildSettingsCard(QVBoxLayout* into); // Your console, Game packages, Troubleshooting
     void updateLibraryState();
     void updateStats();
     void updateModeLine();
@@ -287,6 +320,7 @@ private:
     bool engineUsable(); // says why when it is not
     void showEngineState();
     void offerInterruptedRestores();
+    bool offerRestore(const QJsonObject& row);
 
     // scanning
     void addRoots(const QStringList& dirs);
@@ -298,7 +332,25 @@ private:
     // runs
     void startOrCancel();
     void startRun(const QStringList& keys);
+    // The checks before a run, on a pool thread: the game folders, each game's
+    // own SDK (eboot.bin is read when param.json's is too low), then the
+    // destinations. A question in between starts them again for the games left.
+    struct StartChecks {
+        QList<QPair<QString, bp::dumpcheck::Report>> dumps; // by row key
+        QList<QPair<QString, QString>> dumpErrors;
+        QHash<QString, bp::Game> read; // rows whose eboot.bin was read
+        QStringList aboveOwnSdk;
+        bool destinations = false; // `pf` was made
+        bp::Preflight pf;
+    };
+    void startChecks(const QStringList& keys);
+    void startChecksDone(const StartChecks& checks, const QStringList& keys);
+    // A run that ends in its checks: Idle, and a repair that waited for it ends.
+    void stopBeforeRun(const QString& why);
     void preflightDone(const bp::Preflight& pf, const QStringList& keys, const QStringList& dirs);
+    // The ticked games to build while a search hides some; none: do not start.
+    QStringList shownOrAll(const QStringList& keys);
+    void showDumpReports(const QList<QPair<QString, bp::dumpcheck::Report>>& reports);
     void beginRun(const QStringList& keys);
     bool idleForNewWork(); // says "wait" when a run or its check is active
     // False, with the reason shown, while a PS5 Backport GUI that this app did
@@ -315,6 +367,9 @@ private:
     void runNext();
     void startWorker(const QJsonObject& job);
     void onProgress(const QJsonObject& ev);
+    void onQuestion(bp::Worker* worker, const QJsonObject& ev);
+    ui::Sheet* importQuestionSheet(const QString& name, const QJsonObject& ev, bool moreFollow);
+    void closeQuestion();
     void onFinished(const QJsonObject& result);
     void rowResult(BackportRow& row, const QJsonObject& r);
     void runFinished();
@@ -337,13 +392,23 @@ private:
     void showDetails(const QString& key);
     void rebuildWithSdk(const QStringList& keys);
     void makeProBuild(const QStringList& keys);
-    // GitHub #102: the backport as an installable update package (Build image ›
-    // FPKG › Backport, filled in); the row's backport ZIP when it has one.
-    void packageAsUpdate(const QString& key);
-    // The row "Make a package…" acts on: the one selected row with a backport
-    // ZIP, else the only row of the last run that made one; "" when none.
-    QString packageCandidate() const;
-    void updatePackageButton();
+    void showToolsMenu(); // More tools
+    void explainSdkRebuild();
+    // Whether the game has a backport of its own for the tools to work on.
+    static bool ownBackport(const BackportRow& row);
+    void restoreRow(const QString& key);
+    void checkDumps(const QStringList& keys);
+    void dumpChecksDone(const QList<QPair<QString, bp::dumpcheck::Report>>& reports, const QList<QPair<QString, QString>>& errors);
+    void checkImports(const QStringList& keys);
+    void importChecksDone(bool cancelled);
+    void showImportReport(const QString& key);
+    ui::Sheet* reportSheet(const QString& title, const QString& about, const QStringList& lines, const QString& copiedLine);
+    void copySessionResults();
+    // Your console
+    void saveConsole();
+    void showConsole(); // the fields as the settings have them
+    void savedConsolesMenu();
+    void updateSdkLine();
     void switchFakelib(const QStringList& keys);
     bool chooseFakelib(const QStringList& names, bool anyZip, QJsonValue* ampr, QJsonValue* playgo, bool* omitAppContent);
     void addDlc(const QStringList& keys);
@@ -360,6 +425,7 @@ private:
         QString error;
         QList<bp::crash::LogText> logs;
         QStringList titles;
+        QString crashed; // the game that crashed, or the last one started
         QString ran; // the firmware the console's build was for ("4.00")
         bool anyException = false;
         std::optional<bp::crash::Build> build;
@@ -370,7 +436,12 @@ private:
     ui::Sheet* explanationSheet(const QStringList& lines);
     void makeSmplus(const QStringList& keys);
     void reportTestResult(const QString& key);
-    void exportLogs(const QString& note, bool showSheet);
+    // `ask`: first what the ZIP will hold, and it is written only on Yes.
+    // fpkg-cli for game packages: the Backport settings' own, else the one
+    // chosen in Settings > Tools for DLC, or the one a private build carries.
+    QString fpkgCliToUse(const QString& own) const;
+    void exportLogs(const QString& note, bool showSheet, bool ask = false);
+    void writeSupportZip(const bp::SupportRequest& req, bool showSheet);
     void syncLibraryStatus();
     void reportProblem();
     void openPath(const QString& path);
@@ -396,7 +467,7 @@ private:
     bool persistAllowed() const;
     bool reloadSettings(int changing = 0);
     void persistSettings(int keys);
-    void showSettingsProblem(const QString& title, const QString& message);
+    void showSettingsProblem(const QString& title, const QString& message, bool replaced = false);
 
     QStringList selectedKeys() const; // highlighted rows (view selection)
     QStringList checkedKeys() const;
@@ -448,6 +519,13 @@ private:
     Kind m_kind = Kind::Backport;
     QStringList m_runKeys;
     int m_runIndex = 0;
+    QSet<QString> m_dumpsSeen; // game folders checked for this Start
+    bool m_buildAtRisk = false; // "Build all, don't ask again in this run"
+    QPointer<ui::Sheet> m_question; // the worker waits for its answer
+    QElapsedTimer m_gameClock, m_questionClock;
+    qint64 m_questionMs = 0;
+    QList<qint64> m_gameTimes; // what the run's finished games took
+    std::shared_ptr<std::atomic_bool> m_dumpCancel;
     QString m_runRowKey;
     std::vector<Item> m_items;
     std::vector<std::pair<Item, QJsonObject>> m_batchResults;
@@ -483,6 +561,7 @@ private:
     QPushButton* m_start;
     QPushButton* m_switchBtn;
     QPushButton* m_dlcBtn;
+    QPushButton* m_toolsBtn = nullptr;
     ui::Card* m_libraryCard;
     ui::Card* m_progressCard;
     ui::Card* m_activityCard;
@@ -506,13 +585,11 @@ private:
     QTextEdit* m_logBox;
     QPushButton* m_openOutput;
     QPushButton* m_retry;
-    QPushButton* m_package = nullptr;
     ui::PathField* m_outField;
     ui::PathField* m_bakField;
     QComboBox* m_sdk;
     ui::IconButton* m_extraBtn = nullptr; // 0.3.5-test8 engines only
-    QPushButton* m_explainBtn = nullptr;  // 0.3.5-test8 engines only
-    QLabel* m_sdkCaption;
+    QLabel* m_sdkCaption; // which console an SDK is for; what loads on yours once its firmware is set
     ui::Switch* m_apply;
     ui::Switch* m_proFix;
     ui::Switch* m_proBuild;
@@ -521,6 +598,15 @@ private:
     ui::Switch* m_sdkRaise = nullptr; // 0.3.5-test7 and later (engineHasSdkRaise)
     QWidget* m_sdkRaiseRow = nullptr;
     QSpinBox* m_depth;
+    QLineEdit* m_consoleFw = nullptr;
+    QComboBox* m_consoleModel = nullptr;
+    QLineEdit* m_consoleName = nullptr;
+    ui::MessageRow* m_consoleNote = nullptr;
+    QPushButton* m_consolesBtn = nullptr;
+    ui::Card* m_settingsCard = nullptr;
+    ui::PathField* m_fpkgCli = nullptr;
+    ui::Switch* m_updatePkg = nullptr;
+    QWidget* m_packagesBox = nullptr;
     ui::Badge* m_engineBadge;
     QLabel* m_engineLine;
     ui::InfoBar* m_engineBar;

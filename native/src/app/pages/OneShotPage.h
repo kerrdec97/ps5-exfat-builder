@@ -12,8 +12,8 @@
 //               folder, ZSTD image)
 //   Save to     the output folder; the name follows Settings › Build ›
 //               Output name, with "(backport N.xx)" after it
-//   Options     the Backport tab's PS5 Pro fix, PS5 Pro console and Offline
-//               mode; FPKG: both backport packages; keep the backport ZIP;
+//   Options     the Backport tab's PS5 Pro GPU fix, PS5 Pro console and
+//               Offline mode; FPKG: both backport packages; keep the backport ZIP;
 //               "Remove languages (beta)", off by default, with the beta note
 //               and the game's languages
 // A note under Save to says where the work happens (hard links, or a copy in

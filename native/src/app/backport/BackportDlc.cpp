@@ -29,8 +29,17 @@ namespace {
 const QString kStore = QStringLiteral("https://store.playstation.com");
 const QString kProspero = QStringLiteral("https://www.prosperopatches.com");
 const QString kCidPattern = QStringLiteral("[A-Z]{2}[0-9]{4}-[A-Z]{4}[0-9]{5}_[0-9]{2}-[A-Z0-9]{16}");
-constexpr qint64 kParamLimit = 16LL * 1024 * 1024;
-constexpr qint64 kIniReadLimit = 16LL * 1024 * 1024;
+constexpr qint64 kSmallLimit = 8LL << 20; // the largest ini / json file that is read whole
+// Every setting the bundled dlc_emu 0.3 libraries read. dlc_emu skips an entry
+// that has any other key, so nothing else is ever written.
+const QStringList kIniKeys{QStringLiteral("content_id"), QStringLiteral("label"), QStringLiteral("entitlement_label"),
+                           QStringLiteral("entitlement_key"), QStringLiteral("download_status"), QStringLiteral("mount_point"),
+                           QStringLiteral("mountable"), QStringLiteral("service_label"), QStringLiteral("np_service_label"),
+                           QStringLiteral("consumable"), QStringLiteral("is_consumable"), QStringLiteral("use_limit"),
+                           QStringLiteral("active_flag"), QStringLiteral("active_date"), QStringLiteral("inactive_date")};
+// What names an entry without a content ID.
+const QStringList kIdentKeys{QStringLiteral("label"), QStringLiteral("entitlement_label"), QStringLiteral("service_label"),
+                             QStringLiteral("np_service_label")};
 constexpr qint64 kFetchLimit = 20LL << 20;
 constexpr int kFetchTimeoutMs = 15000;
 
@@ -110,11 +119,108 @@ QString findOnDisk(const QString& root, const QString& rel)
     return QFileInfo(cur).isFile() ? out.join(u'/') : QString();
 }
 
-QByteArray readFile(const QString& path, qint64 limit, bool* ok)
+// A small file of the game folder (dlc_emu.ini, a param.json), read whole.
+Result<QByteArray> smallFile(const QString& path)
 {
     QFile f(path);
-    *ok = f.open(QIODevice::ReadOnly) && f.size() <= limit;
-    return *ok ? f.readAll() : QByteArray();
+    if (!f.open(QIODevice::ReadOnly))
+        return Error(ErrorCode::IoError, f.errorString());
+    if (f.size() > kSmallLimit)
+        return Error(ErrorCode::InvalidArgument,
+                     FW_TR("%1 is larger than %2 MiB; it is not read").arg(QFileInfo(path).fileName()).arg(kSmallLimit >> 20));
+    return f.readAll();
+}
+
+// Why a member could not be read, as a sentence for the user.
+QString zipProblem(const zip::Entry& e, const Error& error)
+{
+    return e.encrypted ? FW_TR("the file %1 in the ZIP is password-protected (encrypted). This program cannot open a "
+                               "password-protected ZIP: make the ZIP again without a password")
+                             .arg(e.name)
+                       : error.message;
+}
+
+// The same for a member of a ZIP.
+Result<QByteArray> smallMember(zip::Reader& z, const zip::Entry& e)
+{
+    if (e.uncompressedSize > quint64(kSmallLimit))
+        return Error(ErrorCode::InvalidArgument, FW_TR("%1 in the ZIP is larger than %2 MiB; it is not read").arg(e.name).arg(kSmallLimit >> 20));
+    auto data = z.readAll(e, kSmallLimit);
+    if (!data.ok())
+        return Error(data.error().code, zipProblem(e, data.error()));
+    return data;
+}
+
+QString settingOf(const Settings& s, const QString& key)
+{
+    for (const auto& [k, v] : s)
+        if (k == key)
+            return v;
+    return {};
+}
+
+QJsonObject settingsJob(const Settings& s)
+{
+    QJsonObject o;
+    for (const auto& [k, v] : s)
+        o.insert(k, v);
+    return o;
+}
+
+// One [SECTION] of a dlc_emu.ini: its keys in the file's order, without "name".
+struct IniSection {
+    QString section, name;
+    Settings keys;
+    QString value(const QString& key) const { return settingOf(keys, key); }
+};
+
+std::vector<IniSection> parseSections(const QString& text)
+{
+    std::vector<IniSection> out;
+    QString lastComment;
+    // A header may carry a comment ("[PSAC] ; second"); one of any other name
+    // still starts a new entry, so its lines never land in the entry before it.
+    static const QRegularExpression sectionRe(QStringLiteral("^\\[([^\\]]*)\\]\\s*(?:[;#].*)?$"));
+    static const QRegularExpression lines(QStringLiteral("\r\n|\r|\n|\v|\f|\x1c|\x1d|\x1e|\u0085|\u2028|\u2029"));
+    qsizetype bom = 0; // a file saved as "UTF-8 with BOM"
+    while (bom < text.size() && text.at(bom) == QChar(0xFEFF))
+        ++bom;
+    for (const QString& rawLine : text.mid(bom).split(lines)) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty())
+            continue;
+        if (line.startsWith(u'#') || line.startsWith(u';')) {
+            qsizetype i = 0;
+            while (i < line.size() && (line.at(i) == u'#' || line.at(i) == u';' || line.at(i) == u' '))
+                ++i;
+            lastComment = line.mid(i).trimmed();
+            continue;
+        }
+        if (const auto m = sectionRe.match(line); m.hasMatch()) {
+            out.push_back({m.captured(1).trimmed().toUpper(), lastComment, {}});
+            lastComment.clear();
+            continue;
+        }
+        const qsizetype eq = line.indexOf(u'=');
+        if (eq < 0 || out.empty()) {
+            lastComment = line; // a bare name line (as in some hand-made files)
+            continue;
+        }
+        IniSection& cur = out.back();
+        const QString key = line.left(eq).trimmed().toLower(), value = line.mid(eq + 1).trimmed();
+        if (key == u"section") {
+            cur.section = value;
+        } else if (key == u"name") {
+            cur.name = value;
+        } else {
+            const auto have = std::find_if(cur.keys.begin(), cur.keys.end(), [&key](const auto& kv) { return kv.first == key; });
+            if (have != cur.keys.end())
+                have->second = value;
+            else
+                cur.keys.append({key, value});
+        }
+    }
+    return out;
 }
 
 QString fetchProblem(int status, const QByteArray& body, const QString& what)
@@ -153,7 +259,27 @@ bool isTitleId(const QString& s)
 
 QJsonObject Entry::toJob() const
 {
-    return {{QStringLiteral("content_id"), contentId}, {QStringLiteral("name"), name}, {QStringLiteral("mount_point"), mountPoint}};
+    QJsonObject o{{QStringLiteral("content_id"), contentId}, {QStringLiteral("name"), name}, {QStringLiteral("mount_point"), mountPoint}};
+    if (hasOwnSettings()) {
+        o.insert(QStringLiteral("section"), section);
+        o.insert(QStringLiteral("settings"), settingsJob(settings));
+    }
+    return o;
+}
+
+bool Entry::hasKey() const { return !settingOf(settings, QStringLiteral("entitlement_key")).isEmpty(); }
+
+QJsonObject KeptEntry::toJob() const
+{
+    return {{QStringLiteral("section"), section}, {QStringLiteral("name"), name}, {QStringLiteral("settings"), settingsJob(settings)}};
+}
+
+QJsonArray keptJob(const std::vector<KeptEntry>& kept)
+{
+    QJsonArray a;
+    for (const KeptEntry& k : kept)
+        a.append(k.toJob());
+    return a;
 }
 
 QString cleanName(const QString& s)
@@ -224,9 +350,8 @@ Identity identity(const QString& src)
         const QString rel = findOnDisk(src, QStringLiteral("sce_sys/param.json"));
         if (rel.isEmpty())
             return {};
-        bool ok = false;
-        const QByteArray data = readFile(QDir(src).filePath(rel), kParamLimit, &ok);
-        return ok ? paramIdentity(data) : Identity{};
+        const auto data = smallFile(QDir(src).filePath(rel));
+        return data.ok() ? paramIdentity(data.value()) : Identity{};
     }
     if (!fi.isFile())
         return {};
@@ -236,7 +361,7 @@ Identity identity(const QString& src)
     const zip::Entry* m = zipMember(z.entries(), QStringLiteral("sce_sys/param.json"));
     if (!m)
         return {};
-    auto data = z.readAll(*m, kParamLimit);
+    const auto data = smallMember(z, *m);
     return data.ok() ? paramIdentity(data.value()) : Identity{};
 }
 
@@ -254,45 +379,65 @@ QPair<QString, QString> parseQuery(const QString& text)
 
 std::vector<IniEntry> parseIni(const QString& text)
 {
-    struct Raw {
-        QString section;
-        QHash<QString, QString> keys;
-    };
-    std::vector<Raw> raw;
-    QString lastComment;
-    static const QRegularExpression sectionRe(QStringLiteral("^\\[([A-Z]+)\\]$"), QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression lines(QStringLiteral("\r\n|\r|\n|\v|\f|\x1c|\x1d|\x1e|\u0085| | "));
-    for (const QString& rawLine : text.split(lines)) {
-        const QString line = rawLine.trimmed();
-        if (line.isEmpty())
-            continue;
-        if (line.startsWith(u'#') || line.startsWith(u';')) {
-            qsizetype i = 0;
-            while (i < line.size() && (line.at(i) == u'#' || line.at(i) == u';' || line.at(i) == u' '))
-                ++i;
-            lastComment = line.mid(i).trimmed();
-            continue;
-        }
-        const QRegularExpressionMatch m = sectionRe.match(line);
-        if (m.hasMatch()) {
-            raw.push_back({m.captured(1).toUpper(), {{QStringLiteral("name"), lastComment}}});
-            lastComment.clear();
-            continue;
-        }
-        const qsizetype eq = line.indexOf(u'=');
-        if (eq >= 0 && !raw.empty())
-            raw.back().keys.insert(line.left(eq).trimmed().toLower(), line.mid(eq + 1).trimmed());
-        else
-            lastComment = line; // a bare name line (as in some hand-made files)
-    }
     std::vector<IniEntry> out;
-    for (const Raw& r : raw) {
-        const QString cid = r.keys.value(QStringLiteral("content_id"));
-        if (!isContentId(cid.toUpper()))
-            continue;
-        out.push_back({r.section, cid, r.keys.value(QStringLiteral("name")), r.keys.value(QStringLiteral("mount_point"))});
+    for (const IniSection& s : parseSections(text)) {
+        const QString cid = s.value(QStringLiteral("content_id"));
+        if (isContentId(cid.toUpper()))
+            out.push_back({s.section, cid, s.name, s.value(QStringLiteral("mount_point"))});
     }
     return out;
+}
+
+IniRead iniEntries(const QString& text, const QString& source)
+{
+    const QString cidKey = QStringLiteral("content_id"), mountKey = QStringLiteral("mount_point");
+    IniRead res;
+    for (const IniSection& s : parseSections(text)) {
+        Settings own;
+        QStringList unknown;
+        for (const auto& kv : s.keys) {
+            if (kv.first == cidKey || kv.first == mountKey)
+                continue;
+            if (kIniKeys.contains(kv.first))
+                own.append(kv);
+            else
+                unknown << kv.first;
+        }
+        const QString cid = s.value(cidKey).toUpper(), mount = s.value(mountKey);
+        const bool ok = isContentId(cid);
+        QString ident;
+        for (const QString& k : kIdentKeys)
+            if (ident.isEmpty())
+                ident = settingOf(own, k);
+        const QString who = ok ? cid.right(16) : !ident.isEmpty() ? ident : FW_TR("an entry");
+        if (s.section != u"PSAC" && s.section != u"PSAL") {
+            res.notes << FW_TR("dlc_emu.ini: [%1] is not a dlc_emu 0.3 section, so %2 is left out").arg(s.section, who);
+            continue;
+        }
+        if (!unknown.isEmpty()) {
+            unknown.sort();
+            res.notes << FW_TR("dlc_emu.ini: %1 of %2 is not a dlc_emu 0.3 setting and is left out (dlc_emu skips an entry that has one)")
+                             .arg(unknown.join(QStringLiteral(", ")), who);
+        }
+        if (ok) {
+            Entry e;
+            e.contentId = cid;
+            e.name = s.name;
+            e.mountPoint = mount;
+            e.sources = {source};
+            e.section = s.section;
+            e.settings = own;
+            res.entries.push_back(e);
+        } else if (cid.isEmpty() && !ident.isEmpty()) {
+            if (!mount.isEmpty())
+                own.append({mountKey, mount});
+            res.kept.push_back({s.section, s.name, own});
+        } else {
+            res.notes << FW_TR("dlc_emu.ini: %1 is not a 36-character content ID, so it is left out")
+                             .arg(cid.isEmpty() ? FW_TR("an entry without a content ID") : cid);
+        }
+    }
+    return res;
 }
 
 QStringList scanContentIds(const std::function<QByteArray(qint64)>& read, const QString& titleId, qint64 limit)
@@ -319,6 +464,29 @@ QStringList scanContentIds(const std::function<QByteArray(qint64)>& read, const 
     return found;
 }
 
+namespace {
+
+bool sameKept(const KeptEntry& a, const KeptEntry& b) { return a.toJob() == b.toJob(); }
+
+void addKept(std::vector<KeptEntry>& to, const std::vector<KeptEntry>& from)
+{
+    for (const KeptEntry& k : from)
+        if (std::none_of(to.cbegin(), to.cend(), [&k](const KeptEntry& have) { return sameKept(have, k); }))
+            to.push_back(k);
+}
+
+// Ticked first, then by name.
+void sortEntries(std::vector<Entry>& entries)
+{
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        if (a.ticked != b.ticked)
+            return a.ticked;
+        return (a.name.isEmpty() ? a.label() : a.name).toLower() < (b.name.isEmpty() ? b.label() : b.name).toLower();
+    });
+}
+
+} // namespace
+
 Offline offlineFind(const QString& src, const QString& titleId, const std::atomic_bool* cancel, bool* cancelled)
 {
     Offline res;
@@ -326,15 +494,12 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
         *cancelled = false;
     const QFileInfo fi(src);
     auto addIni = [&](const QString& text) {
-        for (const IniEntry& e : parseIni(text)) {
-            Entry en;
-            en.contentId = e.contentId.toUpper();
-            en.name = e.name;
-            en.mountPoint = e.mountPoint;
-            en.sources = {QStringLiteral("the package's dlc_emu.ini")};
-            res.entries.push_back(en);
-        }
+        IniRead ini = iniEntries(text);
+        res.entries.insert(res.entries.end(), ini.entries.begin(), ini.entries.end());
+        res.notes << ini.notes;
+        addKept(res.kept, ini.kept);
     };
+    auto unreadable = [&](const QString& why) { res.notes << FW_TR("%1 could not be read completely: %2").arg(fi.fileName(), why); };
     static const QRegularExpression addcont(QStringLiteral("^(addcont[0-9]{1,2}|dlc[0-9]{1,2})$"), QRegularExpression::CaseInsensitiveOption);
     auto addFolder = [&](const QString& dirName, const Identity& ident) {
         const QString cid = ident.contentId;
@@ -360,13 +525,12 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
     if (fi.isDir()) {
         const QString ini = findOnDisk(src, QString::fromLatin1(kIni));
         if (!ini.isEmpty()) {
-            bool ok = false;
-            const QByteArray data = readFile(QDir(src).filePath(ini), kIniReadLimit, &ok);
-            if (!ok) {
-                res.notes << FW_TR("%1 could not be read completely: %2").arg(fi.fileName(), ini);
+            const auto data = smallFile(QDir(src).filePath(ini));
+            if (!data.ok()) {
+                unreadable(data.error().message);
                 return res;
             }
-            addIni(QString::fromUtf8(data));
+            addIni(QString::fromUtf8(data.value()));
         }
         QStringList dirs = QDir(src).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name);
         std::sort(dirs.begin(), dirs.end()); // Python's sorted(): by code point
@@ -377,10 +541,12 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
             const QString prm = findOnDisk(dir, QStringLiteral("sce_sys/param.json"));
             Identity ident;
             if (!prm.isEmpty()) {
-                bool ok = false;
-                const QByteArray data = readFile(QDir(dir).filePath(prm), kParamLimit, &ok);
-                if (ok)
-                    ident = paramIdentity(data);
+                const auto data = smallFile(QDir(dir).filePath(prm));
+                if (!data.ok()) {
+                    unreadable(data.error().message);
+                    return res;
+                }
+                ident = paramIdentity(data.value());
             }
             addFolder(d, ident);
         }
@@ -393,7 +559,7 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
             }
             QFile f(QDir(src).filePath(eb));
             if (!f.open(QIODevice::ReadOnly)) {
-                res.notes << FW_TR("%1 could not be read completely: %2").arg(fi.fileName(), f.errorString());
+                unreadable(f.errorString());
                 return res;
             }
             addEboot(scanContentIds([&f](qint64 n) { return f.read(n); }, titleId));
@@ -402,13 +568,13 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
         zip::Reader z;
         const Status st = z.open(src);
         if (!st.ok()) {
-            res.notes << FW_TR("%1 could not be read completely: %2").arg(fi.fileName(), st.error().message);
+            unreadable(st.error().message);
             return res;
         }
         if (const zip::Entry* m = zipMember(z.entries(), QString::fromLatin1(kIni))) {
-            auto data = z.readAll(*m, kIniReadLimit);
+            const auto data = smallMember(z, *m);
             if (!data.ok()) {
-                res.notes << FW_TR("%1 could not be read completely: %2").arg(fi.fileName(), data.error().message);
+                unreadable(data.error().message);
                 return res;
             }
             addIni(QString::fromUtf8(data.value()));
@@ -424,13 +590,14 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
                 continue;
             Identity ident;
             if (const zip::Entry* pm = zipMember(z.entries(), d + QStringLiteral("/sce_sys/param.json"))) {
-                auto data = z.readAll(*pm, kParamLimit);
-                if (data.ok())
-                    ident = paramIdentity(data.value());
+                const auto data = smallMember(z, *pm);
+                if (!data.ok()) {
+                    unreadable(data.error().message);
+                    return res;
+                }
+                ident = paramIdentity(data.value());
             }
-            // dlc.offline_find has no note for a ZIP's folder without a param.json
-            if (!ident.contentId.isEmpty() && (titleId.isEmpty() || ident.contentId.mid(7, 9) == titleId))
-                addFolder(d, ident);
+            addFolder(d, ident);
         }
         const zip::Entry* eb = zipMember(z.entries(), QStringLiteral("eboot.bin"));
         if (eb && !titleId.isEmpty()) {
@@ -442,7 +609,7 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
             zip::EntryReader r;
             const Status os = r.open(src, *eb);
             if (!os.ok()) {
-                res.notes << FW_TR("%1 could not be read completely: %2").arg(fi.fileName(), os.error().message);
+                unreadable(zipProblem(*eb, os.error()));
                 return res;
             }
             QString readError;
@@ -459,7 +626,7 @@ Offline offlineFind(const QString& src, const QString& titleId, const std::atomi
                 },
                 titleId);
             if (!readError.isEmpty()) {
-                res.notes << FW_TR("%1 could not be read completely: %2").arg(fi.fileName(), readError);
+                unreadable(readError);
                 return res;
             }
             addEboot(cids);
@@ -696,11 +863,17 @@ std::vector<Entry> merge(const std::vector<std::vector<Entry>>& groups, const QS
                 n.size = e.size;
                 n.mountPoint = e.mountPoint;
                 n.sources = e.sources;
+                n.section = e.section;
+                n.settings = e.settings;
                 index.insert(key, by.size());
                 by.push_back(n);
                 continue;
             }
             Entry& have = by[index.value(key)];
+            if (!e.settings.isEmpty() && have.settings.isEmpty()) { // the entry a dlc_emu.ini described, found again elsewhere
+                have.section = e.section;
+                have.settings = e.settings;
+            }
             for (const QString& s : e.sources)
                 if (!have.sources.contains(s))
                     have.sources << s;
@@ -717,7 +890,7 @@ std::vector<Entry> merge(const std::vector<std::vector<Entry>>& groups, const QS
     for (Entry& e : by) {
         const bool real = std::any_of(e.sources.begin(), e.sources.end(), [](const QString& s) {
             return s.startsWith(QLatin1String("Sony add-on package")) || s.startsWith(QLatin1String("DLC data folder"))
-                || s.startsWith(QLatin1String("the package's dlc_emu.ini"));
+                || s.startsWith(QLatin1String(kOwnIni)) || s.startsWith(QLatin1String(kChosenIni));
         });
         if (real) {
             e.ticked = true;
@@ -736,11 +909,7 @@ std::vector<Entry> merge(const std::vector<std::vector<Entry>>& groups, const QS
             e.reason.clear();
         }
     }
-    std::stable_sort(by.begin(), by.end(), [](const Entry& a, const Entry& b) {
-        if (a.ticked != b.ticked)
-            return a.ticked;
-        return (a.name.isEmpty() ? a.label() : a.name).toLower() < (b.name.isEmpty() ? b.label() : b.name).toLower();
-    });
+    sortEntries(by);
     return by;
 }
 
@@ -781,6 +950,7 @@ Result<Found> findDlc(const QString& query, const QStringList& paths, bool onlin
             return Error::cancelled();
         groups.push_back(std::move(off.entries));
         res.warnings << off.notes;
+        addKept(res.kept, off.kept);
     }
     bool onlineOk = false;
     if (online) {
@@ -813,7 +983,167 @@ Result<Found> findDlc(const QString& query, const QStringList& paths, bool onlin
         }
     }
     res.entries = merge(groups, res.contentId, onlineOk);
+    // An entry of the package's own list that the merge leaves out is said, never dropped silently.
+    std::set<QString> have, lost;
+    for (const Entry& e : res.entries)
+        have.insert(e.label());
+    const QString base = res.contentId.toUpper();
+    for (const auto& group : groups)
+        for (const Entry& e : group)
+            if (const QString label = e.label().toUpper();
+                e.sources.contains(QLatin1String(kOwnIni)) && !have.contains(label) && label != base.right(16))
+                lost.insert(e.contentId.toUpper());
+    if (!lost.empty())
+        res.warnings << FW_TR("the package's dlc_emu.ini lists %1 DLC with another store region's content ID (%2, this game is %3): left "
+                              "out. If they belong to this copy of the game, add them with \"Read a dlc_emu.ini…\".")
+                            .arg(QString::number(lost.size()), lost.begin()->left(6), base.isEmpty() ? FW_TR("unknown") : base.left(6));
     return res;
+}
+
+// ---- a dlc_emu.ini the user picks, and what the window shows --------------------------------
+
+Result<IniAdded> addIni(Found& found, const QString& text)
+{
+    const IniRead ini = iniEntries(text, QString::fromLatin1(kChosenIni));
+    IniAdded res;
+    res.notes = ini.notes;
+    std::vector<Entry> mine;
+    for (const Entry& e : ini.entries)
+        if (e.contentId.mid(7, 9) == found.titleId)
+            mine.push_back(e);
+    if (const size_t skipped = ini.entries.size() - mine.size(); skipped == 1)
+        res.notes << FW_TR("1 entry of that file belongs to another game and is not used");
+    else if (skipped)
+        res.notes << FW_TR("%1 entries of that file belong to another game and are not used").arg(skipped);
+    if (mine.empty() && ini.kept.empty())
+        return Error(ErrorCode::InvalidArgument, FW_TR("That file has no dlc_emu entry for %1").arg(found.titleId));
+    for (const Entry& e : mine) {
+        const auto have = std::find_if(found.entries.begin(), found.entries.end(), [&e](const Entry& h) { return h.label() == e.label(); });
+        if (have == found.entries.end()) {
+            found.entries.push_back(e);
+            ++res.added;
+            continue;
+        }
+        have->section = e.section;
+        have->settings = e.settings;
+        if (!e.mountPoint.isEmpty())
+            have->mountPoint = e.mountPoint;
+        if (have->name.isEmpty())
+            have->name = e.name;
+        if (!have->sources.contains(e.sources.first()))
+            have->sources << e.sources.first();
+        have->ticked = true;
+        have->reason.clear();
+        ++res.updated;
+    }
+    addKept(found.kept, ini.kept);
+    sortEntries(found.entries);
+    return res;
+}
+
+Result<Found> readIniFile(const QString& path, const std::optional<Found>& current, const QString& query, const Identity& package)
+{
+    const QString name = QFileInfo(path).fileName();
+    const auto refused = [&name](const QString& why) { return Error(ErrorCode::InvalidArgument, FW_TR("%1 was not read: %2").arg(name, why)); };
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return refused(f.errorString());
+    const QByteArray data = f.read(kIniLimit + 1);
+    if (data.size() > kIniLimit)
+        return refused(FW_TR("That file is larger than the %1 KiB dlc_emu reads").arg(kIniLimit / 1024));
+    const QString text = QString::fromUtf8(data);
+    Found found;
+    if (current) {
+        found = *current;
+    } else { // no search has worked yet: the file itself names the game
+        found.titleId = parseQuery(query).first;
+        if (found.titleId.isEmpty())
+            found.titleId = package.titleId;
+        if (found.titleId.isEmpty())
+            if (const std::vector<IniEntry> first = parseIni(text); !first.empty())
+                found.titleId = first.front().contentId.toUpper().mid(7, 9);
+        if (found.titleId.isEmpty())
+            return refused(FW_TR("Type the game's ID first, or press Find DLC"));
+        found.contentId = package.contentId;
+        found.title = package.title;
+    }
+    const auto added = addIni(found, text);
+    if (!added.ok())
+        return refused(added.error().message);
+    found.warnings = QStringList{FW_TR("Read %1: %2 DLC took its settings, %3 added.")
+                                     .arg(name, QString::number(added.value().updated), QString::number(added.value().added))}
+        + added.value().notes;
+    return found;
+}
+
+void setTicks(Found& found, const QHash<QString, bool>& ticked)
+{
+    for (Entry& e : found.entries)
+        e.ticked = ticked.value(e.label(), e.ticked);
+}
+
+bool needsAppContent(const Found& found)
+{
+    const QString mount = QStringLiteral("mount_point");
+    return std::any_of(found.entries.cbegin(), found.entries.cend(),
+                       [&](const Entry& e) { return !e.mountPoint.isEmpty() || !settingOf(e.settings, mount).isEmpty(); })
+        || std::any_of(found.kept.cbegin(), found.kept.cend(), [&](const KeptEntry& k) { return !settingOf(k.settings, mount).isEmpty(); });
+}
+
+QString statusText(const Found& found)
+{
+    const auto count = [&found](auto&& test) { return std::count_if(found.entries.cbegin(), found.entries.cend(), test); };
+    const auto dl = count([](const Entry& e) { return e.reason.isEmpty(); });
+    const auto own = count([](const Entry& e) { return e.hasOwnSettings(); });
+    const auto keys = count([](const Entry& e) { return e.hasKey(); });
+    const QString where = found.sourcesOk.isEmpty() ? FW_TR("the game's own files only") : found.sourcesOk.join(FW_TR(" and "));
+    const QString game = QStringLiteral("%1 %2").arg(found.titleId, found.title).trimmed();
+    QString text = found.entries.empty() ? FW_TR("%1: no DLC found.").arg(game)
+                                         : FW_TR("%1: %2 DLC found (%3).").arg(game, QString::number(dl), where);
+    if (own || !found.kept.empty()) {
+        const QString o = QString::number(own), k = QString::number(keys), other = QString::number(found.kept.size());
+        text += u'\n'
+            + (found.kept.empty() ? FW_TR("From a dlc_emu.ini: %1 DLC keep their own settings (%2 with an entitlement key).").arg(o, k)
+               : found.kept.size() == 1
+                   ? FW_TR("From a dlc_emu.ini: %1 DLC keep their own settings (%2 with an entitlement key); 1 other entry of it (no content "
+                           "ID) is kept as it is.")
+                         .arg(o, k)
+                   : FW_TR("From a dlc_emu.ini: %1 DLC keep their own settings (%2 with an entitlement key); %3 other entries of it (no "
+                           "content ID) are kept as they are.")
+                         .arg(o, k, other));
+    }
+    for (const QString& w : found.warnings.mid(0, 4))
+        text += u'\n' + (w.size() > 400 ? w.left(399) + QStringLiteral("…") : w);
+    return text;
+}
+
+QString entryText(const Entry& e)
+{
+    QStringList bits{e.name.isEmpty() ? e.label() : e.name};
+    for (const QString& x : {e.kind, e.size})
+        if (!x.isEmpty())
+            bits << x;
+    if (!e.mountPoint.isEmpty())
+        bits << FW_TR("data in %1").arg(e.mountPoint);
+    if (e.hasKey())
+        bits << FW_TR("entitlement key");
+    else if (e.hasOwnSettings())
+        bits << FW_TR("own settings");
+    return bits.join(QStringLiteral("  ·  ")).left(110);
+}
+
+QString entryTip(const Entry& e)
+{
+    QString t = FW_TR("%1\nFound in: %2").arg(e.contentId, e.sources.join(QStringLiteral(", ")));
+    if (!e.reason.isEmpty())
+        t += u'\n' + FW_TR("Left unticked: %1").arg(e.reason);
+    if (e.hasOwnSettings()) {
+        QStringList own;
+        for (const auto& [k, v] : e.settings)
+            own << k + u'=' + (k == u"entitlement_key" ? FW_TR("(set)") : v); // the key itself is never shown
+        t += u'\n' + FW_TR("Kept from the dlc_emu.ini: [%1] %2").arg(e.section, own.join(QStringLiteral(", ")));
+    }
+    return t;
 }
 
 } // namespace fw::bp::dlc

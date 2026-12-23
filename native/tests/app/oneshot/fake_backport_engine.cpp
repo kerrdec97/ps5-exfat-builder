@@ -75,7 +75,7 @@ void result(const QJsonObject& r)
     emitLine(o);
 }
 
-int done(const QJsonObject& job)
+int done(const QJsonObject& job, const QJsonObject& more = {})
 {
     const QJsonObject game = job.value(QStringLiteral("game")).toObject();
     const QJsonObject options = job.value(QStringLiteral("options")).toObject();
@@ -114,11 +114,14 @@ int done(const QJsonObject& job)
         (void)o.addData(QStringLiteral("eboot.bin"), readAll(QDir(gamePath).filePath(QStringLiteral("eboot.bin"))));
         (void)o.finish();
     }
-    result({{QStringLiteral("status"), QStringLiteral("DONE")},
+    QJsonObject r{{QStringLiteral("status"), QStringLiteral("DONE")},
             {QStringLiteral("headline"), QStringLiteral("Backport files created by the fake engine")},
             {QStringLiteral("zip"), QJsonObject{{QStringLiteral("path"), QDir::toNativeSeparators(zipPath)}}},
             {QStringLiteral("originals_zip"), QJsonObject{{QStringLiteral("path"), QDir::toNativeSeparators(originals)}}},
-            {QStringLiteral("output_dir"), QDir::toNativeSeparators(QDir(out).filePath(QStringLiteral("_backport_details")))}});
+            {QStringLiteral("output_dir"), QDir::toNativeSeparators(QDir(out).filePath(QStringLiteral("_backport_details")))}};
+    for (auto it = more.begin(); it != more.end(); ++it)
+        r.insert(it.key(), it.value());
+    result(r);
     return 0;
 }
 
@@ -181,6 +184,12 @@ int main(int argc, char** argv)
         f.close();
         return done(job);
     }
+    if (mode == QLatin1String("findings")) // 0.3.6: built, with an import gap and module files left as they were
+        return done(job, {{QStringLiteral("engine"),
+                           QJsonObject{{QStringLiteral("import_check"),
+                                        QJsonObject{{QStringLiteral("verdict"), QStringLiteral("AT_RISK")},
+                                                    {QStringLiteral("summary"), QStringLiteral("Import check: 2 functions are missing on FW 4.03")}}}}},
+                          {QStringLiteral("dump"), QJsonObject{{QStringLiteral("incomplete_note"), QStringLiteral("1 possible module was not converted")}}}});
     if (mode == QLatin1String("nochange")) {
         progress(QStringLiteral("BASELINE"), QStringLiteral("Reading the game"), 10, QStringLiteral("engine"));
         result({{QStringLiteral("status"), QStringLiteral("NO_CHANGE")},

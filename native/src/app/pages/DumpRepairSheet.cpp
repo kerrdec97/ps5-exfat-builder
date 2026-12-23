@@ -25,7 +25,7 @@ QString optionsLine(const QJsonObject& o)
 {
     QStringList parts;
     if (o.value(QStringLiteral("proFix")).toBool())
-        parts << FW_TR("PS5 Pro fix");
+        parts << FW_TR("PS5 Pro GPU fix");
     if (o.value(QStringLiteral("proBuild")).toBool())
         parts << FW_TR("PS5 Pro console");
     if (o.value(QStringLiteral("offline")).toBool())

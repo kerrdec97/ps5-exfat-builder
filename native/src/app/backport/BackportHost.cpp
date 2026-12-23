@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonDocument>
+#include <QMetaMethod>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
@@ -409,8 +410,9 @@ bool Worker::killable() const
 {
     if (m_cmd == QLatin1String("restore"))
         return false;
-    // Explain a console crash (0.3.5-test8) only reads: it may stop at once.
-    if (m_cmd == QLatin1String("explain"))
+    // Explain a console crash (0.3.5-test8) and the import check (0.3.6) only
+    // read: they may stop at once.
+    if (m_cmd == QLatin1String("explain") || m_cmd == QLatin1String("check"))
         return true;
     if (m_phase.isEmpty())
         return m_cmd == QLatin1String("backport") || m_cmd == QLatin1String("selftest");
@@ -502,6 +504,18 @@ void Worker::cancel()
     });
 }
 
+void Worker::answer(const QString& word)
+{
+    if (!m_question || !m_proc || m_done)
+        return;
+    m_question = false;
+    QByteArray w = word.toLatin1();
+    if (w != "build" && w != "skip")
+        w = "cancel";
+    if (m_proc->state() == QProcess::Running)
+        m_proc->write("answer " + w + "\n");
+}
+
 void Worker::killTree()
 {
     if (!m_proc || m_proc->processId() == 0)
@@ -580,7 +594,16 @@ void Worker::handleLine(const QByteArray& line)
         if (!ph.isEmpty())
             m_phase = ph;
         emit progress(ev);
+    } else if (kind == QLatin1String("question")) {
+        m_question = true;
+        // Nobody listens (a job without a window), or the run is being
+        // cancelled: the worker must not wait forever.
+        if (m_cancelled || !isSignalConnected(QMetaMethod::fromSignal(&Worker::question)))
+            answer(QStringLiteral("cancel"));
+        else
+            emit question(ev);
     } else if (kind == QLatin1String("result")) {
+        m_question = false;
         ev.remove(QStringLiteral("event"));
         m_result = ev;
         m_haveResult = true;
