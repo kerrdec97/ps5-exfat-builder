@@ -90,7 +90,7 @@ Full map: `native/docs/REPOSITORY_MAP.md`. In short:
 * **DLC** (`src/engines/dlc`): DLC INIs and DLC `.pkg` files become PS5 DLC
   packages through the user's own fpkg-cli (`PPR_COMPANION.md`).
 * **Backport** (`src/app/backport`, `engines/BACKPORT.md`): the Backport page
-  runs the bundled PS5 Backport engine 0.3.4 as a child process
+  runs the bundled PS5 Backport engine (version: `cmake/BackportEngine.cmake`) as a child process
   (`--worker job.json`, JSON over its standard streams). The app has no
   backport engine of its own.
 * **Game metadata** (`engines/GAMEINFO.md`), **PS5 connect**

@@ -151,7 +151,7 @@ it resolves to that game), **Your console's firmware** (4.xx … 13.xx = Target 
 when it is above the game's own SDK), **Format** (the Build page's tiles and texts, PFS with its
 Compressed / Uncompressed switch; FPKG shows whether the Sony Publishing Tools were found), **Save
 to** (folder; the name it will get; the space note: links or a copy, about how much room, about how
-long), **Options** (PS5 Pro fix, PS5 Pro console (Pro FW 9.00+), Offline mode (skip PSN sign-in)
+long), **Options** (PS5 Pro GPU fix, PS5 Pro console (Pro FW 9.00+), Offline mode (skip PSN sign-in)
 as the Backport tab names them; FPKG: Both backport packages (4.xx and 5.xx+); Keep the backport
 ZIP (on); **Remove languages (beta)**, off at every start, with the beta note "Beta: removing
 languages is still being tested … please report problems on GitHub." and the game's languages,

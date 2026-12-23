@@ -5,17 +5,21 @@ The app does **not** contain a backport engine of its own. The Backport tab driv
 macOS. Every build, SDK rebuild, PS5 Pro build, AMPR / PlayGo switch, Add DLC and restore runs in
 that program's worker, so the results are the ones the standalone program produces.
 
-**Which engine is bundled.** By default the owner's published **testing build 0.3.5-test8**
-(GitHub `testing-0.3.5-test8`, built and published 2 Dec 2026, backend `3e08eda5-69525da297`),
+**Which engine is bundled.** By default the owner's published **testing build 0.3.6-test9**
+(GitHub `testing-0.3.6-test9`, backend `3e08eda5-29ef078fd3`),
 which ships one build per platform:
 
 | Platform | Release file | SHA-256 | Bundled as (below `engines/backport/`) |
 |---|---|---|---|
-| Windows | `PS5BackportGUI-0.3.5-test8.exe` (126,709,503 B, one-file) | `dbed6247…a44b` | `PS5BackportGUI.exe` |
-| Linux x86_64 | `PS5BackportGUI-0.3.5-test8-linux-x86_64.tar.gz` (PyInstaller folder) | `7293b26e…1a5c` | `Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta` (+ `_internal/`), `BUILD_INFO.json`, `THIRD_PARTY_NOTICES.txt`, `licenses/` |
-| macOS arm64 | `PS5BackportGUI-0.3.5-test8-macos-arm64.zip` (`.app`, ad-hoc signed) | `bd8623eb…ac49` | `Deckerr97BackportGuiBeta.app` |
-| macOS x86_64 | `PS5BackportGUI-0.3.5-test8-macos-x86_64.zip` | `4e42a78f…c452` | `Deckerr97BackportGuiBeta.app` |
+| Windows | `PS5BackportGUI-0.3.6-test9.exe` (one-file) | `b54fc75f…396a` | `PS5BackportGUI.exe` |
+| Linux x86_64 | `PS5BackportGUI-0.3.6-test9-linux-x86_64.tar.gz` (PyInstaller folder) | `2c349bcb…87e7` | `Deckerr97BackportGuiBeta/Deckerr97BackportGuiBeta` (+ `_internal/`), `BUILD_INFO.json`, `THIRD_PARTY_NOTICES.txt`, `licenses/` |
+| macOS arm64 | `PS5BackportGUI-0.3.6-test9-macos-arm64.zip` (`.app`, ad-hoc signed) | `da290f8e…699d` | `Deckerr97BackportGuiBeta.app` |
+| macOS x86_64 | `PS5BackportGUI-0.3.6-test9-macos-x86_64.zip` | `1a8785b9…0db1` | `Deckerr97BackportGuiBeta.app` |
 
+test9 has a newer engine and a window with fewer options ("What the host does for 0.3.6-test9"
+below). **0.3.5-test8** (`testing-0.3.5-test8`, 2 Dec 2026, backend `3e08eda5-69525da297`:
+`dbed6247…a44b`, `7293b26e…1a5c`, `bd8623eb…ac49`, `4e42a78f…c452`) stays buildable with
+`-DFW_BACKPORT_ENGINE_VERSION=0.3.5-test8`.
 test8 is test7's engine unchanged (the same backend revision and tree hash in both releases'
 `BUILD_INFO.json`) with four new tools in the program around it: explaining a console crash,
 reporting a test result, a ShadowMountPlus 1.7 package and "Extra builds" (below, "What the host
@@ -51,7 +55,8 @@ backend revision together in `cmake/BackportEngine.cmake` and reaches the code a
 version text). With 0.3.4 the Offline mode tick is hidden; with 0.3.4 or test4, Add DLC and the
 test5 job keys are (`BackportPage::engineHasDlc()`); with any pin before test7 the "Allow a Target
 SDK above a game's own SDK" switch is (`BackportPage::engineHasSdkRaise()`); with any pin before
-test8 the four test8 tools are (`BackportPage::engineHasTest8Tools()`).
+test8 the four test8 tools are (`BackportPage::engineHasTest8Tools()`); with any pin before 0.3.6 the
+import check, its question and game packages are (`BackportPage::engineHasImportCheck()`).
 `packaging/make-release.ps1` checks the bundled file against the first SHA-256 line of that file,
 which is the default version's Windows exe.
 
@@ -96,11 +101,12 @@ description of code in this repository.
 
 | Part | Files | What it does |
 |---|---|---|
-| The page | `src/app/pages/BackportPage.*` | A native replacement for the original program's window, one-to-one: game library (scan folders, search, tick games), progress and activity, Save to (backport ZIPs, originals backup ZIPs), options (Target SDK, Apply, PS5 Pro fix, PS5 Pro console), Backups & support, Start Backport / Cancel, "Add DLC…", "Switch AMPR / PlayGo…". |
+| The page | `src/app/pages/BackportPage.*`, `BackportPageChecks.cpp` | A native replacement for the original program's Backport and Settings tabs, with their choices and no others: game library (scan folders and .pkg files, search, tick games), progress and activity, Save to (backport ZIPs, originals backup ZIPs), Options (Target SDK with its + , Apply, PS5 Pro console, Offline mode), Backport settings (Your console, Game packages, Troubleshooting), Backups & support, Start Backport / Cancel, "Add DLC…", "Switch AMPR / PlayGo…", More tools. `BackportPageChecks.cpp` holds what 0.3.6 added. |
 | Engine host | `src/app/backport/BackportHost.*` (`fw::bp`) | Finds the engine executable, starts one worker process per job, speaks its protocol, cancels it; the engine's per-user folders and the standalone-program check, per platform. |
 | Window-side logic | `src/app/backport/BackportCore.*` (`fw::bp`) | What ran in the original program's window process and therefore runs natively: game discovery and metadata, the already-backported check, reads of the applied-backports ledger, the per-user settings file, the pre-run destination and free-space checks, the AMPR / PlayGo variant list and user-library checks, the support-logs ZIP. Rules and texts follow the original program. |
 | Add DLC | `src/app/backport/BackportDlc.*` (`fw::bp::dlc`) | test5's `dlc.py` window part: finding a game's DLC (next section but one); the worker writes the package. |
 | Crash explanation | `src/app/backport/BackportCrash.*` (`fw::bp::crash`), `src/app/services/LiveKlog.*` | test8's `crashinfo.py` window part: console logs, fatal-signal blocks, build records, the ranking and the report text; PS5 connect's kernel log as a source. The worker adds the console's firmware and model and the imports the call stack reaches. |
+| Checks | `src/app/backport/BackportDumpCheck.*` (`fw::bp::dumpcheck`), `BackportImportCheck.*` (`fw::bp::importcheck`), `BackportConsoleFw.*` (`fw::bp::consolefw`) | 0.3.6's `dumpcheck.py`, `importcheck.py` (the window's part) and `consolefw.py`: files of a dump that are cut off, empty or encrypted; the reading of the worker's import report; which builds load on the user's console. Pure functions; the dump check only reads and runs on a pool thread. |
 | Native helpers | `src/engines/backport/*` (`fw::backport`, library `fw_engine_backport`) | Read-only readers used by `BackportCore.cpp` (next section). |
 | Packaging | `cmake/BackportEngine.cmake`, `cmake/BackportEngineUnpack.cmake` | Bundles this platform's engine below `engines/backport/` next to the app, pinned by SHA-256 (table above). The engine is a separate, closed-source program by the same author. |
 
@@ -235,15 +241,15 @@ free-space check looks at `D97B` only.
 
 **What the host does for 0.3.5-test7** (`engineHasSdkRaise()`; hidden for test5, test4 and 0.3.4):
 
-* **Allow a Target SDK above a game's own SDK (untested)**: the standalone program's Settings ›
-  Troubleshooting tick (test6, GitHub #34, #39), here a switch in Options under Offline mode, with
-  that program's texts. Off at every start and never saved; locked while a job runs, so it applies
+* **Allow a Target SDK above a game's own SDK** (0.3.6 calls it experimental): the standalone
+  program's Settings › Troubleshooting tick (test6, GitHub #34, #39), here under Backport settings ›
+  Troubleshooting, with that program's texts. Off at every start and never saved; locked while a job runs, so it applies
   from the next run. While it is on, `bp::sdkCeiling(sdk, target, true)` allows every target: rows
   that said "Needs SDK ≤ N" are Ready again, Start Backport asks nothing about them, and "Rebuild
   its backport ZIP with SDK N…" is enabled. A backport job then carries `options.allow_sdk_raise:
   true` and an SDK rebuild `allow_sdk_raise: true` at its top level (both only when on, so a job
   without the key is refused as before). Turning it on logs the program's WARN line "Target SDK
-  above a game's own SDK: allowed until the program is closed (untested builds)", off its INFO
+  above a game's own SDK: allowed until the program is closed (its one console test did not start)", off its INFO
   line; the next-run line and the run's first log line say it too. The worker labels every
   executable with the Target SDK, so such a build loads on FW N.00 and later only; its progress note
   (stage PREPARE) reaches the Activity log like any progress detail, and its result key
@@ -280,7 +286,7 @@ free-space check looks at `D97B` only.
   `output`) is shown as "Extra builds" in the details. The backport job itself never sees the
   choice. Cancel stops after the current job; the standalone program started meanwhile stops the
   run as before.
-* **Explain a console crash…** (Backups & support, and "Explain a console crash of this game…" in
+* **Explain a console crash…** (More tools, and "Explain a console crash of this game…" in
   the menu of a game this session built): the log is PS5 connect's kernel log when its viewer holds
   lines ("Use the kernel log", written to `<DATA_DIR>/jobs/live_klog_<pid>_<ms>.txt` for the worker
   and removed afterwards) or a file the user picks (a kernel log text file, or a ZIP: the Log
@@ -310,7 +316,7 @@ free-space check looks at `D97B` only.
 * **Report a test result…** (the menu of a game this session built): the GitHub "Test result" form
   of PS5 Backport GUI (`issues/new?template=test_result.yml`) with `title` "[Result]: <title>
   (<PPSA>)", `tool_version` "<engine> (backend <revision>) in exFAT Image Builder", `options` (the
-  build's Target SDK, PS5 Pro fix, PS5 Pro console, Offline mode, a raised SDK, then "+ rebuilt with
+  build's Target SDK, PS5 Pro GPU fix, PS5 Pro console, Offline mode, a raised SDK, then "+ rebuilt with
   another SDK, PS5 Pro build, AMPR / PlayGo switched, DLC added" for those jobs done since),
   `game_title`, `ppsa`, `game_version`. Every value is percent-encoded ('+' as %2B); never a path
   or the folder's name. Opened with `QDesktopServices`; nothing is sent by the app.
@@ -325,6 +331,48 @@ free-space check looks at `D97B` only.
   lines, those held back while paused and those not yet shown. Nothing keeps a second copy.
 * Demo states for `--screenshot-pages`: `crash-explained` (a specimen explanation) and
   `extra-builds` (the chooser with SDK 9, 12 and the PS5 Pro build ticked).
+
+**What the host does for 0.3.6-test9** (the engine parts need `engineHasImportCheck()`):
+
+* **The same choices as the standalone window.** Options holds Target SDK (with "Which one?"),
+  Apply, PS5 Pro console and Offline mode. "PS5 Pro GPU fix (Pro firmware below 12)" (it was "PS5 Pro
+  fix") and "Allow a Target SDK above a game's own SDK (experimental)" are under Backport settings ›
+  Troubleshooting, off at every start. The tools for a ZIP or folder the user picks, Explain a console
+  crash, the two checks and "Copy this session's results (text)" are in More tools; a game's menu has
+  only what can be done with that game now. The tab's own "Make a package…" button and "Package as an
+  installable update (FPKG)…" entry, which the standalone window does not have, are gone: update
+  packages are made under Build image › FPKG › Backport. Not taken over: the standalone program's
+  Compatibility, Inspector, History, Diagnostics and Console Logs tabs (so no "Show its compatibility"
+  entry either). The parity test is `tst_pagesb_backport::theTabHasTheChoicesOfTheStandaloneWindow`.
+* **Start Backport**, in this order: refused while a scan runs; ticked games the search hides are named
+  (build them all, or only those shown); a build that does not load on the user's console, and a PS5
+  Pro build below Pro FW 9.00, are asked about; then on a pool thread the dump check of every ticked
+  folder (a `STOP` is on the row and is not built), each game's own SDK from its `eboot.bin`, and the
+  destination check.
+* **The import question.** The `backport` job carries `ask_import_risk: true` and, when set,
+  `console_fw`. The worker then stops before it patches a game whose imports a firmware lacks and
+  sends `{"event": "question", "kind": "import_risk", …}`; the host answers with a line on its
+  standard input, `answer build`, `answer skip` or `answer cancel`. The sheet offers Skip this game
+  (default, Esc), Build all (when games follow) and Build anyway. A skipped game ends CANCELLED with
+  `import_risk.answer: "skip"` and is shown as Skipped, which Retry failed leaves alone. When nobody
+  listens to `Worker::question`, the host answers `cancel` itself, so a worker never waits for ever.
+  One Shot does not ask; its job reports the finding as a warning.
+* **Import check without a build**: the `check` job (`game`, `options.target_sdk`; no output
+  folders); the report per firmware is shown in a sheet and stays in the game's menu.
+* **Your console**: `console_fw`, `console_model`, `console_name` and `consoles` in the shared
+  `settings.json`. "4.3" can be 4.03 or 4.30 and is asked, never guessed.
+* **Game packages (.pkg)** are listed like folders and built by the worker with the user's own
+  fpkg-cli (`fpkg_cli` in the job: the tab's setting, else the one of Settings › Tools).
+  `options.update_pkg` also makes the installable update package. Apply does not apply to them.
+* **Results**: possible modules that were not converted, data files left out, a refused offline mode
+  and an import gap put a note on the row (amber) and in the log; the run ends with one line of
+  counts. A worker that stopped while it wrote to a game folder: the restore is offered at the end of
+  the run.
+* **Settings file**: a damaged `settings.json` is kept as `settings.json.damaged-<time>` and a new one
+  is written. An unreadable one is still left alone.
+* **Export logs** first says what the ZIP will hold; user folders, network addresses and MAC addresses
+  are replaced in its text files.
+* Demo states: `settings` (the card with everything open) and `import-question`.
 
 **Closing.** The destination check before a run counts as busy, so closing the window or the power
 action after the queue waits for it, and a run whose check finishes during the close is not started
@@ -432,6 +480,8 @@ and downloads no library, firmware table or fakelib binary; the trio pins are ha
 | `tests/app/tst_backport_engine.cpp` (platforms) | The engine's folders per platform (XDG rules on Linux), the bundle path, the Linux unpack step on a made-up archive (links, exec bit, old folder removed, `.fw-engine-sha256` last), the standalone-program check (a copy of the test helper named like the engine, started through the shell), process names and ancestry, and cancel of a fake worker (`fw_test_helper --worker`) with a child of its own: the whole tree ends, also when it ignores SIGTERM (Linux, macOS). |
 | `tests/app/tst_backport_dlc.cpp` | Add DLC's search on canned web pages and synthetic folders and ZIPs (IDs, param.json, dlc_emu.ini, DLC data folders, eboot.bin scan across reads, both sites, the merge and tick rules, offline and cancel), the `dlc` job keys and the file the (fake) worker reads, the fakelib job's `omit_appcontent` / `game_dir`, the title-package details, test6's wording for a site that does not list the game. MOCK. |
 | `tests/app/tst_backport_page.cpp` | The page. |
+| `tests/app/tst_backport_core536.cpp` | What 0.3.6 changed in the window-side logic: settings (consoles, damaged file), game packages, fpkg-cli, the ledger, the support ZIP and what it replaces. Expected texts come from the original program. MOCK. |
+| `tests/app/tst_backport_dumpcheck.cpp`, `tst_backport_imports.cpp` | The dump check on synthetic folders; the import report, the console rules and their texts. Expected texts come from the original program. MOCK. |
 | `tests/app/tst_backport_crash.cpp` | The crash explainer on synthetic logs and records: fatal-signal blocks (fields, call stack, module ranges, other lines in between), titles and the BCD SDK word, missing-on-firmware with unknown ranges, the ranking, the report text for a named function, a likely one, no record, other causes, hints and normal noise, no paths in it; reading text files and ZIPs (own logs and the tool log skipped, a damaged ZIP refused by name); build records from result.json, an Export logs ZIP and the runs folder, the pick by title and Target SDK; the `explain` job. MOCK. |
 | `tests/app/oneshot/tst_oneshot_app.cpp` | `backport.export` and the engine lock between the tab and queue jobs, with a stand-in worker (`fake_backport_engine.cpp`); see [`ONESHOT.md`](ONESHOT.md). MOCK. |
 | `tests/app/tst_pagesb_backport.cpp` | The page's rules with a stand-in engine (a command script on Windows, a `/bin/sh` script elsewhere, speaking the worker protocol): one worker at a time, settings merging, the standalone program holding back every job, the Target SDK ceiling, Offline mode in the job, Add DLC from a backported folder to the `dlc` job, the destination check counting as busy, the dump check hand-over, the engine version texts, the SDK rebuild keys and the 0.3.5 result keys, "Allow a Target SDK above a game's own SDK" (off at start, the rows, `allow_sdk_raise` in both jobs, `sdk_raised_above_own` and the dump notes in the log; a canned `result.json` beside the stand-in gives a job its result; `results/<n>.json` answer the next jobs in order and `jobs.log` keeps every job), test8's tools (the Extra builds chooser and a run with an SDK and a PS5 Pro build after the backport, the rules; the ShadowMountPlus job from the row menu under the engine lock; Explain a console crash with PS5 connect's kernel log, the record from the runs folder, the sheet and Copy text; the Test result link and its row-menu entry; the two demo sheets). MOCK: never evidence of what the engine or a console does. |

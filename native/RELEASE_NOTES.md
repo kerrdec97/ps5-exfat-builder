@@ -1,6 +1,6 @@
-# exFAT Image Builder 5.3.2 · release notes
+# exFAT Image Builder 5.4.0 · release notes
 
-5.3.2 runs on **Windows, Linux and macOS**. Pick the download for your
+5.4.0 runs on **Windows, Linux and macOS**. Pick the download for your
 system and check it against `SHA256SUMS.txt`.
 
 **Windows 10 / 11:** download `exFAT Image Builder.exe` (GitHub lists it as
@@ -9,7 +9,7 @@ no administrator rights, no OSFMount, no .NET, no Python, no VC++
 Redistributable. The first start unpacks the program once to
 `%LOCALAPPDATA%\kerrdec97\exFAT Image Builder\runtime` (with `portable.txt`
 next to the exe: beside the exe instead). Antivirus removes the exe? Download
-the **folder edition** (`exFAT-Image-Builder-5.3.2-win64-folder.zip`) instead:
+the **folder edition** (`exFAT-Image-Builder-5.4.0-win64-folder.zip`) instead:
 the same program, already unpacked. Extract it anywhere and run the exe
 inside.
 
@@ -30,6 +30,31 @@ not signed by Apple: if macOS still refuses it, or says it is damaged, open
 Terminal in that folder and run `xattr -cr "exFAT Image Builder.app"`. FPKG
 builds use Wine, which the app downloads once when you first need it. On
 Apple Silicon, they need Rosetta 2 (macOS offers to install it).
+
+## What's new in 5.4.0
+
+The Backport tab now works the way PS5 Backport GUI does. It has the newest
+engine (0.3.6-test9), the same options and the same fixes.
+
+* **Bad dumps are caught first.** Before a run, every ticked game is checked
+  for files that are cut off, empty or still encrypted. You hear about it in
+  seconds instead of minutes into a build, and the good games still get built.
+* **It asks before a risky build.** If a game needs a function that a firmware
+  doesn't have, you get to choose: skip it, or build it anyway. You can also
+  run that check on its own without building anything.
+* **Tell it which console you have.** Set your firmware under Backport
+  settings and the tab tells you which Target SDK will load on it.
+* **Backport straight from a .pkg.** Fake packages work as a source, using
+  your own copy of fpkg-cli. This one is new, so keep the ZIP as well.
+* **Add DLC reads your own dlc_emu.ini**, and keeps the keys that are in it.
+* **Better crash explanations.** More kinds of crash, and it says how sure it is.
+* **A tidier tab.** Only the options PS5 Backport GUI has. The PS5 Pro GPU fix
+  moved to Backport settings › Troubleshooting, and everything for a ZIP you
+  pick yourself is under More tools.
+* **FPKG updates from a dump.** Build image › FPKG › Backport no longer insists
+  on a base package: with just a dump, it builds the base package for you and
+  then the update. Thanks to venomsrt10 for reporting it. This is also where
+  you make an update package now; the shortcut on the Backport tab is gone.
 
 ## What's new in 5.3.2
 

@@ -2,6 +2,70 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
+## [5.4.0] - unreleased
+
+The Backport tab is brought level with PS5 Backport GUI 0.3.6-test9. No
+change to the bytes of any image or package the app builds itself; backports
+come from the newer engine.
+
+Changed: the bundled engine is 0.3.6-test9 (`3e08eda5-29ef078fd3`) on
+Windows, Linux and macOS. 0.3.5-test8, test7 and test5 stay selectable
+(`FW_BACKPORT_ENGINE_VERSION`).
+
+Changed: the Backport tab offers the choices of the standalone window and no
+others. Options has Target SDK, Apply, PS5 Pro console and Offline mode; the
+PS5 Pro GPU fix (it was "PS5 Pro fix") and "Allow a Target SDK above a
+game's own SDK" are under Backport settings › Troubleshooting. A More tools
+button holds the tools for a ZIP or folder you pick, the checks and the crash
+explanation; a game's menu shows only what can be done with that game now.
+Removed: "Make a package…" and "Package as an installable update (FPKG)…",
+which the standalone window does not have. Update packages are made under
+Build image › FPKG › Backport.
+
+New: checks before a build. Every ticked dump is checked for files that are
+cut off, empty or still encrypted; a dump that cannot be built is named in
+seconds and the others go on. The engine compares every function a game
+imports with each firmware: when one is missing it asks before anything is
+patched (Skip this game, Build all, Build anyway). Both checks also run on
+their own, without a build (`BackportDumpCheck.*`, `BackportImportCheck.*`).
+
+New: Your console. With its firmware set, the tab says which Target SDK
+builds load on it, asks before a build that would not, and reads the import
+check for that firmware (`BackportConsoleFw.*`). Several consoles can be kept.
+
+New: game packages (.pkg, fake packages) as a source, read with your own
+fpkg-cli; the one chosen under Settings › Tools is used when the tab has none.
+"Also make an installable update package" is off by default. Not tested on a
+console.
+
+New: Add DLC reads a `dlc_emu.ini` you made ("Read a dlc_emu.ini…") and keeps
+the settings and entitlement keys an existing one has. The crash explanation
+picks the game that crashed in a log of several, also explains refused starts,
+kernel stops and save-data errors, and says how sure it is.
+
+New: the time left of a run, a line of counts at its end, "Copy this session's
+results (text)", and Skipped as a state of its own. An apply that was stopped
+half-way is offered for restore at the end of the run, not only at the next
+start. Export logs says what the ZIP will hold before it is written, and
+network addresses and other accounts' folders are replaced in it.
+
+Changed: a damaged PS5 Backport `settings.json` is kept as
+`settings.json.damaged-<time>` and a new one is written, as the standalone
+program does; before, nothing was saved until the file was deleted by hand.
+
+Fixed (GitHub #102): Build image › FPKG › Backport refused a game that is a
+dump with "Choose the base package (.pkg)". Without a base package the job now
+builds it from the game folder, then the update against it. The version
+counted up from a base package goes when that package is cleared. Test
+`tst_build_page` (`backportUpdatesSubmitBackportJobs`).
+
+Fixed: Windows' own Explorer is started by its full path.
+
+Tests: `tst_backport_dumpcheck`, `tst_backport_imports` and
+`tst_backport_core536` are new; `tst_pagesb_backport` has the parity test of
+the tab's choices. All of them are MOCK: nothing in this release has been
+tried on a console by the tests.
+
 ## [5.3.2] - 2026-12-14
 
 A fix release for FPKG verification: two false alarms from `img_verify`.
