@@ -62,21 +62,27 @@ game built with zstd packs; it runs on the console, not on the PC.
 
 ## Bundled separate program: PS5 Backport engine
 
-The `engines/backport` folder holds the unmodified testing build 0.3.5-test8
+The `engines/backport` folder holds the unmodified testing build 0.3.6-test9
 of **PS5 Backport GUI by Deckerr97**
 (https://github.com/kerrdec97/PS5-Backport-GUI, release
-`testing-0.3.5-test8`), the build for the system this copy of the app runs
+`testing-0.3.6-test9`), the build for the system this copy of the app runs
 on:
 
 | System | Release file | SHA-256 |
 |---|---|---|
-| Windows | `PS5BackportGUI-0.3.5-test8.exe` | `dbed62479e22bccffa5f17ae675055aa6855afc60ecd49d76983de2bc0d0a44b` |
-| Linux x86_64 | `PS5BackportGUI-0.3.5-test8-linux-x86_64.tar.gz` (unpacked) | `7293b26e28c29262d635ec4ad6ceec7532afbfbde9ed7cc13977ed49eb881a5c` |
-| macOS Apple Silicon | `PS5BackportGUI-0.3.5-test8-macos-arm64.zip` (unpacked) | `bd8623eb40f3eb4062a3b758c037cb26a3492e2051753c744808e1185b32ac49` |
-| macOS Intel | `PS5BackportGUI-0.3.5-test8-macos-x86_64.zip` (unpacked) | `4e42a78f8b5bcc4fe6625600debdaef2eccef4fa0e778bccfc28cb2e8725c452` |
+| Windows | `PS5BackportGUI-0.3.6-test9.exe` | `b54fc75fc88fbe29b9cccec4ebf875087eb092128aa6f80ed28216cb6cd6396a` |
+| Linux x86_64 | `PS5BackportGUI-0.3.6-test9-linux-x86_64.tar.gz` (unpacked) | `2c349bcb216f1ef0ac0aee91f9057d8a04f6f0119a9437c51cf53048f23d87e7` |
+| macOS Apple Silicon | `PS5BackportGUI-0.3.6-test9-macos-arm64.zip` (unpacked) | `da290f8eae1ecbc57bef65d9916aeffac36cc6fcdb939e6f94aa0e3dec28699d` |
+| macOS Intel | `PS5BackportGUI-0.3.6-test9-macos-x86_64.zip` (unpacked) | `1a8785b9f06d35e9026689031592e9c167f060c6b38f864ca0d774a1e5700db1` |
 
-(A build made with `-DFW_BACKPORT_ENGINE_VERSION=0.3.5-test7` carries the
-`testing-0.3.5-test7` release instead, SHA-256
+(A build made with `-DFW_BACKPORT_ENGINE_VERSION=0.3.5-test8` carries the
+`testing-0.3.5-test8` release instead, SHA-256
+`dbed62479e22bccffa5f17ae675055aa6855afc60ecd49d76983de2bc0d0a44b` (Windows),
+`7293b26e28c29262d635ec4ad6ceec7532afbfbde9ed7cc13977ed49eb881a5c` (Linux),
+`bd8623eb40f3eb4062a3b758c037cb26a3492e2051753c744808e1185b32ac49` and
+`4e42a78f8b5bcc4fe6625600debdaef2eccef4fa0e778bccfc28cb2e8725c452` (macOS);
+one made with `0.3.5-test7` carries the
+`testing-0.3.5-test7` release, SHA-256
 `a629787b7983c48f3a4c944a4eb905bedbdadda0cc4d4b9c0a394e84b59f3ff4` (Windows),
 `bcc424fa959b604f6cded4d429d0a6b1644f39e0ad14aa4795897f6b1ddec2b5` (Linux),
 `445af761654a2a76f306bbd2c29e576bfbf0804b2f27b5a8ddad39d2f146db9a` and
