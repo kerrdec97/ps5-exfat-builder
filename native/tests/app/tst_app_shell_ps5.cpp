@@ -318,7 +318,7 @@ private slots:
     void disconnectDropsTheDeletesThatWait()
     {
         const QString root = fresh(QStringLiteral("drop"));
-        const int count = 60;
+        const int count = 200;
         for (int i = 0; i < count; ++i)
             QVERIFY(writeBytes(root + QStringLiteral("/del/f%1.bin").arg(i), QByteArray(16, 'x')));
         FakeFtpServer::Options o;
@@ -329,11 +329,16 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(session.isConnected(), 10000);
         for (int i = 0; i < count; ++i)
             session.remove(QStringLiteral("/del/f%1.bin").arg(i), false);
+        // On a busy computer several deletes are done by now. What counts is
+        // how many run after disconnect() returned: only the one under way.
+        const auto filesLeft = [&] { return int(QDir(root + QStringLiteral("/del")).entryList(QDir::Files).size()); };
         session.disconnect();
+        const int then = filesLeft();
         QTRY_COMPARE_WITH_TIMEOUT(session.state(), ui::ConsoleSession::ConnectionState::Offline, 10000);
         QTest::qWait(300); // nothing is deleted after the disconnect either
-        const int left = int(QDir(root + QStringLiteral("/del")).entryList(QDir::Files).size());
-        QVERIFY2(left >= count - 10, qPrintable(QStringLiteral("%1 of %2 files left").arg(left).arg(count)));
+        const int left = filesLeft();
+        QVERIFY2(then > 20, qPrintable(QStringLiteral("only %1 of %2 files left at the disconnect").arg(then).arg(count)));
+        QVERIFY2(left >= then - 1, qPrintable(QStringLiteral("%1 files left, %2 at the disconnect").arg(left).arg(then)));
         // The session works again afterwards.
         session.connectTo(QStringLiteral("127.0.0.1"), srv.port(), 5000, true);
         QTRY_VERIFY_WITH_TIMEOUT(session.isConnected(), 10000);

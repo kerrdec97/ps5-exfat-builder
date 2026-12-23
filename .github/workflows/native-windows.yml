@@ -106,8 +106,9 @@ jobs:
 
       - name: Temporary files on the drive with the most free space
         shell: pwsh
-        # The image leaves about 1 GB free on C:, too little for the tests that
-        # build images (and for the app's own free-space reserve).
+        # C: starts with about 25 GB free and a full test run brings it under
+        # 1 GB, too little for the later tests that build images (and for the
+        # app's own free-space reserve).
         run: |
           $drives = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Free -gt 0 } | Sort-Object Free -Descending
           $drives | ForEach-Object { '{0}: {1:N1} GB free' -f $_.Name, ($_.Free / 1GB) }
