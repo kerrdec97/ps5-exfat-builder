@@ -416,6 +416,31 @@ private slots:
         QVERIFY(!i18n::isRightToLeft());
     }
 
+    // A sign beside a Latin name stays at the name in a right-to-left text:
+    // "ShadowMount+" and not "+ShadowMount", ".zstd" and not "zstd.".
+    void signsStayAtTheirNames()
+    {
+        const QString he = QStringLiteral("\u05E7\u05D5\u05D1\u05E5 "), mark(QChar(0x200E));
+        const auto [res, user] = folders();
+        const QList<QPair<QString, QString>> texts{
+            {QStringLiteral("mounter"), he + QStringLiteral("ShadowMount+ ") + he},
+            {QStringLiteral("suffix"), he + QStringLiteral(".zstd, *.exfat ") + he},
+            {QStringLiteral("shortcut"), he + QStringLiteral("Ctrl+B game.exfat 5.3 ") + he},
+            {QStringLiteral("filter (*.sprx)"), he + QStringLiteral("(*.sprx)")},
+        };
+        for (const char* code : {"he", "de"})
+            QVERIFY(writeCatalogue(res + QStringLiteral("/%1.json").arg(QLatin1String(code)), QLatin1String(code), QStringLiteral("x"), QStringLiteral("x"), texts));
+        i18n::configure(res, user);
+        QVERIFY(i18n::load(QStringLiteral("he")));
+        QCOMPARE(i18n::translate(texts[0].first), he + QStringLiteral("ShadowMount+") + mark + u' ' + he);
+        QCOMPARE(i18n::translate(texts[1].first), he + mark + QStringLiteral(".zstd, ") + mark + QStringLiteral("*.exfat ") + he);
+        QCOMPARE(i18n::translate(texts[2].first), texts[2].second);
+        QCOMPARE(i18n::translate(texts[3].first), texts[3].second); // read by the file dialog
+        QVERIFY(i18n::load(QStringLiteral("de")));
+        for (const auto& t : texts)
+            QCOMPARE(i18n::translate(t.first), t.second);
+    }
+
     // "qps-rtl": the pseudo-language's brackets swapped, a right-to-left mark first, and the direction.
     void rightToLeftPseudoLanguage()
     {

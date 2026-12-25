@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "A kiszolgáló üdvözlésének beolvasása",
     "Reading the source again": "A forrás ismételt olvasása",
     "Reading…": "Olvasás…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Minden elkészült lemezképet visszaolvas, és összeveti a forrással; az FPKG-csomagokat ehelyett az img_verify ellenőrzi (Ellenőrzés > FPKG-csomagok). Egy feladat csak a sikeres ellenőrzés után számít késznek.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Minden elkészült lemezképet visszaolvas, és összeveti a forrással; az FPKG-csomagokat ehelyett az img_verify ellenőrzi (Ellenőrzés › FPKG-csomagok). Egy feladat csak a sikeres ellenőrzés után számít késznek.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Minden kibontott fájlt visszaolvas, és összeveti a lemezképpel. Kikapcsolva: a fájlok nincsenek ellenőrizve.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Minden pack-kötetet visszaolvas, és ellenőriz minden darabot (csomagolás közben minden darab újra dekódolásra is kerül).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Az elkészült csomagot még egyszer beolvassa, és SHA-256 értékét rögzíti a naplóban és a feladat részleteiben.",

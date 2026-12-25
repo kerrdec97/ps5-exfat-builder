@@ -2646,7 +2646,7 @@
 {"text": "Reading the server greeting", "where": ["connect/ps5/FtpDiagnostics.cpp"]},
 {"text": "Reading the source again", "where": ["core/ArchiveStream.cpp (stage)"]},
 {"text": "Reading…", "where": ["app/pages/HexPreviewSheet.cpp", "app/pages/ImageToolsPage.cpp", "app/pages/OneShotPage.cpp"]},
-{"text": "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.", "where": ["setting verification.verifyAfterBuild"]},
+{"text": "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.", "where": ["setting verification.verifyAfterBuild"]},
 {"text": "Reads every extracted file back and compares it with the image. Off: the files are not checked.", "where": ["app/pages/ImageToolsPage.cpp"]},
 {"text": "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).", "where": ["setting ampr.verifyPacks"]},
 {"text": "Reads the finished package once more and records its SHA-256 in the log and the job details.", "where": ["setting fpkg.computeSha256"]},

@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Se citește mesajul de întâmpinare al serverului",
     "Reading the source again": "Se citește din nou sursa",
     "Reading…": "Se citește…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Recitește fiecare imagine finalizată și o compară cu sursa; pachetele FPKG sunt controlate în schimb cu img_verify (Verificare > Pachete FPKG). O lucrare este raportată ca finalizată doar după ce verificarea a reușit.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Recitește fiecare imagine finalizată și o compară cu sursa; pachetele FPKG sunt controlate în schimb cu img_verify (Verificare › Pachete FPKG). O lucrare este raportată ca finalizată doar după ce verificarea a reușit.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Recitește fiecare fișier extras și îl compară cu imaginea. Dezactivat: fișierele nu sunt controlate.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Recitește fiecare volum de pack și controlează fiecare bucată (fiecare bucată este și decodificată din nou în timpul împachetării).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Citește încă o dată pachetul finalizat și înregistrează SHA-256 al său în jurnal și în detaliile lucrării.",

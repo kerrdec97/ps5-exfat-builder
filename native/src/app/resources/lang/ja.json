@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "サーバーのウェルカムメッセージを読み取り中",
     "Reading the source again": "ソースをもう一度読み取り中",
     "Reading…": "読み取っています…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "完成した各イメージを読み戻してソースと比較します。FPKG パッケージは代わりに img_verify でチェックします（検証 > FPKG パッケージ）。ジョブは検証に合格して初めて完了と報告されます。",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "完成した各イメージを読み戻してソースと比較します。FPKG パッケージは代わりに img_verify でチェックします（検証 › FPKG パッケージ）。ジョブは検証に合格して初めて完了と報告されます。",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "展開した各ファイルを読み戻してイメージと比較します。オフ：ファイルはチェックされません。",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "すべてのパックボリュームを読み戻して各チャンクをチェックします（各チャンクはパック中にもデコードし直されます）。",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "完成したパッケージをもう一度読み取り、SHA-256 をログとジョブの詳細に記録します。",

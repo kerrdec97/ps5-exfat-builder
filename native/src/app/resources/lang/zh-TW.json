@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "正在讀取伺服器問候語",
     "Reading the source again": "正在再次讀取來源",
     "Reading…": "正在讀取…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "讀回每個完成的映像並與來源比較；FPKG 套件則改用 img_verify 檢查（驗證 > FPKG 套件）。只有在驗證通過後，工作才會回報為已完成。",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "讀回每個完成的映像並與來源比較；FPKG 套件則改用 img_verify 檢查（驗證 › FPKG 套件）。只有在驗證通過後，工作才會回報為已完成。",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "讀回每個擷取的檔案並與映像比較。關閉：不檢查這些檔案。",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "讀回每個封裝檔磁碟區並檢查每個區塊（每個區塊在封裝時也會再解碼一次）。",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "再次讀取完成的套件，並將其 SHA-256 記錄在記錄與工作詳細資料中。",

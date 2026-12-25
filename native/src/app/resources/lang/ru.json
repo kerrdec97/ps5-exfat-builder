@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Чтение приветствия сервера",
     "Reading the source again": "Повторное чтение источника",
     "Reading…": "Чтение…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Считывает каждый готовый образ и сравнивает его с источником; пакеты FPKG вместо этого проверяются с помощью img_verify («Проверка» > «Пакеты FPKG»). Задание считается выполненным только после успешной проверки.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Считывает каждый готовый образ и сравнивает его с источником; пакеты FPKG вместо этого проверяются с помощью img_verify («Проверка» › «Пакеты FPKG»). Задание считается выполненным только после успешной проверки.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Считывает каждый извлечённый файл и сравнивает его с образом. Если выключено, файлы не проверяются.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Считывает каждый том пака и проверяет каждый фрагмент (каждый фрагмент также повторно декодируется при упаковке).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Ещё раз читает готовый пакет и записывает его SHA-256 в журнал и сведения задания.",

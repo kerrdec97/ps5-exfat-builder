@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "در حال خواندن پیام خوشامد سرور",
     "Reading the source again": "خواندن دوباره منبع",
     "Reading…": "در حال خواندن…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "هر ایمیج تمام‌شده را دوباره می‌خواند و با منبع مقایسه می‌کند؛ بسته‌های FPKG به‌جای آن با img_verify بررسی می‌شوند (تأیید صحت > بسته‌های FPKG). یک کار فقط پس از موفقیت تأیید صحت انجام‌شده گزارش می‌شود.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "هر ایمیج تمام‌شده را دوباره می‌خواند و با منبع مقایسه می‌کند؛ بسته‌های FPKG به‌جای آن با img_verify بررسی می‌شوند (تأیید صحت › بسته‌های FPKG). یک کار فقط پس از موفقیت تأیید صحت انجام‌شده گزارش می‌شود.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "هر فایل استخراج‌شده را دوباره می‌خواند و با ایمیج مقایسه می‌کند. خاموش: فایل‌ها بررسی نمی‌شوند.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "همه حجم‌های پک را دوباره می‌خواند و هر بخش را بررسی می‌کند (هر بخش هنگام پک شدن هم دوباره از حالت فشرده خارج می‌شود).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "بسته تمام‌شده را یک بار دیگر می‌خواند و SHA-256 آن را در لاگ و جزئیات کار ثبت می‌کند.",

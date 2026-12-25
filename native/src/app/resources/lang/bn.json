@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "সার্ভারের অভিবাদন পড়া হচ্ছে",
     "Reading the source again": "উৎস আবার পড়া হচ্ছে",
     "Reading…": "পড়া হচ্ছে…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "প্রতিটি সম্পন্ন ইমেজ আবার পড়ে উৎসের সাথে তুলনা করে; FPKG প্যাকেজ এর বদলে img_verify দিয়ে পরীক্ষা করা হয় (যাচাই > FPKG প্যাকেজ)। যাচাই সফল হলে তবেই কাজ সম্পন্ন হিসেবে জানানো হয়।",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "প্রতিটি সম্পন্ন ইমেজ আবার পড়ে উৎসের সাথে তুলনা করে; FPKG প্যাকেজ এর বদলে img_verify দিয়ে পরীক্ষা করা হয় (যাচাই › FPKG প্যাকেজ)। যাচাই সফল হলে তবেই কাজ সম্পন্ন হিসেবে জানানো হয়।",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "প্রতিটি নিষ্কাশিত ফাইল আবার পড়ে ইমেজের সাথে তুলনা করে। বন্ধ: ফাইলগুলো পরীক্ষা করা হয় না।",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "প্রতিটি প্যাক ভলিউম আবার পড়ে প্রতিটি খণ্ড পরীক্ষা করে (প্যাক করার সময়ও প্রতিটি খণ্ড আবার ডিকোড করা হয়)।",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "সম্পন্ন প্যাকেজটি আরও একবার পড়ে এবং এর SHA-256 লগ ও কাজের বিবরণে লিখে রাখে।",

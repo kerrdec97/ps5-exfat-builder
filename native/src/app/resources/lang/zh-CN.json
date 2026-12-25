@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "正在读取服务器欢迎信息",
     "Reading the source again": "正在再次读取源",
     "Reading…": "正在读取…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "回读每个完成的镜像并与源进行比较；FPKG 包则改用 img_verify 检查（校验 > FPKG 包）。只有校验通过后，任务才会报告为已完成。",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "回读每个完成的镜像并与源进行比较；FPKG 包则改用 img_verify 检查（校验 › FPKG 包）。只有校验通过后，任务才会报告为已完成。",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "回读每个提取的文件并与镜像比较。关闭：不检查这些文件。",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "回读每个封包卷并检查每个块（打包时每个块也会再次解码）。",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "再次读取完成的包，并在日志和任务详情中记录其 SHA-256。",

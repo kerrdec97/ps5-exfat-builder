@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Skaitomas serverio pasisveikinimas",
     "Reading the source again": "Šaltinis skaitomas dar kartą",
     "Reading…": "Skaitoma…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Kiekvieną baigtą atvaizdą perskaito atgal ir palygina su šaltiniu; FPKG paketai vietoj to tikrinami su img_verify (Patikra > FPKG paketai). Užduotis laikoma atlikta tik sėkmingai praėjus patikrai.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Kiekvieną baigtą atvaizdą perskaito atgal ir palygina su šaltiniu; FPKG paketai vietoj to tikrinami su img_verify (Patikra › FPKG paketai). Užduotis laikoma atlikta tik sėkmingai praėjus patikrai.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Kiekvieną išskleistą failą perskaito atgal ir palygina su atvaizdu. Išjungta: failai netikrinami.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Perskaito atgal kiekvieną pakuotės tomą ir patikrina kiekvieną bloką (pakuojant kiekvienas blokas taip pat dar kartą iškoduojamas).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Dar kartą perskaito baigtą paketą ir jo SHA-256 įrašo į žurnalą bei užduoties informaciją.",

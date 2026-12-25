@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Đang đọc lời chào của máy chủ",
     "Reading the source again": "Đang đọc lại nguồn",
     "Reading…": "Đang đọc…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Đọc lại mỗi ảnh đĩa đã tạo xong và so sánh với nguồn; gói FPKG thì được kiểm tra bằng img_verify (Xác minh > Gói FPKG). Tác vụ chỉ được báo là xong sau khi xác minh thành công.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Đọc lại mỗi ảnh đĩa đã tạo xong và so sánh với nguồn; gói FPKG thì được kiểm tra bằng img_verify (Xác minh › Gói FPKG). Tác vụ chỉ được báo là xong sau khi xác minh thành công.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Đọc lại mọi tệp đã giải nén và so sánh với ảnh đĩa. Tắt: các tệp không được kiểm tra.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Đọc lại mọi volume pack và kiểm tra từng chunk (mỗi chunk cũng được giải mã lại trong khi đóng pack).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Đọc lại gói đã hoàn tất một lần nữa và ghi SHA-256 của gói vào nhật ký và chi tiết tác vụ.",

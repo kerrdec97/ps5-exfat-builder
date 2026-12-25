@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Ανάγνωση του μηνύματος υποδοχής του διακομιστή",
     "Reading the source again": "Νέα ανάγνωση της προέλευσης",
     "Reading…": "Ανάγνωση…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Διαβάζει ξανά κάθε ολοκληρωμένο είδωλο και το συγκρίνει με την προέλευση. Τα πακέτα FPKG ελέγχονται αντί γι' αυτό με το img_verify (Επαλήθευση › Πακέτα FPKG). Μια εργασία αναφέρεται ως ολοκληρωμένη μόνο αφού περάσει η επαλήθευση.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Διαβάζει ξανά κάθε ολοκληρωμένο είδωλο και το συγκρίνει με την προέλευση. Τα πακέτα FPKG ελέγχονται αντί γι' αυτό με το img_verify (Επαλήθευση › Πακέτα FPKG). Μια εργασία αναφέρεται ως ολοκληρωμένη μόνο αφού περάσει η επαλήθευση.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Διαβάζει ξανά κάθε αρχείο που εξήχθη και το συγκρίνει με το είδωλο. Όταν είναι απενεργοποιημένο: τα αρχεία δεν ελέγχονται.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Διαβάζει ξανά κάθε τόμο pack και ελέγχει κάθε τμήμα (κάθε τμήμα αποκωδικοποιείται επίσης ξανά κατά τη συσκευασία).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Διαβάζει το ολοκληρωμένο πακέτο άλλη μία φορά και καταγράφει το SHA-256 του στο αρχείο καταγραφής και στις λεπτομέρειες της εργασίας.",

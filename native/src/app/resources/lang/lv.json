@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Lasa servera sveicienu",
     "Reading the source again": "Avots tiek lasīts vēlreiz",
     "Reading…": "Lasa…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Nolasa katru pabeigto attēlu atpakaļ un salīdzina to ar avotu; FPKG pakotnes tā vietā tiek pārbaudītas ar img_verify (Verificēšana > FPKG pakotnes). Darbs tiek atzīmēts kā pabeigts tikai pēc sekmīgas verificēšanas.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Nolasa katru pabeigto attēlu atpakaļ un salīdzina to ar avotu; FPKG pakotnes tā vietā tiek pārbaudītas ar img_verify (Verificēšana › FPKG pakotnes). Darbs tiek atzīmēts kā pabeigts tikai pēc sekmīgas verificēšanas.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Nolasa katru izvilkto failu atpakaļ un salīdzina to ar attēlu. Izslēgts: faili netiek pārbaudīti.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Nolasa katru paku sējumu atpakaļ un pārbauda katru datu gabalu (katrs datu gabals pakošanas laikā tiek arī atkārtoti atkodēts).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Vēlreiz nolasa pabeigto pakotni un ieraksta tās SHA-256 žurnālā un darba informācijā.",

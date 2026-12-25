@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Sunucu karşılaması okunuyor",
     "Reading the source again": "Kaynak yeniden okunuyor",
     "Reading…": "Okunuyor…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Biten her görüntüyü geri okur ve kaynakla karşılaştırır; FPKG paketleri ise img_verify ile denetlenir (Doğrulama > FPKG paketleri). Bir iş ancak doğrulama başarılı olduktan sonra tamamlandı olarak bildirilir.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Biten her görüntüyü geri okur ve kaynakla karşılaştırır; FPKG paketleri ise img_verify ile denetlenir (Doğrulama › FPKG paketleri). Bir iş ancak doğrulama başarılı olduktan sonra tamamlandı olarak bildirilir.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Ayıklanan her dosyayı geri okur ve görüntüyle karşılaştırır. Kapalı: dosyalar denetlenmez.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Her paket birimini geri okur ve her parçayı denetler (her parça paketlenirken de yeniden çözülür).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Biten paketi bir kez daha okur ve SHA-256 değerini günlüğe ve iş ayrıntılarına kaydeder.",

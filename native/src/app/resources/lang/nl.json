@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Het welkomstbericht van de server lezen",
     "Reading the source again": "Bron wordt nogmaals gelezen",
     "Reading…": "Lezen…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Leest elk voltooid image terug en vergelijkt het met de bron; FPKG-pakketten worden in plaats daarvan gecontroleerd met img_verify (Verificatie > FPKG-pakketten). Een taak wordt pas als voltooid gemeld nadat de verificatie is geslaagd.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Leest elk voltooid image terug en vergelijkt het met de bron; FPKG-pakketten worden in plaats daarvan gecontroleerd met img_verify (Verificatie › FPKG-pakketten). Een taak wordt pas als voltooid gemeld nadat de verificatie is geslaagd.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Leest elk uitgepakt bestand terug en vergelijkt het met het image. Uit: de bestanden worden niet gecontroleerd.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Leest elk packvolume terug en controleert elke chunk (elke chunk wordt tijdens het verpakken ook opnieuw gedecodeerd).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Leest het voltooide pakket nog een keer en legt de SHA-256 vast in het logboek en de taakdetails.",

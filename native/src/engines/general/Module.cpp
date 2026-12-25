@@ -457,7 +457,7 @@ void registerModule(ModuleContext& ctx)
         d.section = QStringLiteral("Verification");
         d.group = QStringLiteral("After building");
         d.label = QStringLiteral("Verify every output");
-        d.description = QStringLiteral("Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.");
+        d.description = QStringLiteral("Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.");
         d.type = SettingType::Bool;
         d.defaultValue = true;
         d.perJob = true;

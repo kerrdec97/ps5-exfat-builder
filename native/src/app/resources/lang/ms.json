@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Membaca ucapan alu-aluan pelayan",
     "Reading the source again": "Membaca sumber sekali lagi",
     "Reading…": "Membaca…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Membaca semula setiap imej yang siap dan membandingkannya dengan sumber; pakej FPKG disemak dengan img_verify sebaliknya (Pengesahan > Pakej FPKG). Tugas hanya dilaporkan selesai selepas pengesahan lulus.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Membaca semula setiap imej yang siap dan membandingkannya dengan sumber; pakej FPKG disemak dengan img_verify sebaliknya (Pengesahan › Pakej FPKG). Tugas hanya dilaporkan selesai selepas pengesahan lulus.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Membaca semula setiap fail yang diekstrak dan membandingkannya dengan imej. Dimatikan: fail tidak disemak.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Membaca semula setiap volum pek dan menyemak setiap cebisan (setiap cebisan juga dinyahkod semula semasa ia dipek).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Membaca pakej yang siap sekali lagi dan merekodkan SHA-256-nya dalam log dan butiran tugas.",

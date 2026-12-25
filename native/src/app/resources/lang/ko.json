@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "서버 인사말 읽는 중",
     "Reading the source again": "원본을 다시 읽는 중",
     "Reading…": "읽는 중…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "완료된 각 이미지를 다시 읽어 원본과 비교합니다. FPKG 패키지는 대신 img_verify로 검사합니다(검증 > FPKG 패키지). 작업은 검증을 통과한 후에만 완료로 보고됩니다.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "완료된 각 이미지를 다시 읽어 원본과 비교합니다. FPKG 패키지는 대신 img_verify로 검사합니다(검증 › FPKG 패키지). 작업은 검증을 통과한 후에만 완료로 보고됩니다.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "추출한 모든 파일을 다시 읽어 이미지와 비교합니다. 끔: 파일을 검사하지 않습니다.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "모든 팩 볼륨을 다시 읽어 각 청크를 검사합니다(모든 청크는 팩에 넣는 동안에도 다시 디코딩됨).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "완료된 패키지를 한 번 더 읽고 SHA-256을 로그와 작업 세부 정보에 기록합니다.",

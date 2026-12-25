@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Číta sa pozdrav servera",
     "Reading the source again": "Opätovné čítanie zdroja",
     "Reading…": "Číta sa…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Každý dokončený obraz spätne prečíta a porovná so zdrojom; balíky FPKG sa namiesto toho kontrolujú pomocou img_verify (Overenie > Balíky FPKG). Úloha sa ohlási ako hotová, až keď overenie prejde.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Každý dokončený obraz spätne prečíta a porovná so zdrojom; balíky FPKG sa namiesto toho kontrolujú pomocou img_verify (Overenie › Balíky FPKG). Úloha sa ohlási ako hotová, až keď overenie prejde.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Spätne prečíta každý rozbalený súbor a porovná ho s obrazom. Vypnuté: súbory sa nekontrolujú.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Spätne prečíta každý zväzok balíčka a skontroluje každý blok (každý blok sa počas balenia tiež znova dekóduje).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Ešte raz prečíta dokončený balík a zaznamená jeho SHA-256 do denníka a podrobností úlohy.",

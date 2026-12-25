@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "קריאת הודעת הפתיחה של השרת",
     "Reading the source again": "קריאת המקור פעם נוספת",
     "Reading…": "קריאה…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "קורא כל תמונה גמורה בחזרה ומשווה אותה למקור; חבילות FPKG נבדקות במקום זאת עם img_verify (אימות > חבילות FPKG). משימה מדווחת כהושלמה רק לאחר שהאימות עובר.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "קורא כל תמונה גמורה בחזרה ומשווה אותה למקור; חבילות FPKG נבדקות במקום זאת עם img_verify (אימות › חבילות FPKG). משימה מדווחת כהושלמה רק לאחר שהאימות עובר.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "קורא בחזרה כל קובץ שחולץ ומשווה אותו לתמונה. כבוי: הקבצים לא נבדקים.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "קורא כל קובץ מארז בחזרה ובודק כל מקטע (כל מקטע גם מפוענח שוב בזמן האריזה).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "קורא את החבילה הגמורה פעם נוספת ורושם את ה-SHA-256 שלה ביומן ובפרטי המשימה.",

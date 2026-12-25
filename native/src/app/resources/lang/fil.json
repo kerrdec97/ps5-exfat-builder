@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Binabasa ang greeting ng server",
     "Reading the source again": "Binabasa muli ang source",
     "Reading…": "Binabasa…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Binabasang muli ang bawat natapos na image at inihahambing ito sa pinagmulan; sinusuri naman ang mga FPKG package gamit ang img_verify (Pag-verify > Mga FPKG package). Iniuulat lang na tapos ang trabaho pagkatapos pumasa ang pag-verify.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Binabasang muli ang bawat natapos na image at inihahambing ito sa pinagmulan; sinusuri naman ang mga FPKG package gamit ang img_verify (Pag-verify › Mga FPKG package). Iniuulat lang na tapos ang trabaho pagkatapos pumasa ang pag-verify.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Binabasang muli ang bawat na-extract na file at inihahambing ito sa image. Kapag naka-off: hindi sinusuri ang mga file.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Binabasang muli ang bawat pack volume at sinusuri ang bawat chunk (dine-decode din muli ang bawat chunk habang pina-pack ito).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Binabasa muli nang isang beses ang natapos na package at itinatala ang SHA-256 nito sa log at sa mga detalye ng trabaho.",

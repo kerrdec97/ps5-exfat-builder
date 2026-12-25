@@ -28,6 +28,21 @@ constexpr qint64 kMaxCatalogueBytes = 8 * 1024 * 1024;
 constexpr qint64 kMaxSourceListBytes = 32 * 1024 * 1024;
 constexpr int kMaxNotes = 200;
 
+// A sign beside a Latin name takes the direction of the text around it: in a
+// right-to-left text "ShadowMount+" is shown as "+ShadowMount" and ".zstd" as
+// "zstd.". A left-to-right mark on the sign's other side keeps it at the name.
+// File dialog filters ("(*.sprx)") are read by the system, not only by people.
+QString withSignsAtTheirNames(QString text)
+{
+    static const QRegularExpression plus(QStringLiteral(R"((?<=[A-Za-z0-9])\+(?![\w+]))"));
+    static const QRegularExpression suffix(QStringLiteral(R"((?<![A-Za-z0-9_./\\*])(?=\*?\.[a-z][a-z0-9]))"));
+    if (text.contains(QLatin1String("(*")))
+        return text;
+    text.replace(plus, QStringLiteral("+") + QChar(0x200E));
+    text.replace(suffix, QString(QChar(0x200E)));
+    return text;
+}
+
 struct Catalogue {
     QString code;
     bool pseudo = false;
@@ -254,6 +269,9 @@ std::optional<Merged> readLanguage(const QString& builtInPath, const QString& us
         m.language.englishName = m.language.nativeName;
     // The direction is the language's: either file may say "rtl", a known code is it anyway.
     m.language.rightToLeft = isRightToLeftCode(m.language.code) || (builtIn && builtIn->rightToLeft) || (user && user->rightToLeft);
+    if (m.language.rightToLeft)
+        for (QString& text : m.strings)
+            text = withSignsAtTheirNames(text);
     return m;
 }
 

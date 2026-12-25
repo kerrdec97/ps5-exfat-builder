@@ -2650,7 +2650,7 @@
     "Reading the server greeting": "Branje pozdrava strežnika",
     "Reading the source again": "Ponovno branje vira",
     "Reading…": "Branje…",
-    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification > FPKG packages). A job is only reported as done after verification passes.": "Vsako dokončano sliko prebere nazaj in jo primerja z virom; paketi FPKG se namesto tega preverijo z img_verify (Preverjanje > Paketi FPKG). Opravilo je sporočeno kot dokončano šele, ko je preverjanje uspešno.",
+    "Reads each finished image back and compares it with the source; FPKG packages are checked with img_verify instead (Verification › FPKG packages). A job is only reported as done after verification passes.": "Vsako dokončano sliko prebere nazaj in jo primerja z virom; paketi FPKG se namesto tega preverijo z img_verify (Preverjanje › Paketi FPKG). Opravilo je sporočeno kot dokončano šele, ko je preverjanje uspešno.",
     "Reads every extracted file back and compares it with the image. Off: the files are not checked.": "Vsako razširjeno datoteko prebere nazaj in jo primerja s sliko. Izklopljeno: datoteke se ne preverijo.",
     "Reads every pack volume back and checks each chunk (every chunk is also decoded again while it is packed).": "Prebere nazaj vsak nosilec arhiva in preveri vsak kos (vsak kos se med pakiranjem tudi znova dekodira).",
     "Reads the finished package once more and records its SHA-256 in the log and the job details.": "Dokončani paket še enkrat prebere in zapiše njegov SHA-256 v dnevnik in podrobnosti opravila.",
