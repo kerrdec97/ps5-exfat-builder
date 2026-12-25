@@ -145,10 +145,13 @@ public:
     Status open(std::shared_ptr<RandomSource> source, std::shared_ptr<void> keep, const CancellationToken& token)
     {
         m_keep = std::move(keep);
+        m_source = source;
         m_formatName = QStringLiteral("exFAT image (%1)").arg(source->describe());
         FW_TRY_ASSIGN(m_reader, exfat::ExfatReader::open(std::move(source)));
         return load(token);
     }
+    // another() reads through the same container (which several threads may).
+    void shareContainer() { m_shared = true; }
 
 private:
     Status load(const CancellationToken& token)
@@ -171,6 +174,7 @@ private:
             item.isDir = e.isDir;
             item.size = e.isDir ? 0 : e.size;
             item.handle = qint64(i);
+            item.modified = e.modified;
             m_items.push_back(item);
         }
         m_stream = m_reader->openStream();
@@ -180,7 +184,15 @@ private:
     }
 
 public:
-    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override { return sameTree(openFileTree(m_root, token)); }
+    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override
+    {
+        if (!m_shared)
+            return sameTree(openFileTree(m_root, token));
+        auto t = std::make_unique<ExfatTree>(m_root);
+        FW_TRY(t->open(m_source, m_keep, token));
+        t->shareContainer();
+        return sameTree(std::unique_ptr<FileTree>(std::move(t)));
+    }
 
     Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) override
     {
@@ -190,6 +202,8 @@ public:
 
 private:
     std::shared_ptr<void> m_keep;
+    std::shared_ptr<RandomSource> m_source; // an image inside a container
+    bool m_shared = false;
     std::unique_ptr<exfat::ExfatReader> m_reader;
     exfat::ImageTree m_tree;
     std::unique_ptr<exfat::ImageFileStream> m_stream;
@@ -209,10 +223,13 @@ public:
     Status open(std::shared_ptr<RandomSource> source, std::shared_ptr<void> keep, const CancellationToken& token)
     {
         m_keep = std::move(keep);
+        m_source = source;
         m_formatName = QStringLiteral("FFPKG (UFS2) image (%1)").arg(source->describe());
         FW_TRY_ASSIGN(m_reader, ufs2::Ufs2Reader::open(std::move(source)));
         return load(token);
     }
+
+    void shareContainer() { m_shared = true; } // as ExfatTree's
 
     Status load(const CancellationToken& token)
     {
@@ -230,13 +247,23 @@ public:
             item.isDir = n.isDir();
             item.size = n.isDir() ? 0 : n.size;
             item.handle = qint64(n.imageIno);
+            if (!n.isDir() && n.mtime > 0)
+                item.modified = QDateTime::fromSecsSinceEpoch(n.mtime);
             m_items.push_back(item);
         }
         finish();
         return success();
     }
 
-    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override { return sameTree(openFileTree(m_root, token)); }
+    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override
+    {
+        if (!m_shared)
+            return sameTree(openFileTree(m_root, token));
+        auto t = std::make_unique<Ufs2FileTree>(m_root);
+        FW_TRY(t->open(m_source, m_keep, token));
+        t->shareContainer();
+        return sameTree(std::unique_ptr<FileTree>(std::move(t)));
+    }
 
     Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) override
     {
@@ -279,6 +306,8 @@ public:
 
 private:
     std::shared_ptr<void> m_keep;
+    std::shared_ptr<RandomSource> m_source; // an image inside a container
+    bool m_shared = false;
     std::shared_ptr<ufs2::Ufs2Reader> m_reader;
     std::vector<ufs2::FileExtent> m_extents;
     int m_extentsIndex = -1;
@@ -290,13 +319,15 @@ class PfsFileTree final : public FileTree {
 public:
     explicit PfsFileTree(const QString& image) : FileTree(TreeFormat::Pfs, image) {}
 
-    Status open(const CancellationToken& token)
+    Status open(const CancellationToken& token, int decodeThreads)
     {
+        m_decodeThreads = decodeThreads;
         m_formatName = QFileInfo(m_root).suffix().toLower() == u"ffpfs" ? QStringLiteral("FFPFS image")
                                                                        : QStringLiteral("FFPFSC image");
         m_file = std::make_shared<pfs::FileByteSource>(m_root);
         FW_TRY(m_file->open());
         FW_TRY_ASSIGN(m_outer, pfs::PfsImage::open(m_file));
+        m_outer->setDecodeThreads(decodeThreads);
         m_warnings << m_outer->warnings();
         noteCut(*m_outer);
         if (!token.checkpoint())
@@ -304,6 +335,7 @@ public:
         if (looksNested(*m_outer)) {
             FW_TRY_ASSIGN(auto src, m_outer->openFile(m_outer->inodes()[m_outer->files().front().inode]));
             FW_TRY_ASSIGN(m_inner, pfs::PfsImage::open(src));
+            m_inner->setDecodeThreads(decodeThreads);
             m_warnings << m_inner->warnings();
             noteCut(*m_inner);
         }
@@ -329,7 +361,23 @@ public:
         return success();
     }
 
-    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override { return sameTree(openFileTree(m_root, token)); }
+    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override
+    {
+        if (m_decodeThreads <= 1)
+            return sameTree(openFileTree(m_root, token));
+        // Several threads may read one PfsImage: they share it and its decoders.
+        auto t = std::make_unique<PfsFileTree>(m_root);
+        t->m_decodeThreads = m_decodeThreads;
+        t->m_formatName = m_formatName;
+        t->m_file = m_file;
+        t->m_outer = m_outer;
+        t->m_inner = m_inner;
+        t->m_items = m_items;
+        t->m_warnings = m_warnings;
+        t->m_problems = m_problems;
+        t->finish();
+        return std::unique_ptr<FileTree>(std::move(t));
+    }
 
     Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) override
     {
@@ -368,17 +416,25 @@ public:
         if (innerName)
             *innerName = name;
         return std::shared_ptr<RandomSource>(
-            std::make_shared<PfsFileSource>(std::move(src), QStringLiteral("%1 inside %2").arg(name, QFileInfo(m_root).fileName())));
+            std::make_shared<PfsFileSource>(std::move(src), QStringLiteral("%1 inside %2").arg(name, QFileInfo(m_root).fileName()),
+                                            m_decodeThreads > 1));
     }
 
 private:
     // One file of a PFS image as a RandomSource (PFSC blocks decoded on demand).
     class PfsFileSource final : public RandomSource {
     public:
-        PfsFileSource(std::shared_ptr<pfs::ByteSource> src, QString name) : m_src(std::move(src)), m_name(std::move(name)) {}
+        // `shared`: several threads read at the same time (the pieces they
+        // read are decoded by a pool, which keeps enough of them).
+        PfsFileSource(std::shared_ptr<pfs::ByteSource> src, QString name, bool shared)
+            : m_src(std::move(src)), m_name(std::move(name)), m_shared(shared)
+        {
+        }
         qint64 size() const override { return m_src->size(); }
         Status readAt(qint64 offset, char* dst, qint64 len) override
         {
+            if (m_shared)
+                return m_src->readAt(offset, dst, len);
             std::lock_guard lock(m_mutex);
             return m_src->readAt(offset, dst, len);
         }
@@ -387,6 +443,7 @@ private:
     private:
         std::shared_ptr<pfs::ByteSource> m_src;
         QString m_name;
+        const bool m_shared;
         std::mutex m_mutex;
     };
 
@@ -417,10 +474,11 @@ private:
             m_problems << cut;
     }
 
+    int m_decodeThreads = 1;
     // Declaration order matters: each one refers to the ones above it.
     std::shared_ptr<pfs::FileByteSource> m_file;
-    std::unique_ptr<pfs::PfsImage> m_outer;
-    std::unique_ptr<pfs::PfsImage> m_inner;
+    std::shared_ptr<pfs::PfsImage> m_outer;
+    std::shared_ptr<pfs::PfsImage> m_inner;
     std::shared_ptr<pfs::ByteSource> m_source;
     int m_sourceIndex = -1;
 };
@@ -495,7 +553,7 @@ bool isTreeImage(const QString& path)
     return !imageFormatByName(path).isEmpty();
 }
 
-Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const CancellationToken& token)
+Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const CancellationToken& token, int decodeThreads)
 {
     const QFileInfo fi(path);
     if (path.isEmpty() || !fi.exists())
@@ -522,7 +580,7 @@ Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const Cancel
     }
     if (ext == u"ffpfs" || ext == u"ffpfsc") {
         auto t = std::make_unique<PfsFileTree>(abs);
-        FW_TRY(t->open(token));
+        FW_TRY(t->open(token, decodeThreads));
         // A container around one exFAT or UFS2 image: open through to that image
         // (the container tree stays alive as the source's owner).
         QString inner, innerName;
@@ -534,11 +592,15 @@ Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const Cancel
             auto x = std::make_unique<ExfatTree>(abs);
             FW_TRY(x->open(wrapped, keep, token));
             x->setInnerImage(innerName);
+            if (decodeThreads > 1)
+                x->shareContainer();
             return std::unique_ptr<FileTree>(std::move(x));
         }
         auto u = std::make_unique<Ufs2FileTree>(abs);
         FW_TRY(u->open(wrapped, keep, token));
         u->setInnerImage(innerName);
+        if (decodeThreads > 1)
+            u->shareContainer();
         return std::unique_ptr<FileTree>(std::move(u));
     }
     return Error(ErrorCode::Unsupported,

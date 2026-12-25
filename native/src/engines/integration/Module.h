@@ -5,11 +5,12 @@
 //  * FPKG builds straight from .exfat / .ffpkg / .ffpfs(c) images: registers
 //    the image readers as fw::fpkg source stagers.
 //  * image.convert — convert an image to another format (legacy Convert tab).
-//    "repack": extract with the source format's reader, build with the target
-//    format's writer, verify the new image against the extracted tree.
+//    "repack": the target format's writer takes the files straight from the
+//    source format's reader and the new image is verified against them; no
+//    temporary copy (ImageFeed.h). What cannot go that way is extracted first.
 //    "direct" (default for .exfat/.ffpkg -> .ffpfsc): pack the image file
-//    itself into a compressed PFS container under a plain ASCII inner name,
-//    without a temporary copy. Such a container converts back by unpacking.
+//    itself into a compressed PFS container under a plain ASCII inner name.
+//    Such a container converts back by unpacking.
 //      params {image, format: "exfat"|"ffpkg"|"ffpfs"|"ffpfsc", output (file path),
 //              method?: "direct"|"repack", replaceExisting?: bool}
 //  * image.compare — compare two images (.exfat / .ffpkg / .ffpfs / .ffpfsc),

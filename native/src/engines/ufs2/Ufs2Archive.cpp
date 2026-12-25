@@ -42,7 +42,7 @@ Result<SourceTree> treeFromArchive(const archive::GameListing& game, const QDate
         n.parent = *parent;
         if (item.isDir) {
             n.kind = NodeKind::Dir;
-            n.mtime = now;
+            n.mtime = game.feed && item.modified.isValid() ? item.modified.toSecsSinceEpoch() : now;
         } else {
             n.kind = NodeKind::File;
             n.size = item.size;

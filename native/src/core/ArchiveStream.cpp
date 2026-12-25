@@ -15,7 +15,10 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <system_error>
+#include <thread>
 
 namespace fw::archive {
 
@@ -35,6 +38,13 @@ QString streamingLogLine(const QString& archive)
 {
     return QStringLiteral("Building straight from %1 (one pass through the archive; nothing is unpacked to disk)")
         .arg(QDir::toNativeSeparators(archive));
+}
+
+QString convertingLogLine(const QString& image)
+{
+    return QStringLiteral("Building straight from the files in %1 (they go into the new image as they are read; no copy of them is "
+                          "written to disk)")
+        .arg(QDir::toNativeSeparators(image));
 }
 
 QString packingLogLine(const QString& archive, bool zip)
@@ -210,7 +220,29 @@ Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, c
         return success();
     };
 
-    if (game.zip) {
+    if (game.feed) {
+        // Any order, as from a ZIP.
+        std::vector<zip::EntriesAhead::Item> order;
+        order.reserve(wanted.size());
+        for (const int i : wanted)
+            order.push_back({game.items[size_t(i)].entry, quint64(game.items[size_t(i)].size)});
+        std::vector<char> buf(size_t(1) << 20);
+        zip::EntriesAhead ahead(
+            std::move(order), [&](size_t k) { return game.feed->open(game.items[size_t(wanted[k])].source); }, threads,
+            bool(visitor.digest));
+        for (size_t k = 0; k < wanted.size(); ++k) {
+            FW_TRY(begin(wanted[k]));
+            for (;;) {
+                if (!token.checkpoint())
+                    return Error::cancelled();
+                FW_TRY_ASSIGN(const qint64 n, ahead.read(k, buf.data(), qint64(buf.size())));
+                if (n == 0)
+                    break;
+                FW_TRY(feed(buf.data(), n));
+            }
+            FW_TRY(end(ContentDigest::of(ahead.crc32(), ahead.adler32())));
+        }
+    } else if (game.zip) {
         // Any order: the caller's.
         zip::Reader r;
         FW_TRY(r.open(game.archive));
@@ -270,6 +302,99 @@ Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, c
             return Error(ErrorCode::CorruptData, QStringLiteral("%1 does not match its own list of files (%2 is missing).")
                                                      .arg(archiveName, game.items[size_t(i)].path));
     return success();
+}
+
+struct SecondReading::Impl {
+    const GameListing& game;
+    std::vector<quint64> digests;
+    CancellationToken token;
+    int threads = 1;
+    bool wanted = false;
+    std::atomic_bool stop{false};
+    std::thread worker;
+    Status result;
+
+    Status read(ProgressReporter* progress)
+    {
+        std::vector<int> items;
+        qint64 bytes = 0;
+        for (size_t i = 0; i < game.items.size() && i < digests.size(); ++i)
+            if (digests[i] != 0 && !game.items[i].isDir) {
+                items.push_back(int(i));
+                bytes += game.items[i].size;
+            }
+        if (progress)
+            progress->beginStep(QStringLiteral("Reading the source again"), bytes, qint64(items.size()));
+        int item = -1;
+        GameFileVisitor v;
+        v.begin = [&](int i) -> Status {
+            item = i;
+            if (progress)
+                progress->setCurrentItem(game.items[size_t(i)].path);
+            return success();
+        };
+        v.data = [&](const char*, qint64 n) -> Status {
+            if (progress)
+                progress->advance(n);
+            return stop ? Status(Error::cancelled()) : success();
+        };
+        bool same = true;
+        v.digest = [&](quint64 digest) { same = digest == digests[size_t(item)]; };
+        v.end = [&]() -> Status {
+            if (progress)
+                progress->advanceFiles(1);
+            if (same)
+                return success();
+            return Error(ErrorCode::VerificationFailed,
+                         QStringLiteral("%1 did not read the same twice from %2, so the new image cannot be trusted and was not "
+                                        "kept. The drive, its cable or the computer's memory may be faulty.")
+                             .arg(game.items[size_t(item)].path, QFileInfo(game.archive).fileName()));
+        };
+        return visitGameFiles(game, items, v, token, threads);
+    }
+};
+
+SecondReading::SecondReading(const GameListing& game, std::vector<quint64> digests, bool wanted, const CancellationToken& token,
+                             int threads)
+    : d(new Impl{game, std::move(digests), token, threads})
+{
+    d->wanted = wanted && game.feed;
+    if (!d->wanted || threads <= 1)
+        return;
+    try {
+        d->worker = std::thread([impl = d.get(), load = currentWorkLoad()] {
+            WorkLoadScope scope(load);
+            impl->result = impl->read(nullptr);
+        });
+    } catch (const std::system_error&) {
+        // readFirst() reads it.
+    }
+}
+
+SecondReading::~SecondReading()
+{
+    d->stop = true;
+    if (d->worker.joinable())
+        d->worker.join();
+}
+
+Status SecondReading::readFirst(ProgressReporter* progress)
+{
+    if (!d->wanted || d->worker.joinable())
+        return success();
+    d->wanted = false;
+    return d->read(progress);
+}
+
+Status SecondReading::finish()
+{
+    if (!d->wanted)
+        return success();
+    d->wanted = false;
+    if (!d->worker.joinable())
+        return d->read(nullptr);
+    d->worker.join();
+    return std::move(d->result);
 }
 
 Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Placement>& placements, const QString& image,

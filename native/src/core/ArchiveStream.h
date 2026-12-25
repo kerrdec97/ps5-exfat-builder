@@ -31,6 +31,7 @@
 #include <QString>
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace fw::archive {
@@ -95,6 +96,33 @@ struct GameFileVisitor {
 Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, const GameFileVisitor& visitor,
                       const CancellationToken& token, int threads = 1);
 
+// An archive carries a checksum of every file, checked while it is decoded.
+// An image does not: what a drive or a cable got wrong while it was read once
+// would go into the new image, and be verified there as if it were right. So
+// the files of an image (GameListing::feed) are read a second time during the
+// new image's verification and compared with `digests`, one per item as
+// StreamStats gives them. With `threads` > 1 that runs beside the
+// verification from the constructor on; else (a hard disk, which would seek
+// between the two images) before it, in readFirst().
+// `wanted` false, or the game is an archive's: nothing is read.
+class SecondReading {
+public:
+    SecondReading(const GameListing& game, std::vector<quint64> digests, bool wanted, const CancellationToken& token, int threads);
+    ~SecondReading(); // gives up what is left
+    SecondReading(const SecondReading&) = delete;
+    SecondReading& operator=(const SecondReading&) = delete;
+    // Reads now what the constructor did not start to read, as a step of the
+    // reporter's current phase; the caller begins that phase again for what
+    // follows. VerificationFailed: a file did not read the same twice.
+    Status readFirst(ProgressReporter* progress);
+    // Waits for the end; the same failure.
+    Status finish();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> d;
+};
+
 // Writes the game's files into `image`, an existing file that already has its
 // full length (the builder's metadata pass made it). Placements are indexed
 // like game.items. Runs of zeros of 1 MiB or more are left as they are (the
@@ -108,6 +136,8 @@ Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Pl
 // What a build log says about a streamed archive: "Building straight from
 // Game.7z (one pass, nothing is unpacked to disk)".
 QString streamingLogLine(const QString& archive);
+// And about an image that is converted.
+QString convertingLogLine(const QString& image);
 // What the log of a build with zstd packs says (packGameFromArchive): from a
 // ZIP nothing is written but the packs and the loose files; from a 7z or RAR
 // (`zip` false) the packs' compressed chunks wait in the job's temporary

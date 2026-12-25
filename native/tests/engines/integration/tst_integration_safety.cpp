@@ -724,21 +724,30 @@ private slots:
             QJsonObject params;
             QStringList stages;   // the stages the job shows (empty: not checked)
             double buildingAt;    // the bar when Building begins (-1: not checked)
+            bool perFile = false; // pfs.compressFiles
         };
+        const auto restore = qScopeGuard([&] { (void)m_env->store->setValue(pfs::keys::kCompressFiles, false); });
         const QString box = dir + QStringLiteral("/box.ffpfsc");
         const std::vector<Case> cases = {
             {QStringLiteral("repack"), integration::kConvertJob,
              {{QStringLiteral("image"), exfat}, {QStringLiteral("format"), QStringLiteral("ffpkg")}, {QStringLiteral("output"), dir + QStringLiteral("/r.ffpkg")}},
-             {QStringLiteral("Extracting"), QStringLiteral("Building")}, 0.5},
+             {QStringLiteral("Scanning"), QStringLiteral("Writing image"), QStringLiteral("Verifying")}, -1},
             {QStringLiteral("direct"), integration::kConvertJob,
              {{QStringLiteral("image"), exfat}, {QStringLiteral("format"), QStringLiteral("ffpfsc")}, {QStringLiteral("output"), box}},
              {QStringLiteral("Scanning"), QStringLiteral("Packing"), QStringLiteral("Verifying")}, -1},
             {QStringLiteral("container back"), integration::kConvertJob,
              {{QStringLiteral("image"), box}, {QStringLiteral("format"), QStringLiteral("exfat")}, {QStringLiteral("output"), dir + QStringLiteral("/back.exfat")}},
-             {QStringLiteral("Extracting"), QStringLiteral("Saving"), QStringLiteral("Verifying")}, -1},
+             {QStringLiteral("Extracting"), QStringLiteral("Verifying")}, -1},
             {QStringLiteral("container repacked"), integration::kConvertJob,
              {{QStringLiteral("image"), box}, {QStringLiteral("format"), QStringLiteral("ffpkg")}, {QStringLiteral("output"), dir + QStringLiteral("/c.ffpkg")}},
-             {QStringLiteral("Extracting"), QStringLiteral("Building")}, 0.5},
+             {QStringLiteral("Scanning"), QStringLiteral("Writing image"), QStringLiteral("Verifying")}, -1},
+            // Files compressed one by one cannot be written as they are read: unpacked first.
+            {QStringLiteral("unpacked first"), integration::kConvertJob,
+             {{QStringLiteral("image"), exfat}, {QStringLiteral("format"), QStringLiteral("ffpfs")}, {QStringLiteral("output"), dir + QStringLiteral("/u.ffpfs")}},
+             {QStringLiteral("Extracting"), QStringLiteral("Building")}, 0.5, true},
+            {QStringLiteral("container unpacked first"), integration::kConvertJob,
+             {{QStringLiteral("image"), box}, {QStringLiteral("format"), QStringLiteral("ffpfs")}, {QStringLiteral("output"), dir + QStringLiteral("/v.ffpfs")}},
+             {QStringLiteral("Extracting"), QStringLiteral("Building")}, 0.5, true},
             {QStringLiteral("zstd exFAT"), integration::kZstdBuildJob,
              {{QStringLiteral("format"), QStringLiteral("exfat")}, {QStringLiteral("source"), m_game}, {QStringLiteral("output"), dir + QStringLiteral("/z.exfat")}},
              {}, -1},
@@ -747,6 +756,7 @@ private slots:
              {}, -1},
         };
         for (const Case& c : cases) {
+            QVERIFY(m_env->store->setValue(pfs::keys::kCompressFiles, c.perFile).ok());
             fwtest::ProgressAudit audit;
             auto r = m_env->runDirect(c.kind, c.params, {}, {}, &audit);
             QVERIFY2(r.ok(), r.ok() ? "" : qPrintable(c.what + u' ' + r.error().toLogString()));
@@ -755,8 +765,11 @@ private slots:
             const auto seen = audit.seen();
             QVERIFY(!seen.empty());
             if (!c.stages.isEmpty())
-                for (const ProgressSnapshot& s : seen)
+                for (const ProgressSnapshot& s : seen) {
+                    if (c.perFile && s.phaseNames.first() == QLatin1String("Scanning"))
+                        continue; // declared before the image was looked at
                     QVERIFY2(s.phaseNames == c.stages, qPrintable(c.what + QStringLiteral(": ") + s.phaseNames.join(QStringLiteral(", "))));
+                }
             if (c.buildingAt >= 0) {
                 const double at = audit.fractionWhen([](const ProgressSnapshot& s) { return s.phaseIndex == 1; });
                 QVERIFY2(std::abs(at - c.buildingAt) < 0.02, qPrintable(c.what + u' ' + QString::number(at)));
@@ -1030,20 +1043,23 @@ private slots:
         QVERIFY2(built && built->state == JobState::Succeeded, qPrintable(describe(built)));
         const QByteArray previous("the previous image");
 
-        // The conversion shows each child as one stage of its own (Extracting,
-        // Building); the child's own stage leads the current item.
+        // A conversion that unpacks first shows each child as one stage of
+        // its own (Extracting, Building); the child's own stage leads the
+        // current item. So does the check of an image a container held.
         const auto childStage = [](const ProgressSnapshot& s, int stage, QLatin1String childStage) {
             return s.phaseIndex == stage && s.currentItem.startsWith(childStage);
         };
 
-        // Repack, cancelled while the extraction is checked: cancelled.
+        // Unpacked first (files compressed one by one), cancelled while the extraction is checked: cancelled.
         {
-            const QString out = dir + QStringLiteral("/half.ffpkg");
+            QVERIFY(m_env->store->setValue(pfs::keys::kCompressFiles, true).ok());
+            const auto restore = qScopeGuard([&] { (void)m_env->store->setValue(pfs::keys::kCompressFiles, false); });
+            const QString out = dir + QStringLiteral("/half.ffpfs");
             QVERIFY(fwtest::writeTextFile(out, previous));
             CancellationSource cancel;
             bool cancelled = false;
             auto r = m_env->runDirect(integration::kConvertJob,
-                                      {{QStringLiteral("image"), exfat}, {QStringLiteral("format"), QStringLiteral("ffpkg")}, {QStringLiteral("output"), out},
+                                      {{QStringLiteral("image"), exfat}, {QStringLiteral("format"), QStringLiteral("ffpfs")}, {QStringLiteral("output"), out},
                                        {QStringLiteral("method"), QStringLiteral("repack")}, {QStringLiteral("replaceExisting"), true}},
                                       cancelAt(cancel, cancelled, [&](const ProgressSnapshot& s) { return childStage(s, 0, QLatin1String("Verifying")); }),
                                       cancel.token());
@@ -1059,12 +1075,11 @@ private slots:
             const QString out = dir + QStringLiteral("/converted.ffpkg");
             QVERIFY(fwtest::writeTextFile(out, previous));
             CancellationSource cancel;
-            // The build's Verifying, in the conversion's Building.
             bool cancelled = false;
             auto r = m_env->runDirect(integration::kConvertJob,
                                       {{QStringLiteral("image"), exfat}, {QStringLiteral("format"), QStringLiteral("ffpkg")}, {QStringLiteral("output"), out},
                                        {QStringLiteral("method"), QStringLiteral("repack")}, {QStringLiteral("replaceExisting"), true}},
-                                      cancelAt(cancel, cancelled, [&](const ProgressSnapshot& s) { return childStage(s, 1, QLatin1String("Verifying")); }),
+                                      cancelAt(cancel, cancelled, [&](const ProgressSnapshot& s) { return s.phase == QLatin1String("Verifying"); }),
                                       cancel.token());
             QVERIFY(cancelled);
             QVERIFY2(r.ok(), r.ok() ? "" : qPrintable(r.error().toLogString()));
@@ -1090,8 +1105,8 @@ private slots:
             auto r = m_env->runDirect(integration::kConvertJob,
                                       {{QStringLiteral("image"), box}, {QStringLiteral("format"), QStringLiteral("exfat")}, {QStringLiteral("output"), back},
                                        {QStringLiteral("replaceExisting"), true}},
-                                      // The check's first stage, in the conversion's Verifying (its third stage here).
-                                      cancelAt(cancel, cancelled, [&](const ProgressSnapshot& s) { return childStage(s, 2, QLatin1String("Reading image")); }),
+                                      // The check's first stage, in the conversion's Verifying (its second stage here).
+                                      cancelAt(cancel, cancelled, [&](const ProgressSnapshot& s) { return childStage(s, 1, QLatin1String("Reading image")); }),
                                       cancel.token());
             QVERIFY(cancelled);
             QVERIFY2(r.ok(), r.ok() ? "" : qPrintable(r.error().toLogString()));
@@ -1099,15 +1114,15 @@ private slots:
             QCOMPARE(fileBytes(back), fileBytes(exfat));
             QVERIFY(!QFileInfo::exists(PartFile::partPathFor(back)));
 
-            // Cancelled while it is saved next to the output (before its check
-            // began): cancelled, and the existing output stays as it was.
+            // Cancelled while it is written next to the output (before its
+            // check began): cancelled, and the existing output stays as it was.
             QVERIFY(fwtest::writeTextFile(back, previous));
             CancellationSource early;
             bool saving = false;
             auto stopped = m_env->runDirect(integration::kConvertJob,
                                             {{QStringLiteral("image"), box}, {QStringLiteral("format"), QStringLiteral("exfat")},
                                              {QStringLiteral("output"), back}, {QStringLiteral("replaceExisting"), true}},
-                                            cancelAt(early, saving, [](const ProgressSnapshot& s) { return s.phase == QLatin1String("Saving"); }),
+                                            cancelAt(early, saving, [](const ProgressSnapshot& s) { return s.phase == QLatin1String("Extracting"); }),
                                             early.token());
             QVERIFY(saving);
             QVERIFY(!stopped.ok());

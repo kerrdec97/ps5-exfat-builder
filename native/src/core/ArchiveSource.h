@@ -55,12 +55,28 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 #include <vector>
+
+namespace fw::zip {
+class EntryStream;
+}
 
 namespace fw::archive {
 
 struct ArchiveListing;
+
+// Files another reader holds: those of an image that is converted. The image
+// builds take them like an archive's, straight into the new image
+// (listImageGame()).
+class GameFeed {
+public:
+    virtual ~GameFeed() = default;
+    // The file with this GameItem::source, from its start. Called from several
+    // threads at once; the stream may not outlive the feed.
+    virtual Result<std::unique_ptr<zip::EntryStream>> open(int source) const = 0;
+};
 
 // An existing file named *.zip, *.7z or *.rar.
 bool isArchiveSource(const QString& path);
@@ -136,6 +152,7 @@ struct GameListing {
     QString archive;     // the file the user chose
     bool zip = false;    // read by zip::Reader, else by libarchive (`listing`)
     std::shared_ptr<const ArchiveListing> listing;
+    std::shared_ptr<const GameFeed> feed; // set: the files come from here (`zip` false, no `listing`)
     QString rootPrefix;  // as ZipGame::rootPrefix
     // Exactly what unpackArchiveSource() would make of the game: every file,
     // every folder (listed or implied by the names under it), no links;
@@ -154,6 +171,17 @@ struct GameListing {
 // The checks of checkArchiveSource() (readable, one game, every name safe and
 // storable, no password), then the list. Nothing is decoded.
 Result<GameListing> listArchiveGame(const QString& path, const CancellationToken& token = {});
+
+// An image (.exfat, .ffpkg, .ffpfs, .ffpfsc) as such a list: its files go into
+// an image of another format without a copy of them on disk. The builds take
+// it as their `source` with "fromImage": true, for the conversion job
+// (integration, kConvertJob), which knows when it can be done; any other
+// caller gets the image's files as they are too. The readers of the images
+// are above this library: integration registers the function that lists one.
+// `threads`: how many may unpack the blocks of a compressed one.
+Result<GameListing> listImageGame(const QString& image, const CancellationToken& token = {}, int threads = 1);
+using ImageLister = std::function<Result<GameListing>(const QString& image, const CancellationToken& token, int threads)>;
+void setImageLister(ImageLister lister);
 
 // The whole contents of one small file of the game (`path` as in GameItem).
 // In a 7z or RAR archive that decodes everything stored before it.

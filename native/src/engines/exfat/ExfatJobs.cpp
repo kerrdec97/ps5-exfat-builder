@@ -205,6 +205,7 @@ public:
         m_label = m_p.value(QStringLiteral("label")).toString();
         m_hasLabel = m_p.contains(QStringLiteral("label"));
         m_excludes = stringList(m_p.value(QStringLiteral("excludes")));
+        m_fromImage = m_p.value(QStringLiteral("fromImage")).toBool();
     }
     QString kind() const override { return kJobBuild; }
     QString title() const override { return QFileInfo(m_source).fileName(); }
@@ -226,8 +227,12 @@ public:
     Status validate(const SettingsValues& settings) const override
     {
         const ExfatSettings x = readSettings(settings);
-        const bool zip = archive::isZipSource(m_source); // #67, #37: an archived dump, streamed in run()
-        if (zip)
+        // An archived dump (#67, #37), or an image whose files go into this one: streamed in run().
+        const bool zip = m_fromImage || archive::isZipSource(m_source);
+        if (m_fromImage) {
+            if (!QFileInfo(m_source).isFile()) // the rest is listImageGame()'s
+                return Error(ErrorCode::NotFound, QStringLiteral("%1 does not exist.").arg(native(m_source)));
+        } else if (zip)
             FW_TRY(archive::checkZipSource(m_source));
         else
             FW_TRY(checkSourceFolder(m_source));
@@ -290,10 +295,15 @@ public:
         // unpacked to disk.
         std::optional<archive::GameListing> game;
         ctx.progress->beginPhase(0, 0);
-        if (archive::isZipSource(m_source)) {
+        if (m_fromImage || archive::isZipSource(m_source)) {
             m_zip = m_source;
-            ctx.log.info(archive::streamingLogLine(m_source));
-            FW_TRY_ASSIGN(game, archive::listArchiveGame(m_source, ctx.token));
+            if (m_fromImage) {
+                ctx.log.info(archive::convertingLogLine(m_source));
+                FW_TRY_ASSIGN(game, archive::listImageGame(m_source, ctx.token, general::workerThreads(ctx.settings)));
+            } else {
+                ctx.log.info(archive::streamingLogLine(m_source));
+                FW_TRY_ASSIGN(game, archive::listArchiveGame(m_source, ctx.token));
+            }
             if (x.requireEboot && !game->hasEboot)
                 return Error(ErrorCode::NotFound,
                              QStringLiteral("There is no eboot.bin at the top of the game in %1. Choose an archive of the "
@@ -389,9 +399,15 @@ public:
             // From an archive there is no folder: every file the pass wrote
             // is read back and compared with the digest taken while writing it.
             auto checked = [&]() -> Result<VerifyReport> {
-                if (game)
-                    return verifyImage(part.partPath(), expectedFromArchive(tree, digests), verifyOptions(x, ctx, 2), ctx.token,
-                                       ctx.progress);
+                if (game) {
+                    archive::SecondReading again(*game, digests, x.fullVerify, ctx.token, w.readAhead);
+                    FW_TRY(again.readFirst(ctx.progress));
+                    FW_TRY_ASSIGN(VerifyReport rep, verifyImage(part.partPath(), expectedFromArchive(tree, digests),
+                                                                verifyOptions(x, ctx, 2), ctx.token, ctx.progress));
+                    if (rep.passed())
+                        FW_TRY(again.finish());
+                    return rep;
+                }
                 FW_TRY_ASSIGN(SourceTree expected, scanSource(m_source, rules, ctx.token, ctx.progress));
                 if (!ampr.indexFile.isEmpty())
                     placeAmprIndex(expected, ampr.indexFile);
@@ -470,7 +486,8 @@ public:
 private:
     QJsonObject m_p;
     QString m_source, m_output, m_label;
-    QString m_zip; // the archived dump the image was streamed from, if any
+    QString m_zip; // the archived dump (or the image) the image was streamed from, if any
+    bool m_fromImage = false; // m_source is an image: its files go into the new one
     bool m_hasLabel = false;
     QStringList m_excludes;
 };

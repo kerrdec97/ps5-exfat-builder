@@ -15,9 +15,12 @@
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
 #include "engines/integration/ImageCompare.h"
+#include "engines/integration/ImageFeed.h"
 #include "engines/integration/ImageFiles.h"
 #include "engines/integration/ZstdImage.h"
 #include "engines/pfs/Module.h"
+#include "engines/pfs/PfsJobs.h"
+#include "engines/pfs/PfsReader.h"
 #include "engines/pfs/PfsVerify.h"
 #include "engines/ufs2/Module.h"
 #include "engines/ufs2/Ufs2Reader.h"
@@ -27,7 +30,6 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QRegularExpression>
-#include <QStorageInfo>
 
 #include <algorithm>
 #include <mutex>
@@ -45,17 +47,6 @@ QString formatOfFile(const QString& path) { return imageFormatByName(path); }
 bool isPfsFormat(const QString& format) { return format == u"ffpfs" || format == u"ffpfsc"; }
 
 // (ChildStage.h: a child job's progress as one stage of the conversion.)
-
-// An image that is to replace a file is on the drive, not only in the
-// system's cache, before it does: a power cut after the final rename cannot
-// leave a damaged image in place of a good one.
-Status flushImage(const QString& path)
-{
-    QFile f(toLongPath(path));
-    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) // never makes a file of that name
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write %1.").arg(QDir::toNativeSeparators(path)), f.errorString());
-    return flushToDisk(f, QFileInfo(path).fileName());
-}
 
 QString engineOf(const QString& format)
 {
@@ -115,10 +106,15 @@ QStringList renamedByTheDrive(const QStringList& warnings)
 //   direct — .exfat/.ffpkg -> .ffpfsc only: the image file itself is packed into
 //            a compressed PFS container (legacy 3.5.3+ "no extraction"); no
 //            temporary copy, free space is needed for the output only.
-//   repack — the files are extracted to the job's temp folder and built again
-//            in the target format (the only way for every other pair).
+//   repack — an image of the target format is built from the source's files
+//            (the only way for every other pair). They go straight from the
+//            one image into the other (ImageFeed.h), each read once more while
+//            the new image is verified; no temporary copy. What cannot be
+//            handed over so (whyUnpackFirst()) is extracted to the job's temp
+//            folder first and built from there.
 // A container that holds an .exfat/.ffpkg file (a direct conversion) converts
-// back by unpacking that file: to its own format as is, otherwise repacked.
+// back by unpacking that file: to its own format as is, straight to where it
+// goes; to another format its files are taken as above.
 // An existing output is only replaced with replaceExisting, and only by the
 // final rename of the finished image, after its verification (a cancel during
 // that verification saves it unverified, as with verification turned off).
@@ -135,20 +131,28 @@ public:
     {
         if (method() == u"direct")
             return {QStringLiteral("Scanning"), QStringLiteral("Packing"), QStringLiteral("Verifying")};
+        // "repack": the build's own (run() declares others when it unpacks first).
+        if (auto build = plainBuild())
+            return build->phases();
         return {QStringLiteral("Extracting"), QStringLiteral("Building")};
     }
     // "direct": the PFS build reports on these phases itself (scanning one
-    // file is quick). "repack": the extraction and the build, each with its
-    // own read-back, take about as long as each other.
+    // file is quick).
     QList<double> phaseWeights() const override
     {
-        return method() == u"direct" ? QList<double>{0.02, 0.6, 0.38} : QList<double>{1, 1};
+        if (method() == u"direct")
+            return {0.02, 0.6, 0.38};
+        auto build = plainBuild();
+        return build ? build->phaseWeights() : QList<double>{1, 1};
     }
     // Without verification the direct build has no third phase.
     QList<double> phaseWeights(const SettingsValues& settings) const override
     {
         if (method() == u"direct" && !settings.boolean(general::keys::kVerifyAfterBuild))
             return {0.02, 0.98, 0};
+        if (method() != u"direct")
+            if (auto build = plainBuild())
+                return build->phaseWeights(settings);
         return phaseWeights();
     }
     QJsonObject parameters() const override { return m_p; }
@@ -231,6 +235,23 @@ private:
         return directPossible() ? QStringLiteral("direct") : QStringLiteral("repack");
     }
 
+    // "repack": the job that builds the new image straight from this one's files.
+    std::unique_ptr<Job> plainBuild() const
+    {
+        const QString kind = engineOf(target()) + QStringLiteral(".build");
+        if (!m_factory || !m_factory->contains(kind))
+            return nullptr;
+        auto job = m_factory->create(kind, buildParams());
+        return job.ok() ? std::move(job).value() : nullptr;
+    }
+    QJsonObject buildParams() const
+    {
+        QJsonObject p{{QStringLiteral("source"), image()}, {QStringLiteral("output"), output()}, {QStringLiteral("fromImage"), true}};
+        if (isPfsFormat(target()))
+            p.insert(QStringLiteral("format"), target());
+        return p;
+    }
+
     static bool verifyEnabled(const JobContext& ctx) { return ctx.settings.boolean(general::keys::kVerifyAfterBuild); }
 
     // `stage`: the child reports there (see ChildStage); without one, on this
@@ -295,17 +316,63 @@ private:
         }
 
         const QString from = formatOfFile(image());
+        QString wrapped;
         if (isPfsFormat(from)) {
-            // A container holding an .exfat/.ffpkg file (a direct conversion): unpack that file first.
+            // A container holding an .exfat/.ffpkg file (a direct conversion).
             auto sum = pfs::inspectImage(image());
             if (sum.ok() && !sum->nested && !sum->singleFile.isEmpty()) {
                 const QString inner = QString::fromLatin1(sum->singleFile);
                 const QString innerFormat = formatOfFile(inner);
+                if (innerFormat == target())
+                    return unwrap(ctx, inner);
                 if (innerFormat == u"exfat" || innerFormat == u"ffpkg")
-                    return convertWrapped(ctx, inner, innerFormat);
+                    wrapped = inner;
             }
         }
+
+        // The new image is built from this one's files as they are read.
+        QStringList warnings;
+        FW_TRY_ASSIGN(const QString why, whyUnpackFirst(ctx, warnings));
+        if (why.isEmpty()) {
+            FW_TRY_ASSIGN(JobOutcome built, runBuild(ctx, engineOf(target()) + QStringLiteral(".build"), buildParams(), true));
+            built.warnings = warnings + built.warnings;
+            return converted(std::move(built));
+        }
+        ctx.log.info(QStringLiteral("The files of %1 are unpacked to the temporary folder first: %2.")
+                         .arg(QFileInfo(image()).fileName(), why.endsWith(u'.') ? why.chopped(1) : why));
+        // Each with its own read-back, the two take about as long as each other.
+        ctx.progress->setPhases({QStringLiteral("Extracting"), QStringLiteral("Building")}, {1, 1});
+        if (!wrapped.isEmpty())
+            return convertWrapped(ctx, wrapped, formatOfFile(wrapped));
         return repack(ctx, image(), from, QDir(ctx.tempDir).filePath(QStringLiteral("converted")));
+    }
+
+    JobOutcome converted(JobOutcome built) const
+    {
+        built.details.insert(QStringLiteral("convertedFrom"), image());
+        if (built.verification != Verification::Failed)
+            built.summary = QStringLiteral("Converted to %1. %2").arg(QFileInfo(output()).fileName(), built.summary);
+        return built;
+    }
+
+    // "" when the new image can be built straight from this one, with what
+    // reading it said as `warnings`; else why its files are extracted first.
+    // An image that cannot be read or is damaged goes that way too: the
+    // extraction undoes an interrupted edit, or says what is wrong with it.
+    Result<QString> whyUnpackFirst(JobContext& ctx, QStringList& warnings) const
+    {
+        if (isPfsFormat(target())) {
+            const auto format = target() == u"ffpfs" ? pfs::OutputFormat::FolderImage : pfs::OutputFormat::Container;
+            if (const QString why = pfs::archiveStreamProblem(format, pfs::buildOptionsFrom(ctx.settings, 0), true); !why.isEmpty())
+                return why;
+        }
+        auto tree = openFileTree(image(), ctx.token);
+        if (ctx.token.isCancelled())
+            return Error::cancelled();
+        if (!tree.ok())
+            return tree.error().message;
+        warnings = tree.value()->warnings();
+        return imageFeedProblem(*tree.value());
     }
 
     // Extract `source` (format `from`) to `stage`, build the target from it.
@@ -353,26 +420,16 @@ private:
         ChildStage building(ctx.progress, 1);
         FW_TRY_ASSIGN(JobOutcome built, runBuild(ctx, engineOf(target()) + QStringLiteral(".build"), build, true, &building));
         built.warnings = extracted.warnings + built.warnings;
-        built.details.insert(QStringLiteral("convertedFrom"), image());
-        if (built.verification != Verification::Failed)
-            built.summary = QStringLiteral("Converted to %1. %2").arg(QFileInfo(output()).fileName(), built.summary);
-        return built;
+        return converted(std::move(built));
     }
 
+    // The image inside a container, unpacked and then taken apart.
     Result<JobOutcome> convertWrapped(JobContext& ctx, const QString& inner, const QString& innerFormat)
     {
         ctx.log.info(QStringLiteral("%1 holds the image %2; unpacking it first.").arg(QFileInfo(image()).fileName(), inner));
-        const bool sameFormat = innerFormat == target();
-        const bool verify = verifyEnabled(ctx);
-        // The image it holds is the result: unpacked, saved next to the
-        // output and checked there, each a stage of its own (declared before
-        // anything is counted). Otherwise the unpacking is the first half of
-        // Extracting and the image is repacked.
-        if (sameFormat)
-            ctx.progress->setPhases({QStringLiteral("Extracting"), QStringLiteral("Saving"), QStringLiteral("Verifying")},
-                                    verify ? QList<double>{0.5, 0.15, 0.35} : QList<double>{0.7, 0.3, 0});
         const QString unpacked = QDir(ctx.tempDir).filePath(QStringLiteral("unpacked"));
-        ChildStage unpacking(ctx.progress, 0, 0.0, sameFormat ? 1.0 : 0.5);
+        // The first half of Extracting; the other is taking the image apart.
+        ChildStage unpacking(ctx.progress, 0, 0.0, 0.5);
         FW_TRY_ASSIGN(JobOutcome ex, runChild(ctx, QStringLiteral("image.pfs.extract"),
                                               {{QStringLiteral("image"), image()}, {QStringLiteral("output"), unpacked}, {QStringLiteral("deep"), false}},
                                               &unpacking));
@@ -381,47 +438,74 @@ private:
         const QString innerPath = QDir(unpacked).filePath(inner);
         if (!QFileInfo(innerPath).isFile())
             return Error(ErrorCode::CorruptData, QStringLiteral("%1 was not found inside %2.").arg(inner, QFileInfo(image()).fileName()));
-        if (!sameFormat) {
-            auto built = repack(ctx, innerPath, innerFormat, QDir(ctx.tempDir).filePath(QStringLiteral("converted")), 0.5);
-            if (built.ok())
-                built->warnings = ex.warnings + built->warnings;
-            return built;
-        }
-        // Same format: the unpacked image is the result. It becomes
-        // "<output>.fw.part" on the output's drive first: on the same drive only
-        // a new name, from another drive (the temp folder usually is on one) a
-        // copy that is cancellable, with progress, and only after the output
-        // drive is known to have room. It is checked there and replaces an
-        // existing output only after that, in the final rename.
+        auto built = repack(ctx, innerPath, innerFormat, QDir(ctx.tempDir).filePath(QStringLiteral("converted")), 0.5);
+        if (built.ok())
+            built->warnings = ex.warnings + built->warnings;
+        return built;
+    }
+
+    // The image inside a container is the result: unpacked to
+    // "<output>.fw.part" on the output's own drive, checked there, and given
+    // its name (or put in place of an existing output) only after that.
+    Result<JobOutcome> unwrap(JobContext& ctx, const QString& inner)
+    {
+        ctx.log.info(QStringLiteral("%1 holds the image %2, which is unpacked as it is.").arg(QFileInfo(image()).fileName(), inner));
+        const bool verify = verifyEnabled(ctx);
+        ctx.progress->setPhases({QStringLiteral("Extracting"), QStringLiteral("Verifying")}, verify ? QList<double>{0.65, 0.35} : QList<double>{1, 0});
+        ctx.progress->beginPhase(0, 0);
+        ctx.progress->setCurrentItem(inner);
+
+        auto file = std::make_shared<pfs::FileByteSource>(image());
+        FW_TRY(file->open());
+        FW_TRY_ASSIGN(const std::unique_ptr<pfs::PfsImage> container, pfs::PfsImage::open(file));
+        if (const QString cut = container->cutOffProblem(); !cut.isEmpty())
+            return Error(ErrorCode::CorruptData, cut);
+        const pfs::PfsEntry* entry = container->findFile(inner.toLatin1());
+        if (!entry)
+            return Error(ErrorCode::CorruptData, QStringLiteral("%1 was not found inside %2.").arg(inner, QFileInfo(image()).fileName()));
+        const pfs::Inode& inode = container->inodes()[entry->inode];
+        const qint64 size = inode.logicalSize();
+
         const QString outDir = QFileInfo(output()).absolutePath();
         if (!QDir().mkpath(outDir))
             return Error(ErrorCode::IoError, QStringLiteral("Could not create the folder %1.").arg(QDir::toNativeSeparators(outDir)));
-        // PartFile never picks a name that is taken, and nothing below writes
-        // over one: the no-copy rename never replaces, the copy opens its part
-        // with NewOnly.
+        if (tooLargeForDrive(outDir, size))
+            return Error(ErrorCode::Unsupported,
+                         QStringLiteral("The image is %1 large, and the destination drive uses FAT32, which cannot store files of 4 GB "
+                                        "or more. Save it on an NTFS or exFAT drive.")
+                             .arg(formatBytes(size)));
+        // PartFile never picks a name that is taken, and the file is opened
+        // with NewOnly: nothing is written over.
         PartFile part(output());
-        // The copy below works under the working name of `part`'s own working
-        // file: what an interrupted copy left there goes now, before the
-        // free-space check, which must count its space as free.
+        // Up to 5.4 the image was copied into the working file under that
+        // file's own working name: what an interrupted copy left there goes
+        // before the free-space check, which must count its space as free.
         if (const QString copyLeft = PartFile::partPathFor(part.partPath()); QFileInfo::exists(copyLeft))
             QFile::remove(copyLeft);
-        const QStorageInfo from(QFileInfo(innerPath).absolutePath()), to(outDir);
-        const bool sameDrive = from.isValid() && to.isValid() && from.rootPath() == to.rootPath();
-        // A new name has nothing to count (the flush after it neither); a
-        // copy is counted in bytes.
-        ctx.progress->beginPhase(1, 0, 0, false);
-        ctx.progress->setCurrentItem(QFileInfo(output()).fileName());
-        QString why;
-        if (!sameDrive || !renameWithoutCopying(innerPath, part.partPath(), &why)) {
-            if (!why.isEmpty())
-                ctx.log.debug(why);
-            const qint64 size = QFileInfo(innerPath).size();
-            FW_TRY(ensureFreeSpace(outDir, size, general::freeSpaceMarginBytes(ctx.settings)));
-            ctx.progress->beginPhase(1, size, 1);
-            ctx.progress->setCurrentItem(QFileInfo(output()).fileName());
-            FW_TRY(copyFileStreaming(innerPath, part.partPath(), ctx.token, ctx.progress));
+        FW_TRY(ensureFreeSpace(outDir, size, general::freeSpaceMarginBytes(ctx.settings)));
+        ctx.progress->beginPhase(0, size, 1);
+        ctx.progress->setCurrentItem(inner);
+        container->setDecodeThreads(pfs::threadsFrom(ctx.settings));
+        {
+            QFile f(toLongPath(part.partPath()));
+            const auto failed = [&](const QString& what) {
+                return Error(ErrorCode::IoError, what.arg(QDir::toNativeSeparators(output())), f.errorString());
+            };
+            if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly | QIODevice::Unbuffered))
+                return failed(QStringLiteral("Could not create %1."));
+            FW_TRY(container->readFile(inode, [&](const char* data, qint64 len) -> Status {
+                if (f.write(data, len) != len)
+                    return failed(QStringLiteral("Could not write %1. The drive may be full."));
+                ctx.progress->advance(len);
+                return success();
+            }, ctx.token));
+            if (f.size() != size)
+                return failed(QStringLiteral("Could not write all of %1."));
+            // On the drive, not only in the system's cache, before it replaces
+            // anything: a power cut after the final rename cannot leave a
+            // damaged image in place of a good one.
+            FW_TRY(flushToDisk(f, QFileInfo(output()).fileName()));
         }
-        FW_TRY(flushImage(part.partPath()));
         ctx.progress->advanceFiles(1);
         // A cancel while the image was saved (the flush cannot be cut short)
         // comes before its verification: the image is not finished, and an
@@ -430,8 +514,8 @@ private:
             return Error::cancelled();
         JobOutcome checked;
         if (verify) {
-            ChildStage checking(ctx.progress, 2);
-            auto result = runChild(ctx, engineOf(innerFormat) + QStringLiteral(".verify"), {{QStringLiteral("image"), part.partPath()}},
+            ChildStage checking(ctx.progress, 1);
+            auto result = runChild(ctx, engineOf(target()) + QStringLiteral(".verify"), {{QStringLiteral("image"), part.partPath()}},
                                    &checking);
             if (!result.ok() && ctx.token.keepFinishedWork()) {
                 // Cancel while the finished image is checked (GitHub #97): it
@@ -457,7 +541,7 @@ private:
                                                                          : QStringLiteral("The image was unpacked")));
         JobOutcome out = checked;
         out.outputs = {output()};
-        out.warnings = ex.warnings + checked.warnings;
+        out.warnings = container->warnings() + checked.warnings;
         out.details.insert(QStringLiteral("convertedFrom"), image());
         out.summary = QStringLiteral("Unpacked %1 from %2.").arg(QFileInfo(output()).fileName(), QFileInfo(image()).fileName());
         if (!checked.summary.isEmpty())
@@ -653,6 +737,7 @@ void registerModule(ModuleContext& ctx)
 {
     // FPKG builds from images and packed folders stage only what the package keeps.
     registerFpkgGameStager();
+    registerImageLister(); // conversions build from the files of another image
     registerGameJobs(ctx);
 
     const JobFactory* factory = &ctx.jobs;

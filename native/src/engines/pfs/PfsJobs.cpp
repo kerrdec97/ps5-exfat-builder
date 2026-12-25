@@ -183,8 +183,10 @@ Status PfsBuildJob::validate(const SettingsValues& settings) const
         return Error(ErrorCode::InvalidArgument, QStringLiteral("The output must be a file name, not a folder."));
     if (QFileInfo(m_source).isFile())
         FW_TRY(requireNoInterruptedEdit(m_source)); // an image packed as a file, half edited
-    if (archive::isZipSource(m_source)) { // #67: a zipped dump, unpacked in run()
-        FW_TRY(archive::checkZipSource(m_source));
+    const bool fromImage = m_params.value(QStringLiteral("fromImage")).toBool();
+    if (fromImage || archive::isZipSource(m_source)) { // #67: a zipped dump, unpacked in run()
+        if (!fromImage)
+            FW_TRY(archive::checkZipSource(m_source));
         if (QFileInfo::exists(m_output) && !m_params.value(QStringLiteral("replaceExisting")).toBool())
             return Error(ErrorCode::AlreadyExists, QStringLiteral("%1 already exists. Choose another name or allow replacing it.")
                                                        .arg(QFileInfo(m_output).fileName()));
@@ -235,7 +237,15 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
     // .ffpfsc from a 7z or RAR and per-file compression need the files in the
     // image's order and unpack it first.
     std::optional<archive::GameListing> game;
-    if (archive::isZipSource(m_source)) {
+    if (m_params.value(QStringLiteral("fromImage")).toBool()) {
+        // A conversion: the files of another image, which can be read in any order.
+        if (const QString why = archiveStreamProblem(fmt, opts, true); !why.isEmpty())
+            return Error(ErrorCode::Unsupported, QStringLiteral("The image cannot be built straight from another one: %1.").arg(why));
+        ctx.log.info(archive::convertingLogLine(m_source));
+        if (ctx.progress)
+            ctx.progress->beginPhase(0, 0, 0, false);
+        FW_TRY_ASSIGN(game, archive::listImageGame(m_source, ctx.token, threadsFrom(ctx.settings)));
+    } else if (archive::isZipSource(m_source)) {
         const QString why = archiveStreamProblem(fmt, opts, archive::isZipFormatArchive(m_source));
         if (why.isEmpty()) {
             ctx.log.info(archive::streamingLogLine(m_source));
@@ -423,9 +433,26 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
         outcome.verificationDetail = QStringLiteral("Checking PFS images is off in Settings > Verification.");
         outcome.warnings << outcome.verificationDetail;
     } else {
-        auto vr = cancelledEarly ? Result<VerifyReport>(Error::cancelled())
-                                 : verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr),
-                                               readThreadsFor(ctx.settings, {part.partPath(), m_source}));
+        auto vr = [&]() -> Result<VerifyReport> {
+            if (cancelledEarly)
+                return Error::cancelled();
+            // The files of an .ffpfs written from another image are compared
+            // with their digests, so that image is read again beside it; an
+            // .ffpfsc is compared with its source's files themselves.
+            std::vector<quint64> digests(game ? game->items.size() : 0, 0);
+            if (game && fmt == OutputFormat::FolderImage)
+                for (const SourceFile& f : in.plan.files)
+                    if (f.hasDigest && f.archiveItem >= 0)
+                        digests[size_t(f.archiveItem)] = f.digest;
+            std::optional<archive::SecondReading> again;
+            if (game && fmt == OutputFormat::FolderImage)
+                again.emplace(*game, std::move(digests), *depth == VerifyDepth::Full, ctx.token, opts.readAhead);
+            FW_TRY_ASSIGN(VerifyReport rep, verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr),
+                                                        readThreadsFor(ctx.settings, {part.partPath(), m_source})));
+            if (again && rep.passed)
+                FW_TRY(again->finish());
+            return rep;
+        }();
         if (!vr.ok() && ctx.token.isShutdown())
             return vr.takeError(); // the app closes: the image is discarded, the job comes back as interrupted
         if (!vr.ok() && ctx.token.isCancelled()) {

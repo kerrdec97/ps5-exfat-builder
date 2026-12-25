@@ -35,13 +35,31 @@ struct Slot {
     bool dropped = false; // the reader has gone past it
     Status failure;
     quint32 adler = 1;
+    quint32 crc = 0;
+};
+
+class ZipStream final : public EntryStream {
+public:
+    Status open(const QString& path, const Entry& entry) { return m_reader.open(path, entry); }
+    Result<qint64> read(char* dst, qint64 max) override { return m_reader.read(dst, max); }
+
+private:
+    EntryReader m_reader;
 };
 
 } // namespace
 
+Result<std::unique_ptr<EntryStream>> openEntryStream(const QString& zipPath, const Entry& entry)
+{
+    auto s = std::make_unique<ZipStream>();
+    FW_TRY(s->open(zipPath, entry));
+    return std::unique_ptr<EntryStream>(std::move(s));
+}
+
 struct EntriesAhead::Impl {
-    QString path;
-    std::vector<Entry> order;
+    std::vector<Item> order;
+    Opener open;
+    bool wantCrc = false;
     qint64 memory = 0;
     qint64 perEntry = 0;
 
@@ -58,7 +76,8 @@ struct EntriesAhead::Impl {
     // The reader's own.
     qint64 used = 0; // bytes of the first piece already handed out
     quint32 lastAdler = 1;
-    std::unique_ptr<EntryReader> inlineReader;
+    quint32 lastCrc = 0;
+    std::unique_ptr<EntryStream> inlineReader;
     size_t inlineIndex = 0;
 
     void work()
@@ -77,7 +96,7 @@ struct EntriesAhead::Impl {
                 slot = std::make_shared<Slot>();
                 window.push_back(slot);
             }
-            Status s = unpack(order[index], *slot);
+            Status s = unpack(index, *slot);
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 slot->failure = std::move(s);
@@ -87,19 +106,19 @@ struct EntriesAhead::Impl {
         }
     }
 
-    Status unpack(const Entry& entry, Slot& slot)
+    Status unpack(size_t index, Slot& slot)
     {
+        const Item& entry = order[index];
         try {
-            EntryReader reader;
-            FW_TRY(reader.open(path, entry));
-            quint32 adler = 1;
-            quint64 left = entry.uncompressedSize;
+            FW_TRY_ASSIGN(const std::unique_ptr<EntryStream> reader, open(index));
+            quint32 adler = 1, crc = 0;
+            quint64 left = entry.size;
             while (left > 0) {
                 Piece p;
                 const qint64 cap = qint64(std::min<quint64>(left, quint64(kPiece)));
                 p.bytes.reset(new char[size_t(cap)]);
                 while (p.size < cap) {
-                    FW_TRY_ASSIGN(const qint64 n, reader.read(p.bytes.get() + p.size, cap - p.size));
+                    FW_TRY_ASSIGN(const qint64 n, reader->read(p.bytes.get() + p.size, cap - p.size));
                     if (n == 0)
                         break;
                     p.size += n;
@@ -108,6 +127,8 @@ struct EntriesAhead::Impl {
                     break;
                 left -= quint64(p.size);
                 adler = quint32(::adler32(adler, reinterpret_cast<const Bytef*>(p.bytes.get()), uInt(p.size)));
+                if (wantCrc)
+                    crc = quint32(::crc32(crc, reinterpret_cast<const Bytef*>(p.bytes.get()), uInt(p.size)));
                 std::unique_lock<std::mutex> lock(mutex);
                 room.wait(lock, [&] { return stop || slot.dropped || slot.waiting < perEntry; });
                 if (stop || slot.dropped)
@@ -120,11 +141,12 @@ struct EntriesAhead::Impl {
             }
             // An entry without a byte still has a checksum and an end to check.
             char extra = 0;
-            FW_TRY_ASSIGN(const qint64 more, reader.read(&extra, 1));
+            FW_TRY_ASSIGN(const qint64 more, reader->read(&extra, 1));
             if (more != 0)
                 return Error(ErrorCode::CorruptData, QStringLiteral("%1 is larger than the archive says.").arg(entry.name));
             std::lock_guard<std::mutex> lock(mutex);
             slot.adler = adler;
+            slot.crc = crc;
             return success();
         } catch (const std::bad_alloc&) {
             return Error(ErrorCode::Internal, QStringLiteral("Not enough memory to unpack %1.").arg(entry.name));
@@ -150,22 +172,52 @@ struct EntriesAhead::Impl {
     Result<qint64> readInline(size_t index, char* dst, qint64 max)
     {
         if (!inlineReader || inlineIndex != index) {
-            inlineReader = std::make_unique<EntryReader>();
-            inlineIndex = index;
+            inlineReader.reset();
             lastAdler = 1;
-            FW_TRY(inlineReader->open(path, order[index]));
+            lastCrc = 0;
+            FW_TRY_ASSIGN(inlineReader, open(index));
+            inlineIndex = index;
         }
-        FW_TRY_ASSIGN(const qint64 n, inlineReader->read(dst, max));
-        if (n > 0)
+        FW_TRY_ASSIGN(const qint64 n, inlineReader->read(dst, std::min(max, kPiece)));
+        if (n > 0) {
             lastAdler = quint32(::adler32(lastAdler, reinterpret_cast<const Bytef*>(dst), uInt(n)));
+            if (wantCrc)
+                lastCrc = quint32(::crc32(lastCrc, reinterpret_cast<const Bytef*>(dst), uInt(n)));
+        }
         return n;
     }
 };
 
-EntriesAhead::EntriesAhead(QString zipPath, std::vector<Entry> order, int threads, qint64 memoryBytes) : d(std::make_unique<Impl>())
+namespace {
+
+std::vector<EntriesAhead::Item> itemsOf(const std::vector<Entry>& entries)
 {
-    d->path = std::move(zipPath);
+    std::vector<EntriesAhead::Item> out;
+    out.reserve(entries.size());
+    for (const Entry& e : entries)
+        out.push_back({e.name, e.uncompressedSize});
+    return out;
+}
+
+EntriesAhead::Opener openerOf(const QString& zipPath, const std::vector<Entry>& entries)
+{
+    return [path = zipPath, entries](size_t i) { return openEntryStream(path, entries[i]); };
+}
+
+} // namespace
+
+EntriesAhead::EntriesAhead(const QString& zipPath, const std::vector<Entry>& order, int threads, qint64 memoryBytes)
+    // (Nothing is moved from `order`: the arguments are made in any order.)
+    : EntriesAhead(itemsOf(order), openerOf(zipPath, order), threads, false, memoryBytes)
+{
+}
+
+EntriesAhead::EntriesAhead(std::vector<Item> order, Opener open, int threads, bool crc, qint64 memoryBytes)
+    : d(std::make_unique<Impl>())
+{
     d->order = std::move(order);
+    d->open = std::move(open);
+    d->wantCrc = crc;
     const int n = int(std::min<size_t>(size_t(std::clamp(threads, 1, kMostThreads)), d->order.size()));
     d->memory = std::max<qint64>(memoryBytes, kPiece);
     d->perEntry = std::max<qint64>(d->memory / std::max(1, n), kPiece);
@@ -211,6 +263,7 @@ Result<qint64> EntriesAhead::read(size_t index, char* dst, qint64 max)
         if (!slot->failure.ok())
             return slot->failure.error();
         m.lastAdler = slot->adler;
+        m.lastCrc = slot->crc;
         return qint64(0);
     }
     // Only this thread takes pieces away, and they do not move in a deque.
@@ -236,6 +289,11 @@ Result<qint64> EntriesAhead::read(size_t index, char* dst, qint64 max)
 quint32 EntriesAhead::adler32() const
 {
     return d->lastAdler;
+}
+
+quint32 EntriesAhead::crc32() const
+{
+    return d->lastCrc;
 }
 
 } // namespace fw::zip

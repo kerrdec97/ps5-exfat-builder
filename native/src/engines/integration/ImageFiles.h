@@ -24,6 +24,7 @@
 #include "core/Result.h"
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QHash>
 #include <QString>
 #include <QStringList>
@@ -44,6 +45,7 @@ struct TreeItem {
     // is that block size for such files, 0 otherwise.
     qint64 padBlock = 0;
     qint64 handle = -1;  // reader-specific (entry index, inode number)
+    QDateTime modified;  // the time extracting gives it (invalid: none, as from a PFS image)
 };
 
 class FileTree {
@@ -98,8 +100,10 @@ bool isTreeImage(const QString& path);
 
 // Opens an image (by extension) or a folder. Fails with NotFound when the
 // path does not exist, Unsupported for other files, CorruptData when the image
-// structure is damaged beyond reading.
-Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const CancellationToken& token);
+// structure is damaged beyond reading. `decodeThreads` > 1: for a tree that
+// is read from start to end. The blocks of a compressed image are then
+// decoded by that many threads, which the trees another() gives share.
+Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const CancellationToken& token, int decodeThreads = 1);
 
 // One slice of one file, for previews.
 struct FileSlice {

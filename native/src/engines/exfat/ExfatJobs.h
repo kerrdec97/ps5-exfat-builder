@@ -2,6 +2,8 @@
 
 // Queue jobs of the exFAT module:
 //   image.exfat.build   {source, output, label?, excludes?}   Scanning -> Writing image -> Verifying
+//                       "fromImage": true: `source` is an image whose files go into this one
+//                       (archive::listImageGame), for the conversion job
 //   image.exfat.verify  {image, source, excludes?}            Reading image -> Comparing
 //   image.exfat.extract {image, output}                       Reading image -> Extracting -> Verifying
 //   image.exfat.edit    {image, operations[]}                 Planning -> Writing -> Verifying

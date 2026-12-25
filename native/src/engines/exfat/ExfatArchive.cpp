@@ -67,6 +67,8 @@ Result<SourceTree> treeFromArchive(const archive::GameListing& game, const ScanR
         if (item.isDir) {
             n.attributes = kAttrDirectory;
             n.created = n.modified = n.accessed = now;
+            if (game.feed && item.modified.isValid()) // extracting an image restores them, unpacking an archive does not
+                n.modified = item.modified.toLocalTime();
             ++tree.dirCount;
         } else {
             n.size = item.size;

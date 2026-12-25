@@ -269,7 +269,10 @@ public:
     Status validate(const SettingsValues& settings) const override
     {
         const QString src = source(), out = output();
-        if (archive::isZipSource(src)) // #67, #37: an archived dump, streamed in run()
+        if (fromImage()) { // an image whose files go into this one: the rest is listImageGame()'s
+            if (!QFileInfo(src).isFile())
+                return Error(ErrorCode::NotFound, QStringLiteral("%1 does not exist.").arg(native(src)));
+        } else if (archive::isZipSource(src)) // #67, #37: an archived dump, streamed in run()
             FW_TRY(archive::checkZipSource(src));
         else if (src.isEmpty() || !QFileInfo(src).isDir())
             return Error(ErrorCode::NotFound, QStringLiteral("Choose an existing game folder to build from."));
@@ -303,10 +306,15 @@ public:
         // unpacked to disk.
         std::optional<archive::GameListing> game;
         SourceTree tree;
-        if (archive::isZipSource(src)) {
+        if (fromImage() || archive::isZipSource(src)) {
             m_streamed = true;
-            ctx.log.info(archive::streamingLogLine(src));
-            FW_TRY_ASSIGN(game, archive::listArchiveGame(src, ctx.token));
+            if (fromImage()) {
+                ctx.log.info(archive::convertingLogLine(src));
+                FW_TRY_ASSIGN(game, archive::listImageGame(src, ctx.token, general::workerThreads(ctx.settings)));
+            } else {
+                ctx.log.info(archive::streamingLogLine(src));
+                FW_TRY_ASSIGN(game, archive::listArchiveGame(src, ctx.token));
+            }
             FW_TRY_ASSIGN(tree, treeFromArchive(*game, QDateTime::currentDateTime(), ctx.token));
             if (game->links > 0)
                 ctx.log.info(QStringLiteral("%1 symbolic or hard links in the archive are left out, as unpacking leaves them out.")
@@ -382,11 +390,13 @@ public:
 
         prog.beginPhase(1, tree.totalBytes, tree.fileCount);
         WriteStats ws;
+        std::vector<quint64> digests;
         if (game) {
             // The metadata first, then the archive's files where the plan put them.
             FW_TRY_ASSIGN(ArchiveWriteStats as, writeImageFromArchive(writer, tree, *game, part.partPath(),
                                                                       ioBufferBytes(ctx.settings), ctx.token, ctx.progress,
                                                                       opt.readAhead));
+            digests = std::move(as.stream.digests);
             ws = as.metadata;
             ws.elapsedMs += as.stream.elapsedMs;
             ws.bytesPerSec = ws.elapsedMs > 0 ? double(ws.dataBytes) * 1000.0 / double(ws.elapsedMs) : 0.0;
@@ -399,7 +409,18 @@ public:
         const bool compare = verifyEnabled(ctx.settings);
         const CompareDepth depth = verifyDepth(ctx.settings);
         bool structurePassed = false;
-        auto checked = verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer);
+        auto checked = [&]() -> Result<VerifyResult> {
+            if (!game)
+                return verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer);
+            archive::SecondReading again(*game, digests, compare && depth == CompareDepth::Full, ctx.token, opt.readAhead);
+            if (fromImage())
+                ctx.progress->beginPhase(2, 0);
+            FW_TRY(again.readFirst(ctx.progress));
+            FW_TRY_ASSIGN(VerifyResult r, verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer));
+            if (r.verification != Verification::Failed)
+                FW_TRY(again.finish());
+            return r;
+        }();
         const bool cancelled = !checked.ok() && ctx.token.isCancelled() && !ctx.token.isShutdown();
         if (cancelled)
             checked = afterCancelledVerification(part.partPath(), nullptr, structurePassed, ctx, 2, &writer);
@@ -466,8 +487,9 @@ private:
     QString source() const { return absolute(m_p.value(QStringLiteral("source")).toString()); }
     QString output() const { return absolute(m_p.value(QStringLiteral("output")).toString()); }
     bool replaceExisting() const { return m_p.value(QStringLiteral("replaceExisting")).toBool(false); }
+    bool fromImage() const { return m_p.value(QStringLiteral("fromImage")).toBool(false); }
     QJsonObject m_p;
-    bool m_streamed = false; // built straight from an archive
+    bool m_streamed = false; // built straight from an archive or another image
 };
 
 // ---- verify -----------------------------------------------------------------------------

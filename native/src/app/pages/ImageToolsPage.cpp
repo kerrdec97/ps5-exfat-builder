@@ -1355,7 +1355,7 @@ void ImageToolsPage::updateConvert()
         return;
     const QString method = convertMethod();
     m_methodRow->setVisible(!method.isEmpty());
-    m_methodHelp->setText(method == u"repack" ? FW_TR("Rebuilds a PFS image of the game; needs room for a temporary copy.")
+    m_methodHelp->setText(method == u"repack" ? FW_TR("Builds a PFS image of the game's files. No temporary copy.")
                                               : FW_TR("Fast, no temporary copy. The .ffpfsc holds the image file."));
     if (!m_path.isEmpty()) {
         m_convertOutput->setPlaceholder(nativePath(nextToImage(m_path, jobs::outputExtension(convertTarget()))));

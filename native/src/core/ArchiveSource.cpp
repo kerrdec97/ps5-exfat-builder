@@ -4,6 +4,7 @@
 #include "core/FileUtil.h"
 #include "core/PathSafety.h"
 #include "core/Zip.h"
+#include "core/ZipAhead.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -606,6 +607,25 @@ Result<GameListing> listArchiveGame(const QString& path, const CancellationToken
     return out;
 }
 
+namespace {
+
+ImageLister& imageLister()
+{
+    static ImageLister lister;
+    return lister;
+}
+
+} // namespace
+
+void setImageLister(ImageLister lister) { imageLister() = std::move(lister); }
+
+Result<GameListing> listImageGame(const QString& image, const CancellationToken& token, int threads)
+{
+    if (!imageLister())
+        return Error(ErrorCode::Unsupported, QStringLiteral("Building from another image is not available in this build."));
+    return imageLister()(image, token, threads);
+}
+
 Result<GameListing> listWholeArchiveForTesting(const QString& path, const CancellationToken& token)
 {
     GameListing out;
@@ -637,6 +657,17 @@ Result<QByteArray> readGameFile(const GameListing& game, const QString& path, qi
     const GameItem& item = game.items[size_t(i)];
     if (item.size > maxSize)
         return Error(ErrorCode::Unsupported, QStringLiteral("%1 is too large to read into memory.").arg(path));
+    if (game.feed) {
+        FW_TRY_ASSIGN(const std::unique_ptr<zip::EntryStream> in, game.feed->open(item.source));
+        QByteArray data(qsizetype(item.size), Qt::Uninitialized);
+        for (qsizetype at = 0; at < data.size();) {
+            FW_TRY_ASSIGN(const qint64 n, in->read(data.data() + at, data.size() - at));
+            if (n <= 0)
+                return Error(ErrorCode::CorruptData, QStringLiteral("%1 is damaged in %2.").arg(path, QFileInfo(game.archive).fileName()));
+            at += n;
+        }
+        return data;
+    }
     if (!game.zip) {
         if (!game.listing)
             return Error(ErrorCode::Internal, QStringLiteral("The archive's list of files is missing."));

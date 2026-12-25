@@ -12,6 +12,8 @@
 // `timestamp` pins the inode time (seconds) for reproducible builds.
 // `findGameRoot` (default true): a folder without eboot.bin / sce_sys/param.json
 // is searched for the game folder inside it, as Lazy_MkPFS pack_folder does.
+// `fromImage`: `source` is an image whose files go into this one (archive::
+// listImageGame), for the conversion job; not with per-file compression.
 // `innerName` (a file source only): the name the file gets inside the image
 // (plain ASCII, as PFS names must be); defaults to the source's own file name,
 // so an image called "Ghost of Yōtei.exfat" can be packed as "PPSA01234.exfat".

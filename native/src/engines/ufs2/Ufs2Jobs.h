@@ -3,6 +3,8 @@
 // Queue jobs for .ffpkg images.
 //
 //  image.ffpkg.build   {source, output, replaceExisting?}
+//                      "fromImage": true: `source` is an image whose files go into this one
+//                      (archive::listImageGame), for the conversion job
 //      Scanning -> Writing image (to <output>.part) -> Verifying; the image
 //      gets its final name only after verification passed (audit H6).
 //  image.ffpkg.verify  {image, source?}

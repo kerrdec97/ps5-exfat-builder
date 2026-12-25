@@ -90,27 +90,29 @@ std::unique_ptr<SeqSource> openPlanFile(const SourceFile& f)
 
 namespace {
 
-// The ZIP entry of one file of a zipped dump.
-Result<const zip::Entry*> zipEntryOf(const ArchiveFiles& files, const SourceFile& f)
+// One file of a zipped dump, or of an image that is converted, from its start.
+Result<std::unique_ptr<zip::EntryStream>> openArchived(const ArchiveFiles& files, const SourceFile& f)
 {
     const archive::GameListing& g = files.game;
     const QString name = QFileInfo(g.archive).fileName();
-    if (!g.zip)
+    if (!g.zip && !g.feed)
         return Error(ErrorCode::Internal, QStringLiteral("%1 cannot be read file by file.").arg(name));
     if (f.archiveItem < 0 || size_t(f.archiveItem) >= g.items.size())
         return Error(ErrorCode::Internal, QStringLiteral("The plan of %1 is inconsistent.").arg(name));
     const archive::GameItem& it = g.items[size_t(f.archiveItem)];
+    if (g.feed)
+        return g.feed->open(it.source);
     if (it.source < 0 || size_t(it.source) >= files.zipEntries.size() || files.zipEntries[size_t(it.source)].name != it.entry
         || qint64(files.zipEntries[size_t(it.source)].uncompressedSize) != f.size)
         return Error(ErrorCode::CorruptData, QStringLiteral("%1 changed while the image was being built.").arg(name));
-    return &files.zipEntries[size_t(it.source)];
+    return zip::openEntryStream(g.archive, files.zipEntries[size_t(it.source)]);
 }
 
-// One file of a zipped dump, read out of the ZIP as it is needed, or from
-// `ahead`, where it is entry `index`.
-class ZipEntrySeqSource final : public SeqSource {
+// One file of a zipped dump (or of an image that is converted), read out of it
+// as it is needed, or from `ahead`, where it is entry `index`.
+class ArchivedSeqSource final : public SeqSource {
 public:
-    ZipEntrySeqSource(std::shared_ptr<const ArchiveFiles> files, const SourceFile& f, zip::EntriesAhead* ahead = nullptr,
+    ArchivedSeqSource(std::shared_ptr<const ArchiveFiles> files, const SourceFile& f, zip::EntriesAhead* ahead = nullptr,
                       size_t index = 0)
         : m_files(std::move(files)), m_file(f), m_ahead(ahead), m_index(index)
     {
@@ -126,8 +128,9 @@ public:
     }
     Result<qint64> read(char* dst, qint64 n) override
     {
-        if (!m_reader && !m_ahead)
-            FW_TRY(open());
+        if (!m_reader && !m_ahead) {
+            FW_TRY_ASSIGN(m_reader, openArchived(*m_files, m_file));
+        }
         const qint64 want = std::min(n, m_file.size - m_pos);
         qint64 got = 0;
         while (got < want) {
@@ -148,19 +151,13 @@ public:
     }
 
 private:
-    Status open()
-    {
-        FW_TRY_ASSIGN(const zip::Entry* entry, zipEntryOf(*m_files, m_file));
-        m_reader = std::make_unique<zip::EntryReader>();
-        return m_reader->open(m_files->game.archive, *entry);
-    }
     Result<qint64> readEntry(char* dst, qint64 max) { return m_ahead ? m_ahead->read(m_index, dst, max) : m_reader->read(dst, max); }
 
     std::shared_ptr<const ArchiveFiles> m_files;
     const SourceFile& m_file;
     zip::EntriesAhead* m_ahead;
     size_t m_index;
-    std::unique_ptr<zip::EntryReader> m_reader;
+    std::unique_ptr<zip::EntryStream> m_reader;
     qint64 m_pos = 0;
 };
 
@@ -169,7 +166,7 @@ private:
 std::unique_ptr<SeqSource> openPlanFile(const SourceFile& f, const SourcePlan& plan)
 {
     if (f.archiveItem >= 0 && !f.generated)
-        return std::make_unique<ZipEntrySeqSource>(plan.archive, f);
+        return std::make_unique<ArchivedSeqSource>(plan.archive, f);
     return openPlanFile(f);
 }
 
@@ -239,19 +236,24 @@ Result<std::unique_ptr<SeqSource>> FolderImageSource::openFile(size_t file)
         return openPlanFile(f, m_plan);
     if (!m_zipAhead) {
         // This file and every later one, in the image's order.
-        std::vector<zip::Entry> order;
+        std::vector<zip::EntriesAhead::Item> order;
+        std::vector<size_t> files;
         m_zipIndex.assign(m_plan.files.size(), 0);
         for (size_t s = m_seg; s < m_segments.size(); ++s) {
             const int i = m_segments[s].file;
             if (i < 0 || m_plan.files[size_t(i)].archiveItem < 0 || m_plan.files[size_t(i)].generated || m_plan.files[size_t(i)].size == 0)
                 continue;
-            FW_TRY_ASSIGN(const zip::Entry* entry, zipEntryOf(*m_plan.archive, m_plan.files[size_t(i)]));
+            const SourceFile& later = m_plan.files[size_t(i)];
             m_zipIndex[size_t(i)] = order.size();
-            order.push_back(*entry);
+            order.push_back({QString::fromLatin1(later.relPath), quint64(later.size)});
+            files.push_back(size_t(i));
         }
-        m_zipAhead = std::make_unique<zip::EntriesAhead>(m_plan.archive->game.archive, std::move(order), m_threads);
+        m_zipAhead = std::make_unique<zip::EntriesAhead>(
+            std::move(order),
+            [this, files = std::move(files)](size_t k) { return openArchived(*m_plan.archive, m_plan.files[files[k]]); }, m_threads,
+            false);
     }
-    return std::unique_ptr<SeqSource>(std::make_unique<ZipEntrySeqSource>(m_plan.archive, f, m_zipAhead.get(), m_zipIndex[file]));
+    return std::unique_ptr<SeqSource>(std::make_unique<ArchivedSeqSource>(m_plan.archive, f, m_zipAhead.get(), m_zipIndex[file]));
 }
 
 Result<qint64> FolderImageSource::read(char* dst, qint64 n)
