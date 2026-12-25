@@ -325,6 +325,15 @@ Status ExfatReader::requireIntact(const ImageTree& tree)
     return corruptImage(what, tree.problems.join(QStringLiteral("; ")));
 }
 
+QString ImageTree::lostFilesHint() const
+{
+    if (dirty || lostClusters == 0)
+        return {};
+    return (lostClusters == 1 ? QStringLiteral("1 cluster is marked in use but belongs to no file")
+                              : QStringLiteral("%1 clusters are marked in use but belong to no file").arg(formatCount(lostClusters)))
+           + QStringLiteral(": the list of a folder may have been wiped, so files may be missing");
+}
+
 Result<ImageTree> ExfatReader::readTree(const CancellationToken& token, bool checkAllocation)
 {
     const Geometry& g = m_vol.boot.geo;
@@ -341,7 +350,8 @@ Result<ImageTree> ExfatReader::readTree(const CancellationToken& token, bool che
         for (const Extent& e : *list)
             if (usage.mark(e))
                 problems.add(QStringLiteral("the volume metadata overlaps itself"));
-    if (m_vol.boot.volumeFlags & 0x2)
+    tree.dirty = m_vol.boot.volumeFlags & 0x2;
+    if (tree.dirty)
         tree.warnings << QStringLiteral("The image is marked as not cleanly unmounted (VolumeDirty).");
     if (!m_vol.backupBootMatches && !m_vol.backupProblem.isEmpty())
         tree.warnings << m_vol.backupProblem.at(0).toUpper() + m_vol.backupProblem.mid(1) + u'.';
@@ -385,8 +395,19 @@ Result<ImageTree> ExfatReader::readTree(const CancellationToken& token, bool che
         for (qint64 i = 0; i < n;) {
             const uchar* e = d + i * kEntrySize;
             const quint8 type = e[0];
-            if (type == kTypeEndOfDirectory)
+            if (type == kTypeEndOfDirectory) {
+                // Nothing follows the end of a folder's list. A whole entry set
+                // behind it means that a part of the list was wiped.
+                for (qint64 k = i + 1; k < n; ++k) {
+                    const uchar* after = d + k * kEntrySize;
+                    if (after[0] != kTypeFile || after[1] < 2 || after[1] > 18 || k + after[1] >= n
+                        || entrySetChecksum(after, 1 + after[1]) != get16(after + 2))
+                        continue;
+                    problems.add(QStringLiteral("the list of %1 is cut off: files follow its end").arg(shownPath(dirPath)));
+                    break;
+                }
                 break;
+            }
             if (!(type & kEntryInUse)) { // deleted or unused
                 ++i;
                 continue;
@@ -581,6 +602,7 @@ Result<ImageTree> ExfatReader::readTree(const CancellationToken& token, bool che
                              ? QStringLiteral("1 cluster in use is marked free in the allocation bitmap")
                              : QStringLiteral("%1 clusters in use are marked free in the allocation bitmap")
                                    .arg(formatCount(usedButFree)));
+        tree.lostClusters = lost;
         if (lost)
             tree.warnings << (lost == 1 ? QStringLiteral("1 cluster is marked in use but belongs to no file (lost cluster).")
                                         : QStringLiteral("%1 clusters are marked in use but belong to no file (lost clusters).")

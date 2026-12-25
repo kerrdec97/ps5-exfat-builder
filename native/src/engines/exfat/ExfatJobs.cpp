@@ -566,6 +566,8 @@ private:
         o.warnings << tree.warnings;
         if (!tree.problems.isEmpty())
             return damaged(QStringLiteral("The image is damaged: %1.").arg(tree.problems.first()), tree.problems);
+        if (const QString lost = tree.lostFilesHint(); !lost.isEmpty())
+            return damaged(QStringLiteral("%1. Compare the image with the game's folder to see which.").arg(lost), {lost});
         if (!reader->volume().backupBootMatches)
             return damaged(QStringLiteral("The image is damaged: %1.").arg(reader->volume().backupProblem),
                            {reader->volume().backupProblem});

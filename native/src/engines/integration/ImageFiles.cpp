@@ -1,5 +1,6 @@
 #include "engines/integration/ImageFiles.h"
 
+#include "core/EditJournal.h"
 #include "core/FileUtil.h"
 #include "engines/exfat/ExfatReader.h"
 #include "core/FolderAccess.h"
@@ -36,6 +37,15 @@ public:
         FW_TRY(walk(m_root, QString(), ancestors, n, token));
         finish();
         return success();
+    }
+
+    Result<std::unique_ptr<FileTree>> another(const CancellationToken&) const override
+    {
+        auto t = std::make_unique<FolderTree>(m_root);
+        t->m_items = m_items;
+        t->m_warnings = m_warnings;
+        t->finish();
+        return std::unique_ptr<FileTree>(std::move(t));
     }
 
     Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) override
@@ -88,13 +98,18 @@ private:
             if ((++n & 0xFF) == 0 && !token.checkpoint())
                 return Error::cancelled();
             const QString path = rel.isEmpty() ? fi.fileName() : rel + u'/' + fi.fileName();
-            if (fi.isSymLink() && !fi.exists()) {
+            const bool shortcut = fi.isShortcut(); // a Windows shortcut is a file, whatever it points at
+            if (!shortcut && fi.isSymLink() && !fi.exists()) {
                 m_warnings << QStringLiteral("Skipped %1: the link's target does not exist.").arg(path);
                 continue;
             }
             TreeItem item;
             item.path = path;
-            if (fi.isDir()) {
+            if (shortcut) {
+                FW_TRY_ASSIGN(const ShortcutFile own, shortcutFile(fi.absoluteFilePath()));
+                item.size = own.size;
+                m_items.push_back(item);
+            } else if (fi.isDir()) {
                 item.isDir = true;
                 m_items.push_back(item);
                 FW_TRY(walk(fi.filePath(), path, ancestors, n, token));
@@ -122,6 +137,8 @@ public:
     Status open(const CancellationToken& token)
     {
         FW_TRY_ASSIGN(m_reader, exfat::ExfatReader::open(m_root));
+        if (const Status st = requireNoInterruptedEdit(m_root); !st.ok())
+            m_problems << st.error().message;
         return load(token);
     }
     // An exFAT image inside a container; `keep` owns what the source reads from.
@@ -136,13 +153,16 @@ public:
 private:
     Status load(const CancellationToken& token)
     {
-        FW_TRY_ASSIGN(m_tree, m_reader->readTree(token, false));
+        FW_TRY_ASSIGN(m_tree, m_reader->readTree(token, true));
+        if (const QString lost = m_tree.lostFilesHint(); !lost.isEmpty())
+            m_warnings << QStringLiteral("%1: %2.").arg(QFileInfo(m_root).fileName(), lost);
         if (!m_tree.problems.isEmpty())
-            m_warnings << QStringLiteral("%1 is damaged (%2 problem%3), for example: %4")
+            m_problems << QStringLiteral("%1 is damaged (%2 problem%3), for example: %4")
                               .arg(QFileInfo(m_root).fileName())
                               .arg(m_tree.problemCount)
                               .arg(m_tree.problemCount == 1 ? QString() : QStringLiteral("s"))
                               .arg(m_tree.problems.first());
+        m_warnings << m_problems;
         m_items.reserve(m_tree.entries.size());
         for (size_t i = 1; i < m_tree.entries.size(); ++i) {
             const exfat::ImageEntry& e = m_tree.entries[i];
@@ -160,6 +180,8 @@ private:
     }
 
 public:
+    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override { return sameTree(openFileTree(m_root, token)); }
+
     Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) override
     {
         const TreeItem& it = m_items[size_t(index)];
@@ -213,6 +235,8 @@ public:
         finish();
         return success();
     }
+
+    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override { return sameTree(openFileTree(m_root, token)); }
 
     Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) override
     {
@@ -274,12 +298,14 @@ public:
         FW_TRY(m_file->open());
         FW_TRY_ASSIGN(m_outer, pfs::PfsImage::open(m_file));
         m_warnings << m_outer->warnings();
+        noteCut(*m_outer);
         if (!token.checkpoint())
             return Error::cancelled();
         if (looksNested(*m_outer)) {
             FW_TRY_ASSIGN(auto src, m_outer->openFile(m_outer->inodes()[m_outer->files().front().inode]));
             FW_TRY_ASSIGN(m_inner, pfs::PfsImage::open(src));
             m_warnings << m_inner->warnings();
+            noteCut(*m_inner);
         }
         const pfs::PfsImage& img = target();
         const qint64 bs = img.header().blockSize;
@@ -302,6 +328,8 @@ public:
         finish();
         return success();
     }
+
+    Result<std::unique_ptr<FileTree>> another(const CancellationToken& token) const override { return sameTree(openFileTree(m_root, token)); }
 
     Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) override
     {
@@ -383,6 +411,12 @@ private:
         return pfs::getI64(head + 8) == pfs::kPfsMagic;
     }
 
+    void noteCut(const pfs::PfsImage& image)
+    {
+        if (const QString cut = image.cutOffProblem(); !cut.isEmpty())
+            m_problems << cut;
+    }
+
     // Declaration order matters: each one refers to the ones above it.
     std::shared_ptr<pfs::FileByteSource> m_file;
     std::unique_ptr<pfs::PfsImage> m_outer;
@@ -434,6 +468,26 @@ void FileTree::finish()
             m_bytes += it.size;
         }
     }
+}
+
+Status FileTree::requireIntact() const
+{
+    if (m_problems.isEmpty())
+        return success();
+    return Error(ErrorCode::CorruptData, m_problems.first(), m_problems.join(QStringLiteral("; ")));
+}
+
+Result<std::unique_ptr<FileTree>> FileTree::sameTree(Result<std::unique_ptr<FileTree>> other) const
+{
+    if (other.ok() && other.value()) {
+        const auto& items = other.value()->items();
+        const bool same = std::equal(m_items.begin(), m_items.end(), items.begin(), items.end(), [](const TreeItem& a, const TreeItem& b) {
+            return a.handle == b.handle && a.size == b.size && a.isDir == b.isDir && a.path == b.path;
+        });
+        if (!same)
+            return Error(ErrorCode::IoError, QStringLiteral("%1 changed while it was being read.").arg(nativeName(m_root)));
+    }
+    return other;
 }
 
 bool isTreeImage(const QString& path)

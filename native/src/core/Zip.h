@@ -34,6 +34,7 @@ struct Entry {
     quint64 localHeaderOffset = 0;
     QDateTime modified;
     bool encrypted = false; // password-protected: listed, but read() refuses it
+    bool link = false;      // a symbolic link (its data is the path it points at)
     bool isDirectory() const { return name.endsWith(u'/'); }
 };
 
@@ -99,9 +100,11 @@ public:
     // a character the host cannot store in a name (a ':' in a folder zipped
     // on Linux) is replaced, see extractedPath().
     // With `onlyUnder` ("Folder/"), only the entries whose name starts with it
-    // (compared without regard to case) are checked and extracted.
+    // (compared without regard to case) are checked and extracted. Symbolic
+    // links are left out, as out of the other archives. `threads`
+    // files are unpacked at the same time (one when files may be overwritten).
     Status extractAll(const QString& destination, const CancellationToken& token, ProgressReporter* progress = nullptr,
-                      bool overwrite = false, const QString& onlyUnder = {});
+                      bool overwrite = false, const QString& onlyUnder = {}, int threads = 1);
 
     // The safe relative path for an entry name, or empty if it would escape
     // (also for any name with a ':').

@@ -8,6 +8,7 @@
 #include "engines/fpkg/PubCmd.h"
 #include "engines/fpkg/SourceScanner.h"
 #include "engines/fpkg/Toolchain.h"
+#include "engines/general/Module.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -85,7 +86,8 @@ Result<JobOutcome> FpkgBuildJob::run(JobContext& ctx)
     ctx.log.info(archive::unpackFirstLogLine(m_request.source,
                                              QStringLiteral("the publishing tool reads the game's files from a folder")));
     FW_TRY_ASSIGN(r.source, archive::unpackArchiveSource(m_request.source, ctx.tempDir, ctx.token, ctx.progress,
-                                                         settings.freeSpaceMarginBytes));
+                                                         settings.freeSpaceMarginBytes,
+                                                         general::filesAtOnce(ctx.settings, m_request.source, ctx.tempDir)));
     ctx.log.info(QStringLiteral("Unpacked %1 to %2").arg(nativePath(m_request.source), nativePath(r.source)));
     return runBuild(r, settings, ctx);
 }

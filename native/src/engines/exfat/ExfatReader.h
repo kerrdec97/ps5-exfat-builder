@@ -76,11 +76,17 @@ struct ImageTree {
     qint64 dirCount = 0;
     qint64 usedClusters = 0;   // clusters the metadata and the tree occupy
     qint64 problemCount = 0;   // all problems, even beyond the listed ones
+    qint64 lostClusters = 0;   // marked in use but no file's (readTree with checkAllocation)
+    bool dirty = false;        // marked as not cleanly unmounted: lost clusters are expected then
     QStringList problems;      // structural damage (first 50)
     QStringList warnings;      // harmless oddities (lost clusters, dirty flag)
 
     int find(const QString& path) const { return index.value(path, -1); }
     const ImageEntry& root() const { return entries.front(); }
+    // "" or, for a volume that was closed properly and has clusters that are
+    // no file's, what that means: a folder whose list was wiped looks empty,
+    // and only the clusters of its files tell. Drivers do not leave them.
+    QString lostFilesHint() const;
 };
 
 class ImageFileStream;

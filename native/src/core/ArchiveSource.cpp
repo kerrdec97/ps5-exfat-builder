@@ -113,6 +113,11 @@ Error severalGames(const QString& archivePath, const ZipGame& g, const QString& 
                      .arg(QFileInfo(archivePath).fileName(), first, others, advice));
 }
 
+ArchiveEntry::Type typeOf(const zip::Entry& e)
+{
+    return e.isDirectory() ? ArchiveEntry::Type::Directory : e.link ? ArchiveEntry::Type::Link : ArchiveEntry::Type::File;
+}
+
 // A ZIP's entries as listArchive() lists a 7z's, for checkExtractable(). The
 // names stay as the ZIP has them ("dir/", "./a"): the game's prefix was
 // taken from them and extractAll() filters on them. A password is the ZIP
@@ -127,7 +132,7 @@ ArchiveListing zipListing(const QString& path, const zip::Reader& r)
     for (const zip::Entry& e : r.entries()) {
         ArchiveEntry a;
         a.name = e.name;
-        a.type = e.isDirectory() ? ArchiveEntry::Type::Directory : ArchiveEntry::Type::File;
+        a.type = typeOf(e);
         a.size = qint64(std::min<quint64>(e.uncompressedSize, quint64(std::numeric_limits<qint64>::max())));
         out.entries.push_back(std::move(a));
     }
@@ -352,9 +357,8 @@ Result<ArchiveGame> inspectArchive(const QString& path, const CancellationToken&
     GameRoots roots;
     const zip::Entry* paramEntry = nullptr;
     for (const zip::Entry& e : r.entries()) {
-        if (e.isDirectory())
-            continue;
-        roots.note(e.name);
+        if (typeOf(e) == ArchiveEntry::Type::File)
+            roots.note(e.name);
     }
     ZipGame g;
     FW_TRY(roots.pick(zipPath, g));
@@ -372,6 +376,10 @@ Result<ArchiveGame> inspectArchive(const QString& path, const CancellationToken&
         FW_TRY(checkGameName(zipPath, e.name.mid(g.rootPrefix.size())));
         if (e.isDirectory())
             continue;
+        if (e.link) { // left out, as out of a 7z or RAR
+            ++g.links;
+            continue;
+        }
         if (e.encrypted) // said before the job starts, not after half the archive is unpacked
             return Error(ErrorCode::Unsupported,
                          QStringLiteral("%1 is password-protected. Unpack it and choose the game's folder.")
@@ -419,7 +427,7 @@ Status checkZipSource(const QString& zipPath)
 }
 
 Result<QString> unpackArchiveSource(const QString& path, const QString& tempDir, const CancellationToken& token,
-                                    ProgressReporter* progress, qint64 freeSpaceMarginBytes)
+                                    ProgressReporter* progress, qint64 freeSpaceMarginBytes, int threads)
 {
     FW_TRY(checkArchiveSource(path, token));
     if (tempDir.isEmpty())
@@ -456,7 +464,7 @@ Result<QString> unpackArchiveSource(const QString& path, const QString& tempDir,
         // Only the game: what else the archive holds (extras, a second folder) is
         // neither counted above nor wanted in the temporary folder. Never over a
         // file: the names are unique (inspectArchive), the folder is new.
-        FW_TRY(r.extractAll(dest, token, progress, false, g.rootPrefix));
+        FW_TRY(r.extractAll(dest, token, progress, false, g.rootPrefix, threads));
         rootPrefix = g.rootPrefix;
     }
     QString root = QDir::cleanPath(QDir(dest).filePath(zip::Reader::extractedPath(rootPrefix)));
@@ -476,9 +484,9 @@ Result<QString> unpackArchiveSource(const QString& path, const QString& tempDir,
 }
 
 Result<QString> unpackZipSource(const QString& zipPath, const QString& tempDir, const CancellationToken& token,
-                                ProgressReporter* progress, qint64 freeSpaceMarginBytes)
+                                ProgressReporter* progress, qint64 freeSpaceMarginBytes, int threads)
 {
-    return unpackArchiveSource(zipPath, tempDir, token, progress, freeSpaceMarginBytes);
+    return unpackArchiveSource(zipPath, tempDir, token, progress, freeSpaceMarginBytes, threads);
 }
 
 // ---- the game, from the archive's list alone --------------------------------
@@ -590,7 +598,7 @@ Result<GameListing> listArchiveGame(const QString& path, const CancellationToken
         entries.reserve(r.entries().size());
         for (const zip::Entry& e : r.entries()) {
             const qint64 size = qint64(std::min<quint64>(e.uncompressedSize, quint64(std::numeric_limits<qint64>::max())));
-            entries.push_back(Listed{e.name, e.isDirectory() ? ArchiveEntry::Type::Directory : ArchiveEntry::Type::File,
+            entries.push_back(Listed{e.name, typeOf(e),
                                      size, e.modified});
         }
     }
@@ -614,7 +622,7 @@ Result<GameListing> listWholeArchiveForTesting(const QString& path, const Cancel
         FW_TRY(r.open(path));
         FW_TRY(checkExtractable(zipListing(path, r)));
         for (const zip::Entry& e : r.entries())
-            entries.push_back(Listed{e.name, e.isDirectory() ? ArchiveEntry::Type::Directory : ArchiveEntry::Type::File,
+            entries.push_back(Listed{e.name, typeOf(e),
                                      qint64(e.uncompressedSize), e.modified});
     }
     collectGame(out, entries);

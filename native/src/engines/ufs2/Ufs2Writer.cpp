@@ -901,22 +901,19 @@ private:
                 failed = m_error.has_value();
             }
             if (!failed) {
-                QString err;
-                if (filePos != b->offset && !m_file.seek(b->offset))
-                    err = m_file.errorString();
+                bool good = filePos == b->offset || m_file.seek(b->offset);
                 qint64 done = 0;
-                while (err.isEmpty() && done < b->used) {
+                while (good && done < b->used) {
                     const qint64 n = m_file.write(b->data.constData() + done, b->used - done);
                     if (n <= 0)
-                        err = m_file.errorString();
+                        good = false;
                     else
                         done += n;
                 }
                 filePos = b->offset + done;
-                if (!err.isEmpty()) {
+                if (!good) {
                     std::lock_guard lock(m_mutex);
-                    m_error = Error(ErrorCode::IoError,
-                                    QStringLiteral("Could not write the image. The drive may be full or disconnected."), err);
+                    m_error = fileError(QStringLiteral("Could not write the image. The drive may be full or disconnected."), m_file);
                 }
             }
             std::lock_guard lock(m_mutex);

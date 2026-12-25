@@ -549,8 +549,7 @@ private:
         while (n > 0) {
             const qint64 w = m_file.write(p, n);
             if (w <= 0)
-                return Error(ErrorCode::IoError, QStringLiteral("Could not write %1.").arg(QDir::toNativeSeparators(m_file.fileName())),
-                             m_file.errorString());
+                return fileError(QStringLiteral("Could not write %1.").arg(QDir::toNativeSeparators(m_file.fileName())), m_file);
             p += w;
             n -= w;
         }

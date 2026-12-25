@@ -5,6 +5,7 @@
 // opening source files that another program briefly holds locked.
 
 #include "core/Cancellation.h"
+#include "core/FileUtil.h"
 #include "core/Result.h"
 
 #include <QDateTime>
@@ -45,8 +46,5 @@ bool finishOpenFile(QFile& file, bool times, const QDateTime& created, const QDa
 // apart (files held by antivirus or Windows Search, like robocopy /R /W).
 Result<std::unique_ptr<QFile>> openForRead(const QString& path, int retries, int waitMs,
                                            const CancellationToken& token);
-
-// An I/O error for `file`, mapped to InsufficientSpace when the disk is full.
-Error fileError(const QString& userMessage, const QFileDevice& file);
 
 } // namespace fw::exfat

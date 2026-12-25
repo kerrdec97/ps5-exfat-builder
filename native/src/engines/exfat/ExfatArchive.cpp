@@ -150,7 +150,7 @@ Result<ArchiveWriteStats> writeImageFromArchive(const SourceTree& tree, const Im
                        .arg(formatBytes(stats.metadata.bytesWritten))
                        .arg(stats.metadata.elapsedMs));
     FW_TRY_ASSIGN(stats.stream, archive::streamGameInto(game, archivePlacements(tree, plan, game), path, options.bufferBytes,
-                                                        token, progress));
+                                                        token, progress, options.readAhead));
     if (options.syncToDisk) {
         QFile f(toLongPath(path));
         if (!f.open(QIODevice::ReadWrite))

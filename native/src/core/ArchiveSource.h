@@ -111,13 +111,14 @@ Status checkZipSource(const QString& zipPath);
 // run() of a build that cannot stream: unpacks the game (and nothing else the archive holds) into
 // <tempDir>/zip-source and returns the game folder. Checks free space on the
 // temp drive first, keeping `freeSpaceMarginBytes` in reserve (jobs pass
-// storage.freeSpaceMarginMiB).
+// storage.freeSpaceMarginMiB). `threads`: files of a ZIP unpacked at the same
+// time (general::filesAtOnce()).
 Result<QString> unpackArchiveSource(const QString& path, const QString& tempDir, const CancellationToken& token,
                                     ProgressReporter* progress = nullptr,
-                                    qint64 freeSpaceMarginBytes = 256LL * 1024 * 1024);
+                                    qint64 freeSpaceMarginBytes = 256LL * 1024 * 1024, int threads = 1);
 Result<QString> unpackZipSource(const QString& zipPath, const QString& tempDir, const CancellationToken& token,
                                 ProgressReporter* progress = nullptr,
-                                qint64 freeSpaceMarginBytes = 256LL * 1024 * 1024);
+                                qint64 freeSpaceMarginBytes = 256LL * 1024 * 1024, int threads = 1);
 
 // ---- the game, from the archive's list alone (builds that stream) --------
 

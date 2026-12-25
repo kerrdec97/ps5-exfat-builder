@@ -28,6 +28,7 @@
 #include <QSet>
 #include <QTimeZone>
 
+#include <atomic>
 #include <cstring>
 #include <mutex>
 
@@ -55,6 +56,13 @@ public:
     int find(const QString& path) const override { return m_tree->find(path); }
     Result<qint64> read(int index, qint64 offset, char* dst, qint64 len) override { return m_tree->read(index, offset, dst, len); }
     QStringList warnings() const override { return m_tree->warnings(); }
+    Result<std::shared_ptr<ampr::GameFiles>> another(const CancellationToken& token) const override
+    {
+        FW_TRY_ASSIGN(std::unique_ptr<FileTree> t, m_tree->another(token));
+        if (!t)
+            return std::shared_ptr<ampr::GameFiles>();
+        return std::shared_ptr<ampr::GameFiles>(std::make_shared<TreeGame>(std::move(t)));
+    }
 
 private:
     std::unique_ptr<FileTree> m_tree;
@@ -251,7 +259,8 @@ public:
         } else if (archive::isZipSource(src)) {
             FW_TRY_ASSIGN(archive::GameListing listed, archive::listArchiveGame(src, ctx.token));
             ctx.log.info(archive::unpackFirstLogLine(src, ampr::archivePackProblem(ampr::ArchiveGame(std::move(listed), 0))));
-            FW_TRY_ASSIGN(src, archive::unpackZipSource(src, ctx.tempDir, ctx.token, ctx.progress, general::freeSpaceMarginBytes(ctx.settings)));
+            FW_TRY_ASSIGN(src, archive::unpackZipSource(src, ctx.tempDir, ctx.token, ctx.progress, general::freeSpaceMarginBytes(ctx.settings),
+                                                            general::filesAtOnce(ctx.settings, src, ctx.tempDir)));
             ctx.log.info(QStringLiteral("Unpacked %1 to %2").arg(native(source()), native(src)));
             // The unpacking was a step inside Preparing; Preparing goes on from there.
             ctx.progress->beginPhase(0, 0);
@@ -551,6 +560,7 @@ public:
         } guard{stage, marker, parent};
         ampr::UnpackOptions uo;
         uo.freeSpaceMarginBytes = qint64(ctx.settings.integer(general::keys::kFreeSpaceMarginMiB)) * 1024 * 1024;
+        uo.threads = general::filesAtOnce(ctx.settings, source(), stage);
         std::shared_ptr<ampr::GameFiles> from = files;
         if (!unpack && kind != ampr::PackKind::None)
             from = std::make_shared<PlainView>(files); // the packs as files
@@ -569,34 +579,53 @@ public:
                 } else {
                     src = std::make_shared<PlainView>(again);
                 }
-                std::vector<char> a(size_t(4) << 20), b(size_t(4) << 20);
-                qint64 files = 0;
+                const auto rewritten = [&](const ampr::GameItem& it) { // for the unpacked files
+                    return r->amprIndexWritten && it.path.compare(QStringLiteral("ampr_emu.index"), Qt::CaseInsensitive) == 0;
+                };
+                // Names and sizes first, whatever a cancel does to the rest: a
+                // file that is missing or cut short is never kept.
+                std::vector<int> items;
                 for (int i = 0; i < int(src->items().size()); ++i) {
                     const ampr::GameItem& it = src->items()[size_t(i)];
-                    if (it.isDir)
+                    if (it.isDir || rewritten(it))
                         continue;
-                    if (it.path.compare(QStringLiteral("ampr_emu.index"), Qt::CaseInsensitive) == 0 && r->amprIndexWritten)
-                        continue; // rewritten for the unpacked files
                     // Where the extraction put it (never a path outside the stage).
-                    auto written = childPathInside(stage, r->hostPath(it.path));
-                    QFile f(written.ok() ? *written : QString());
-                    if ((!written.ok() || !f.exists()) && r->droppedFiles.contains(it.path))
+                    const auto written = childPathInside(stage, r->hostPath(it.path));
+                    const QFileInfo fi(written.ok() ? *written : QString());
+                    if ((!written.ok() || !fi.exists()) && r->droppedFiles.contains(it.path))
                         continue; // left out on purpose (old journal and logs)
+                    if (!written.ok() || !fi.exists() || fi.size() != it.size)
+                        return Error(ErrorCode::VerificationFailed, QStringLiteral("%1 did not extract correctly.").arg(it.path));
+                    items.push_back(i);
+                }
+                std::vector<std::vector<char>> buffers(size_t(std::max(1, uo.threads)));
+                std::atomic<qint64> files = 0;
+                FW_TRY(ampr::forEachGameFile(src, items, uo.threads, ctx.token, [&](ampr::GameFiles& from, size_t k, int worker) -> Status {
+                    const int i = items[k];
+                    const ampr::GameItem& it = from.items()[size_t(i)];
+                    std::vector<char>& a = buffers[size_t(worker)];
+                    if (a.empty())
+                        a.resize(size_t(2) << 20);
+                    const qint64 half = qint64(a.size() / 2);
+                    char* const b = a.data() + half;
+                    const auto written = childPathInside(stage, r->hostPath(it.path));
+                    QFile f(written.ok() ? *written : QString());
                     if (!written.ok() || !f.open(QIODevice::ReadOnly) || f.size() != it.size)
                         return Error(ErrorCode::VerificationFailed, QStringLiteral("%1 did not extract correctly.").arg(it.path));
                     for (qint64 pos = 0; pos < it.size;) {
                         if (!ctx.token.checkpoint())
                             return Error::cancelled();
-                        const qint64 want = std::min<qint64>(qint64(a.size()), it.size - pos);
-                        FW_TRY_ASSIGN(const qint64 n, src->read(i, pos, a.data(), want));
-                        if (n <= 0 || f.read(b.data(), n) != n || std::memcmp(a.data(), b.data(), size_t(n)) != 0)
+                        const qint64 want = std::min<qint64>(half, it.size - pos);
+                        FW_TRY_ASSIGN(const qint64 n, from.read(i, pos, a.data(), want));
+                        if (n <= 0 || f.read(b, n) != n || std::memcmp(a.data(), b, size_t(n)) != 0)
                             return Error(ErrorCode::VerificationFailed, QStringLiteral("%1 does not match the source.").arg(it.path));
                         pos += n;
                         ctx.progress->advance(n);
                     }
                     ++files;
-                }
-                return files;
+                    return success();
+                }));
+                return files.load();
             }();
             if (!compared.ok() && compared.error().code != ErrorCode::VerificationFailed && ctx.token.keepFinishedWork()) {
                 // Cancel while the finished extraction is verified (GitHub #97):
@@ -659,6 +688,13 @@ private:
             return m_b->find(path);
         }
         Result<qint64> read(int index, qint64 offset, char* dst, qint64 len) override { return m_b->read(index, offset, dst, len); }
+        Result<std::shared_ptr<ampr::GameFiles>> another(const CancellationToken& token) const override
+        {
+            FW_TRY_ASSIGN(std::shared_ptr<ampr::GameFiles> b, m_b->another(token));
+            if (!b)
+                return b;
+            return std::shared_ptr<ampr::GameFiles>(std::make_shared<PlainView>(std::move(b)));
+        }
 
     private:
         std::shared_ptr<ampr::GameFiles> m_b;
@@ -853,6 +889,8 @@ Result<std::shared_ptr<ampr::GameFiles>> openGameFiles(const QString& path, cons
     if (QFileInfo(path).isDir())
         return ampr::openFolderGame(path, token);
     FW_TRY_ASSIGN(auto tree, openFileTree(path, token));
+    // Damaged entries are not in the tree: a game made from it would lack them.
+    FW_TRY(tree->requireIntact());
     return gameFilesOf(std::move(tree));
 }
 

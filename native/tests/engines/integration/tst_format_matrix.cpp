@@ -1420,14 +1420,16 @@ private slots:
         const Manifest damagedTree = f.ext.isEmpty() ? manifestOf(image) : Manifest();
         // A cut-short uncompressed PFS image is read as a "short (RAM-mode)
         // image": the missing tail reads as zeros (PFS.md, Untrusted images).
-        // Documented: the extraction finishes and says so in a warning.
+        // Documented: the plain extraction finishes and says so in a warning,
+        // to save what is left. What makes a new image of it (game.extract, a
+        // conversion's first half) refuses it, and Verify fails it.
         const bool shortPfs = format == u"ffpfs" && parts[0] == u"truncate";
         for (const QString& kind : {f.extractKind, integration::kGameExtractJob}) {
             const QString xdir = freshDir(QDir(dir).filePath(QStringLiteral("x-") + QString(kind).replace(u'.', u'-')));
             auto r = m_env->run(kind, extractParams(kind, image, xdir + QStringLiteral("/game")));
             const QString step = kind == integration::kGameExtractJob ? QStringLiteral("game.extract") : QStringLiteral("extract");
             const QByteArray stepName = step.toLatin1();
-            if (shortPfs) {
+            if (shortPfs && kind != integration::kGameExtractJob) {
                 MCHECK(g, stepName.constData(), succeeded(r), kind + u' ' + describe(r));
                 const bool warned = std::any_of(r->outcome->warnings.begin(), r->outcome->warnings.end(),
                                                 [](const QString& w) { return w.contains(QStringLiteral("shorter than its header says")); });

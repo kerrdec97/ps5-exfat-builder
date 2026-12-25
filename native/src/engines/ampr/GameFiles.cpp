@@ -2,6 +2,7 @@
 
 #include "engines/ampr/Lz4Pack.h"
 #include "core/FolderAccess.h"
+#include "core/ParallelWork.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -37,6 +38,14 @@ public:
     int find(const QString& path) const override { return m_index.value(path, -1); }
     QStringList warnings() const override { return m_warnings; }
     QString localPath(int index) const override { return QDir(m_root).filePath(m_items[size_t(index)].path); }
+    Result<std::shared_ptr<GameFiles>> another(const CancellationToken&) const override
+    {
+        auto g = std::make_shared<FolderGame>(m_root);
+        g->m_items = m_items;
+        g->m_index = m_index;
+        g->m_warnings = m_warnings;
+        return std::shared_ptr<GameFiles>(std::move(g));
+    }
     Result<qint64> read(int index, qint64 offset, char* dst, qint64 len) override
     {
         if (index < 0 || size_t(index) >= m_items.size() || m_items[size_t(index)].isDir)
@@ -273,6 +282,17 @@ QString UnpackedGame::localPath(int index) const
     return s.packed || s.index < 0 ? QString() : m_base->localPath(s.index);
 }
 
+Result<std::shared_ptr<GameFiles>> UnpackedGame::another(const CancellationToken& token) const
+{
+    FW_TRY_ASSIGN(std::shared_ptr<GameFiles> base, m_base->another(token));
+    if (!base)
+        return base;
+    FW_TRY_ASSIGN(std::shared_ptr<UnpackedGame> g, open(std::move(base), token));
+    if (g->m_items.size() != m_items.size())
+        return Error(ErrorCode::IoError, QStringLiteral("The packed game changed while it was being read."));
+    return std::shared_ptr<GameFiles>(std::move(g));
+}
+
 QString UnpackedGame::describe() const
 {
     return QStringLiteral("%1 (%2 packs unpacked)").arg(m_base->describe(), packKindName(m_kind));
@@ -401,6 +421,29 @@ Result<std::shared_ptr<GameFiles>> logicalGame(std::shared_ptr<GameFiles> files,
         return files;
     FW_TRY_ASSIGN(auto u, UnpackedGame::open(std::move(files), token));
     return std::shared_ptr<GameFiles>(u);
+}
+
+Status forEachGameFile(const std::shared_ptr<GameFiles>& files, const std::vector<int>& items, int threads,
+                       const CancellationToken& token,
+                       const std::function<Status(GameFiles& files, size_t k, int worker)>& work)
+{
+    threads = int(std::min<size_t>(size_t(std::max(1, threads)), std::max<size_t>(1, items.size())));
+    std::vector<std::shared_ptr<GameFiles>> readers(static_cast<size_t>(threads));
+    readers[0] = files;
+    if (threads > 1) {
+        FW_TRY_ASSIGN(readers[1], files->another(token));
+        if (!readers[1])
+            threads = 1;
+    }
+    return forEachParallel(items.size(), threads, token, [&](size_t k, int worker) -> Status {
+        std::shared_ptr<GameFiles>& own = readers[size_t(worker)];
+        if (!own) { // opened by the thread that uses it
+            FW_TRY_ASSIGN(own, files->another(token));
+            if (!own)
+                return Error(ErrorCode::Internal, QStringLiteral("The game's files cannot be opened twice."));
+        }
+        return work(*own, k, worker);
+    });
 }
 
 } // namespace fw::ampr

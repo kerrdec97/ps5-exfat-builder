@@ -103,6 +103,10 @@ public:
     const std::vector<PfsEntry>& dirs() const { return m_dirs; }   // sorted by path, without uroot
     const PfsEntry* findFile(const QByteArray& path) const;
     const QStringList& warnings() const { return m_warnings; }
+    // "" or, for an image that was cut short, how much of it is missing. Files
+    // past the cut read as zeros: such an image is not intact, and no source
+    // for another one. (A short image that lacks only padding is whole.)
+    QString cutOffProblem() const;
     std::shared_ptr<ByteSource> source() const { return m_source; }
     QString describe() const { return m_source->describe(); }
 
@@ -153,6 +157,7 @@ private:
     QStringList m_problems;
     QStringList m_warnings;
     qint64 m_missingTail = 0;
+    qint64 m_cutOff = 0; // inodes whose data is not all there
     std::shared_ptr<PfscDecodePool> m_pool; // setDecodeThreads()
 };
 

@@ -722,8 +722,7 @@ Result<BuildStats> writeFolderImageFromArchive(SourcePlan& plan, const archive::
             if (blob.isEmpty())
                 return success();
             if (!out.seek(offset) || out.write(blob) != blob.size())
-                return Error(ErrorCode::IoError, QStringLiteral("Could not write the image. The drive may be full or disconnected."),
-                             out.errorString());
+                return fileError(QStringLiteral("Could not write the image. The drive may be full or disconnected."), out);
             return success();
         };
         FW_TRY(put(0, layoutHeader(L)));
@@ -744,9 +743,9 @@ Result<BuildStats> writeFolderImageFromArchive(SourcePlan& plan, const archive::
             FW_TRY(put(L.inodes[size_t(L.fileInode[i])].db[0] * bs, f.content));
         }
         if (!out.resize(size))
-            return Error(ErrorCode::IoError, QStringLiteral("Could not set the image size. The drive may be full."), out.errorString());
+            return fileError(QStringLiteral("Could not set the image size. The drive may be full."), out);
         if (!out.flush())
-            return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), out.errorString());
+            return fileError(QStringLiteral("Could not write the image."), out);
     }
     if (!token.checkpoint())
         return Error::cancelled();
@@ -765,7 +764,8 @@ Result<BuildStats> writeFolderImageFromArchive(SourcePlan& plan, const archive::
         if (f.size > 0)
             p.extents.push_back({0, L.inodes[size_t(L.fileInode[i])].db[0] * bs, f.size});
     }
-    FW_TRY_ASSIGN(const archive::StreamStats stream, archive::streamGameInto(game, placements, path, 8 * 1024 * 1024, token, progress));
+    FW_TRY_ASSIGN(const archive::StreamStats stream, archive::streamGameInto(game, placements, path, 8 * 1024 * 1024, token, progress,
+                                                                                  options.readAhead));
     for (SourceFile& f : plan.files) {
         if (f.archiveItem < 0)
             continue;

@@ -71,13 +71,13 @@ Status copyItem(GameFiles& files, int index, const QString& dst, std::vector<cha
         if (*n <= 0)
             return Error(ErrorCode::IoError, QStringLiteral("%1 ends early.").arg(it.path));
         if (out.write(buf.data(), *n) != *n)
-            return Error(ErrorCode::IoError, QStringLiteral("Could not write %1.").arg(native(dst)), out.errorString());
+            return fileError(QStringLiteral("Could not write %1.").arg(native(dst)), out);
         pos += *n;
         if (progress)
             progress->advance(*n);
     }
     if (!out.flush())
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write %1.").arg(native(dst)), out.errorString());
+        return fileError(QStringLiteral("Could not write %1.").arg(native(dst)), out);
     if (it.mtime > 0)
         out.setFileTime(QDateTime::fromSecsSinceEpoch(it.mtime, QTimeZone::UTC), QFileDevice::FileModificationTime);
     return success();
@@ -771,7 +771,7 @@ Result<PackGameReport> packGameFromArchive(std::shared_ptr<ArchiveGame> source, 
         }
     };
     {
-        Status passed = archive::visitGameFiles(game, wanted, v, token);
+        Status passed = archive::visitGameFiles(game, wanted, v, token, o.readAhead);
         if (looseOut.isOpen())
             looseOut.close();
         if (!passed.ok())
@@ -857,19 +857,26 @@ Result<UnpackReport> unpackGame(std::shared_ptr<GameFiles> source, const QString
     for (const QString& d : std::as_const(dirTargets))
         if (!QDir().mkpath(d))
             return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(native(d)));
-    std::vector<char> buf(size_t(4) << 20);
-    for (size_t k = 0; k < files.size(); ++k) {
-        const int i = files[k];
-        const GameItem& it = logical->items()[size_t(i)];
-        if (progress)
-            progress->setCurrentItem(it.path);
-        if (!QDir().mkpath(QFileInfo(fileTargets[k]).absolutePath()))
-            return Error(ErrorCode::IoError,
-                         QStringLiteral("Could not create %1.").arg(native(QFileInfo(fileTargets[k]).absolutePath())));
-        FW_TRY(copyItem(*logical, i, fileTargets[k], buf, token, progress));
-        ++rep.files;
-        rep.bytes += it.size;
+    QSet<QString> folders;
+    for (const QString& t : fileTargets) {
+        const QString folder = QFileInfo(t).absolutePath();
+        if (folders.contains(folder))
+            continue;
+        folders.insert(folder);
+        if (!QDir().mkpath(folder))
+            return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(native(folder)));
     }
+    std::vector<std::vector<char>> buffers(size_t(std::max(1, o.threads)));
+    FW_TRY(forEachGameFile(logical, files, o.threads, token, [&](GameFiles& from, size_t k, int worker) -> Status {
+        std::vector<char>& buf = buffers[size_t(worker)];
+        if (buf.empty())
+            buf.resize(size_t(4) << 20);
+        if (progress)
+            progress->setCurrentItem(from.items()[size_t(files[k])].path);
+        return copyItem(from, files[k], fileTargets[k], buf, token, progress);
+    }));
+    rep.files = qint64(files.size());
+    rep.bytes = total;
     if (hadAmprIndex && o.refreshAmprIndex && rep.kind != PackKind::None) {
         FW_TRY_ASSIGN(rep.amprIndexWritten, writeAmprIndexForFolder(outFolder, token, rep.warnings, log));
         if (rep.amprIndexWritten)

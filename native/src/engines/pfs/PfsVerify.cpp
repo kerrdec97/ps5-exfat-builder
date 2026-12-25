@@ -322,6 +322,9 @@ Result<Opened> openForVerify(const QString& image, const VerifyExpectation& expe
         rep.nested = true;
         rep.warnings << o.inner->warnings();
     }
+    for (const PfsImage* img : {o.outer.get(), o.inner.get()})
+        if (img && !img->cutOffProblem().isEmpty())
+            rep.fail(img->cutOffProblem());
     return o;
 }
 
@@ -483,6 +486,8 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
                             .arg(rel(o.outer->files().front().path));
     }
     const PfsImage& img = o.target();
+    if (const QString cut = img.cutOffProblem(); !cut.isEmpty())
+        rep.warnings << cut;
 
     const QString out = QDir::cleanPath(QFileInfo(outputDir).absoluteFilePath());
     rep.output = out;

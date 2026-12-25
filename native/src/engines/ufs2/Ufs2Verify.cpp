@@ -360,9 +360,7 @@ Status writeOne(const SourceTree& tree, int node, const QString& path, QByteArra
             if (k <= 0) {
                 if (fut.valid())
                     fut.wait();
-                return Error(ErrorCode::IoError,
-                             QStringLiteral("Could not write %1. The drive may be full.").arg(QDir::toNativeSeparators(path)),
-                             out.errorString());
+                return fileError(QStringLiteral("Could not write %1.").arg(QDir::toNativeSeparators(path)), out);
             }
             w += k;
         }

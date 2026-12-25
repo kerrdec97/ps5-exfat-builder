@@ -417,6 +417,55 @@ private slots:
         const PfsEntry* shortEntry = img->findFile("z.bin");
         QVERIFY(shortEntry);
         QCOMPARE(readImageFile(*img, *shortEntry), pfstest::readAll(src + QStringLiteral("/z.bin")));
+        QCOMPARE(img->cutOffProblem(), QString()); // only padding is missing
+        img.reset();
+        keep.reset();
+        auto whole = verifyImage(out, VerifyExpectation{}, VerifyDepth::Full, CancellationToken());
+        QVERIFY2(whole.ok() && whole->passed, whole.ok() ? qPrintable(whole->summary) : qPrintable(whole.error().toLogString()));
+
+        // One byte of a file less, and the image is not whole any more.
+        QVERIFY(f.resize(end - 1));
+        auto cut = verifyImage(out, VerifyExpectation{}, VerifyDepth::Full, CancellationToken());
+        QVERIFY2(cut.ok(), cut.ok() ? "" : qPrintable(cut.error().toLogString()));
+        QVERIFY(!cut->passed);
+        QVERIFY2(cut->problems.join(u' ').contains(QStringLiteral("cut off")), qPrintable(cut->problems.join(u' ')));
+    }
+
+    // Links that add nothing (a second one to a packed folder, one whose target
+    // is gone) are left out, as Lazy does, but counted; a Windows shortcut is
+    // the small file it is, whatever it points at.
+    void linksLeftOutAreCountedAndShortcutsAreFiles()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString src = tmp.filePath(QStringLiteral("src")), other = tmp.filePath(QStringLiteral("other"));
+        QVERIFY(pfstest::writeFile(src + QStringLiteral("/eboot.bin"), "eboot", -1));
+        QVERIFY(pfstest::writeFile(other + QStringLiteral("/big.bin"), QByteArray(5000, 'x'), -1));
+#ifdef Q_OS_WIN
+        if (!QFile::link(other, src + QStringLiteral("/folder.lnk")) || !QFile::link(tmp.filePath(QStringLiteral("gone")), src + QStringLiteral("/dead.lnk")))
+            QSKIP("Shortcuts cannot be created here.");
+        const SourcePlan p = plan(src);
+        QCOMPARE(int(p.files.size()), 3);
+        for (const SourceFile& f : p.files) {
+            if (!f.relPath.endsWith(".lnk"))
+                continue;
+            QFile raw(f.absPath);
+            QVERIFY(raw.open(QIODevice::ReadOnly) && raw.size() > 0);
+            QCOMPARE(f.size, raw.size());
+        }
+        QCOMPARE(p.leftOutLinks, 0);
+        BuildInput in;
+        in.plan = p;
+        const QString out = tmp.filePath(QStringLiteral("lnk.ffpfs"));
+        auto w = writeImage(in, OutputFormat::FolderImage, options(), out, CancellationToken());
+        QVERIFY2(w.ok(), w.ok() ? "" : qPrintable(w.error().toLogString()));
+#else
+        QVERIFY(QFile::link(other, src + QStringLiteral("/one")) && QFile::link(other, src + QStringLiteral("/two"))
+                && QFile::link(tmp.filePath(QStringLiteral("gone")), src + QStringLiteral("/dead")));
+        const SourcePlan p = plan(src);
+        QCOMPARE(int(p.files.size()), 2);
+        QCOMPARE(p.leftOutLinks, 2);
+#endif
     }
 
     void extractRoundTrip()

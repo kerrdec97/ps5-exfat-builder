@@ -191,7 +191,8 @@ public:
             auto game = std::make_shared<ArchiveGame>(std::move(listed), QDateTime::currentSecsSinceEpoch());
             if (const QString why = archivePackProblem(*game); !why.isEmpty()) {
                 ctx.log.info(archive::unpackFirstLogLine(src, why));
-                FW_TRY_ASSIGN(src, archive::unpackZipSource(src, ctx.tempDir, ctx.token, ctx.progress, general::freeSpaceMarginBytes(ctx.settings)));
+                FW_TRY_ASSIGN(src, archive::unpackZipSource(src, ctx.tempDir, ctx.token, ctx.progress, general::freeSpaceMarginBytes(ctx.settings),
+                                                            general::filesAtOnce(ctx.settings, src, ctx.tempDir)));
                 ctx.log.info(QStringLiteral("Unpacked %1 to %2").arg(native(source()), native(src)));
                 // The unpack was a step of the first stage, which goes on (the
                 // stages and their weights are declared again, as they were).
@@ -294,6 +295,7 @@ public:
         FW_TRY_ASSIGN(auto staged, StagedFolder::begin(out));
         UnpackOptions uo;
         uo.freeSpaceMarginBytes = general::freeSpaceMarginBytes(ctx.settings);
+        uo.threads = general::filesAtOnce(ctx.settings, source(), out);
         ctx.log.info(QStringLiteral("Unpacking the %1 packs of %2 into %3")
                          .arg(packKindName(detectPackKind(*files)), native(source()), native(out)));
         auto r = unpackGame(files, staged->path(), uo, ctx.token, ctx.progress, ctx.log);

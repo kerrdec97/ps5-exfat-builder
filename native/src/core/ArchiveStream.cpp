@@ -3,6 +3,7 @@
 #include "core/ArchiveReader.h"
 #include "core/FileUtil.h"
 #include "core/Zip.h"
+#include "core/ZipAhead.h"
 #include "core/WorkLoad.h"
 
 #include <QDir>
@@ -119,7 +120,7 @@ public:
 private:
     Error failed() const
     {
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), m_f.errorString());
+        return fileError(QStringLiteral("Could not write the image."), m_f);
     }
 
     QFile& m_f;
@@ -135,7 +136,6 @@ struct Current {
     const Placement* place = nullptr;
     qint64 produced = 0;
     size_t extent = 0;
-    ContentDigest digest;
 };
 
 Status checkPlacements(const GameListing& game, const std::vector<Placement>& placements)
@@ -167,7 +167,7 @@ Status checkPlacements(const GameListing& game, const std::vector<Placement>& pl
 } // namespace
 
 Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, const GameFileVisitor& visitor,
-                      const CancellationToken& token)
+                      const CancellationToken& token, int threads)
 {
     const QString archiveName = QFileInfo(game.archive).fileName();
     std::vector<char> want(game.items.size(), 0);
@@ -194,13 +194,15 @@ Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, c
         produced += n;
         return visitor.data(data, n);
     };
-    const auto end = [&]() -> Status {
+    const auto end = [&](quint64 digest) -> Status {
         const GameItem& listed = game.items[size_t(item)];
         if (produced != listed.size)
             return Error(ErrorCode::CorruptData, QStringLiteral("%1 is damaged in %2.").arg(listed.entry, archiveName),
                          QStringLiteral("%1 of %2 bytes").arg(produced).arg(listed.size));
         done[size_t(item)] = true;
         item = -1;
+        if (visitor.digest)
+            visitor.digest(digest);
         FW_TRY(visitor.end());
         // At least every 100 files, however small they are.
         if ((++files % 64) == 0 && !token.checkpoint())
@@ -212,6 +214,8 @@ Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, c
         // Any order: the caller's.
         zip::Reader r;
         FW_TRY(r.open(game.archive));
+        std::vector<zip::Entry> order;
+        order.reserve(wanted.size());
         for (const int i : wanted) {
             const GameItem& it = game.items[size_t(i)];
             if (it.source < 0 || size_t(it.source) >= r.entries().size() || r.entries()[size_t(it.source)].name != it.entry)
@@ -219,12 +223,22 @@ Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, c
             const zip::Entry& e = r.entries()[size_t(it.source)];
             if (qint64(e.uncompressedSize) != it.size)
                 return Error(ErrorCode::CorruptData, QStringLiteral("%1 changed while the image was being built.").arg(archiveName));
-            FW_TRY(begin(i));
+            order.push_back(e);
+        }
+        std::vector<char> buf(size_t(1) << 20);
+        zip::EntriesAhead ahead(game.archive, order, threads);
+        for (size_t k = 0; k < order.size(); ++k) {
+            FW_TRY(begin(wanted[k]));
             // The reader checks the CRC-32 and the size at the end of the entry.
-            FW_TRY(r.read(e, [&](const QByteArray& chunk) { return feed(chunk.constData(), chunk.size()); }, token));
-            FW_TRY(end());
-            if (!token.checkpoint())
-                return Error::cancelled();
+            for (;;) {
+                if (!token.checkpoint())
+                    return Error::cancelled();
+                FW_TRY_ASSIGN(const qint64 n, ahead.read(k, buf.data(), qint64(buf.size())));
+                if (n == 0)
+                    break;
+                FW_TRY(feed(buf.data(), n));
+            }
+            FW_TRY(end(ContentDigest::of(order[k].crc32, ahead.adler32())));
         }
     } else {
         if (!game.listing)
@@ -233,16 +247,22 @@ Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, c
         for (size_t i = 0; i < game.items.size(); ++i)
             if (!game.items[i].isDir)
                 byEntry.insert(game.items[i].entry, int(i));
+        ContentDigest digest;
         ArchiveVisitor v;
         v.begin = [&](const ArchiveEntry& listed, const QDateTime&) -> Result<bool> {
             const auto it = byEntry.constFind(listed.name);
             if (it == byEntry.cend() || !want[size_t(*it)])
                 return false;
             FW_TRY(begin(*it));
+            digest = ContentDigest();
             return true;
         };
-        v.data = feed;
-        v.end = end;
+        v.data = [&](const char* data, qint64 n) -> Status {
+            if (visitor.digest)
+                digest.add(data, n);
+            return feed(data, n);
+        };
+        v.end = [&]() { return end(digest.value()); };
         FW_TRY(visitArchive(*game.listing, game.rootPrefix, v, token));
     }
     for (const int i : wanted)
@@ -253,7 +273,8 @@ Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, c
 }
 
 Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Placement>& placements, const QString& image,
-                                   qint64 bufferBytes, const CancellationToken& token, ProgressReporter* progress)
+                                   qint64 bufferBytes, const CancellationToken& token, ProgressReporter* progress,
+                                   int threads)
 {
     FW_TRY(checkPlacements(game, placements));
     QElapsedTimer timer;
@@ -291,7 +312,6 @@ Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Pl
         return success();
     };
     v.data = [&](const char* data, qint64 n) -> Status {
-        cur.digest.add(data, n);
         const qint64 total = n;
         while (n > 0) {
             const Extent& e = cur.place->extents[cur.extent];
@@ -309,21 +329,21 @@ Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Pl
             progress->advance(total);
         return success();
     };
+    v.digest = [&](quint64 digest) { stats.digests[size_t(cur.item)] = digest; };
     v.end = [&]() -> Status {
-        stats.digests[size_t(cur.item)] = cur.digest.value();
         ++stats.files;
         if (progress)
             progress->advanceFiles(1);
         cur = Current();
         return success();
     };
-    FW_TRY(visitGameFiles(game, order, v, token));
+    FW_TRY(visitGameFiles(game, order, v, token, threads));
     FW_TRY(writer.flush());
     if (!out.flush())
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), out.errorString());
+        return fileError(QStringLiteral("Could not write the image."), out);
     out.close();
     if (out.error() != QFileDevice::NoError)
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), out.errorString());
+        return fileError(QStringLiteral("Could not write the image."), out);
     stats.elapsedMs = timer.elapsed();
     return stats;
 }

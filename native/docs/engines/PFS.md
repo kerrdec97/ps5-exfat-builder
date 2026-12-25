@@ -536,7 +536,9 @@ part of the tests):
    RAM-mode image is exactly the disk-mode image minus its all-zero tail. The
    native builder always writes `ndblock × bs` bytes (Lazy's disk mode,
    `--no-ram`), which the golden tests use. The reader accepts short images
-   (missing tail reads as zeros, with a warning).
+   (missing tail reads as zeros, with a warning). An image that lacks bytes of
+   a file, and not only padding, was cut off: Verify fails it, a conversion
+   refuses it, and a plain extraction saves what is there and says so.
 2. **Per-file compression with one worker.** Lazy's `build_pfs` crashes
    (`UnboundLocalError: displayed_progress_units`) when it compresses with one
    worker or when exactly one file is eligible (reproduced with the vendored
@@ -568,9 +570,10 @@ part of the tests):
    folder is a junction to another drive is packed whole. A folder already
    packed through another symbolic link is packed once, and a link or
    junction that leads back into the folders above it is left out; a link
-   whose target is missing is skipped, as in Lazy. None of the three is
-   reported. (The zstd pack path follows links the same way and lists loops
-   and dead links as warnings, see `ZSTD_PACKS.md`.)
+   whose target is missing is skipped, as in Lazy. The build names them in one
+   warning. (The zstd pack path follows links the same way and lists loops
+   and dead links as warnings, see `ZSTD_PACKS.md`.) A Windows shortcut
+   (`.lnk`) is packed as the small file it is.
 9. **Exclusions and markers** (`pfs.excludes`, `pfs.keepEmptyFolders`) have no
    Lazy equivalent; with the default excludes a dump without stray images is
    packed exactly like Lazy would.

@@ -103,6 +103,10 @@ AmprToolRows amprToolRows(std::vector<AmprFile> files);
 // The job-log warning for the files a build's index leaves out because the
 // runtime cannot list them (AmprToolRows::skippedRuntime). Empty when none.
 QString amprLeftOutLogLine(const QStringList& leftOut);
+// The warning for an edited image that keeps its index although other files
+// changed: the runtime goes by the sizes and names the index lists. `changed`
+// are the paths the edit was given. Empty when none is needed.
+QString amprStaleIndexWarning(bool hasLibrary, bool hasIndex, const QStringList& changed);
 
 struct AmprLocalScan {
     std::vector<AmprFile> files;

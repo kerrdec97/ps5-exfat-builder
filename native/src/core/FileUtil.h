@@ -150,6 +150,9 @@ public:
     // this or of another copy of the app (one that shares the temporary
     // folder) works in it, so no sweep may take it.
     static bool isInUse(const QString& dir);
+    // True when the marker names a process that has ended: a crash or a power
+    // cut left the folder behind, and nobody needs it any more.
+    static bool isOrphaned(const QString& dir);
 
 private:
     QString m_path;
@@ -257,6 +260,19 @@ bool removeTreeNoFollow(const QString& dir);
 // True for symbolic links and NTFS junctions (mount points); false for other
 // reparse points such as cloud placeholders and for .lnk shortcuts.
 bool isJunctionOrSymlink(const QString& path);
+
+// A Windows shortcut (.lnk) as the file it is: QFileInfo describes what the
+// shortcut points at.
+struct ShortcutFile {
+    qint64 size = 0;
+    QDateTime modified;
+};
+Result<ShortcutFile> shortcutFile(const QString& path);
+
+// An error for a file that could not be written: `userMessage` and the
+// system's reason, or, when the drive is full, InsufficientSpace and what to
+// do about it (such a job is not tried again by itself).
+Error fileError(const QString& userMessage, const QFileDevice& file);
 
 // Flushes Qt's buffer and the operating system's cache of an open file to the
 // drive (FlushFileBuffers / fsync), so a verified image survives a power cut

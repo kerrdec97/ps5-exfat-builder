@@ -113,7 +113,15 @@ struct Walked {
     int excludedFiles = 0;
     int excludedFolders = 0;
     QStringList excludedSamples;
+    int leftOutLinks = 0; // links with nothing new behind them (see SourcePlan)
+    QStringList leftOutLinkSamples;
 
+    void noteLink(const QString& rel)
+    {
+        ++leftOutLinks;
+        if (leftOutLinkSamples.size() < 3)
+            leftOutLinkSamples << rel;
+    }
     void noteExcluded(const QString& rel)
     {
         if (excludedSamples.size() < 10)
@@ -138,13 +146,17 @@ struct Walker : Walked {
                          QStringLiteral("The folder %1 cannot be read. Check its permissions.")
                              .arg(QDir::toNativeSeparators(absDir)));
         const QString canonical = dirInfo.canonicalFilePath();
-        if (!canonical.isEmpty() && !visited.insert(canonical).second)
+        if (!canonical.isEmpty() && !visited.insert(canonical).second) {
+            noteLink(relDir);
             return success(); // symlink loop or second link to the same folder
+        }
         // A junction's canonical path is its own, so a junction that leads
         // back into the folders above it is recognised by the folder's identity.
         const QString identity = folderIdentity(absDir);
-        if (!identity.isEmpty() && !ancestors.insert(identity).second)
+        if (!identity.isEmpty() && !ancestors.insert(identity).second) {
+            noteLink(relDir);
             return success();
+        }
         struct Leave {
             std::set<QString>& set;
             const QString& id;
@@ -160,7 +172,10 @@ struct Walker : Walked {
                 return Error::cancelled();
             const QString name = fi.fileName();
             const QString rel = relDir.isEmpty() ? name : relDir + u'/' + name;
-            if (fi.isDir()) {
+            // A Windows shortcut (.lnk) is a file like any other; QFileInfo
+            // describes what it points at.
+            const bool shortcut = fi.isShortcut();
+            if (!shortcut && fi.isDir()) {
                 if (isExcluded(excludes, rel, name)) {
                     ++excludedFolders;
                     noteExcluded(rel + u'/');
@@ -168,7 +183,7 @@ struct Walker : Walked {
                 }
                 ++included;
                 FW_TRY(walk(fi.absoluteFilePath(), rel));
-            } else if (fi.isFile()) {
+            } else if (shortcut || fi.isFile()) {
                 if (isExcluded(excludes, rel, name)) {
                     ++excludedFiles;
                     noteExcluded(rel);
@@ -179,10 +194,17 @@ struct Walker : Walked {
                     nonAscii << rel;
                     continue;
                 }
+                if (shortcut) {
+                    FW_TRY_ASSIGN(const ShortcutFile own, shortcutFile(fi.absoluteFilePath()));
+                    files.push_back({rel, fi.absoluteFilePath(), own.size, own.modified.toSecsSinceEpoch()});
+                    continue;
+                }
                 files.push_back({rel, fi.absoluteFilePath(), fi.size(), fi.lastModified().toSecsSinceEpoch()});
+            } else if (!isExcluded(excludes, rel, name)) {
+                // Anything else (broken links, devices) is skipped, as os.scandir's
+                // is_file()/is_dir() do in Lazy_MkPFS.
+                noteLink(rel);
             }
-            // Anything else (broken links, devices) is skipped, as os.scandir's
-            // is_file()/is_dir() do in Lazy_MkPFS.
         }
         if (included == 0)
             emptyDirs << relDir;
@@ -296,6 +318,8 @@ Result<SourcePlan> finishPlan(const QString& root, const QString& shownRoot, Wal
     plan.excludedFiles = w.excludedFiles;
     plan.excludedFolders = w.excludedFolders;
     plan.excludedSamples = w.excludedSamples;
+    plan.leftOutLinks = w.leftOutLinks;
+    plan.leftOutLinkSamples = w.leftOutLinkSamples;
     plan.files.reserve(w.files.size() + size_t(w.emptyDirs.size()) + 1);
     for (const RawFile& r : w.files) {
         SourceFile f;

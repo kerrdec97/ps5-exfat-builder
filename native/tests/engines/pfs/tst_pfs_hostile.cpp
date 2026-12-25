@@ -732,8 +732,9 @@ private slots:
         FWTEST_COMPARE_ERROR(f, ErrorCode::CorruptData);
         o = Error(); // release the image before verifying the file again
         auto vr = verifyImage(crafted, VerifyExpectation{}, VerifyDepth::Structure, CancellationToken());
-        QVERIFY(!vr.ok());
-        FWTEST_COMPARE_ERROR(vr, ErrorCode::CorruptData);
+        QVERIFY2(vr.ok(), vr.ok() ? "" : qPrintable(vr.error().toLogString()));
+        QVERIFY(!vr->passed);
+        QVERIFY2(vr->problems.join(u' ').contains(QStringLiteral("cut off")), qPrintable(vr->problems.join(u' ')));
     }
 
 private:

@@ -14,6 +14,7 @@
 #include "engines/ampr/GamePack.h"
 #include "engines/ampr/Module.h"
 #include "engines/ampr/ZstdPack.h"
+#include "engines/exfat/ExfatReader.h"
 #include "engines/exfat/Module.h"
 #include "engines/fpkg/Module.h"
 #include "engines/fpkg/SourceStager.h"
@@ -321,17 +322,23 @@ private slots:
         auto built = m_env->run(QStringLiteral("image.exfat.build"), {{QStringLiteral("source"), src}, {QStringLiteral("output"), image}});
         QVERIFY2(built && built->state == JobState::Succeeded, qPrintable(describe(built)));
         QVERIFY(renameExfatEntry(image, QStringLiteral("ZQ"), QStringLiteral("..")));
-        {
-            auto files = integration::openGameFiles(image, {});
-            QVERIFY2(files.ok(), files.ok() ? "" : qPrintable(files.error().toLogString()));
-            QVERIFY2((*files)->find(QStringLiteral("../evil.bin")) >= 0, "the crafted name must reach the game's file list");
-        }
-
         const QString outDir = m_root.filePath(QStringLiteral("hostile-image/out"));
         QVERIFY(QDir().mkpath(outDir));
+        // The writer's own guard, without the jobs' check that comes before it.
+        {
+            auto tree = integration::openFileTree(image, {});
+            QVERIFY2(tree.ok(), tree.ok() ? "" : qPrintable(tree.error().toLogString()));
+            QVERIFY2((*tree)->find(QStringLiteral("../evil.bin")) >= 0, "the crafted name must reach the image's file list");
+            QVERIFY(!(*tree)->problems().isEmpty());
+            auto unpacked = ampr::unpackGame(integration::gameFilesOf(std::move(*tree)), outDir + QStringLiteral("/result"), {}, {}, nullptr,
+                                             Log(QStringLiteral("test")));
+            QVERIFY(!unpacked.ok());
+            QVERIFY2(unpacked.error().message.contains(QLatin1String("unsafe path")), qPrintable(unpacked.error().toLogString()));
+            QCOMPARE(listAll(outDir), QStringList());
+        }
         auto r = m_env->run(integration::kGameExtractJob, {{QStringLiteral("source"), image}, {QStringLiteral("output"), outDir + QStringLiteral("/result")}});
         QVERIFY2(r && r->state == JobState::Failed, qPrintable(describe(r)));
-        QVERIFY2(r->error->message.contains(QLatin1String("unsafe path")), qPrintable(r->error->toLogString()));
+        QVERIFY2(r->error->message.contains(QLatin1String("invalid name")), qPrintable(r->error->toLogString()));
         QCOMPARE(listAll(outDir), QStringList());
 
         auto stager = fpkg::sourceStagerFor(image);
@@ -340,7 +347,7 @@ private slots:
         QVERIFY(QDir().mkpath(dest));
         const Status staged = stager->stage(image, dest, {}, nullptr);
         QVERIFY(!staged.ok());
-        QVERIFY2(staged.error().message.contains(QLatin1String("unsafe path")), qPrintable(staged.error().toLogString()));
+        QVERIFY2(staged.error().message.contains(QLatin1String("invalid name")), qPrintable(staged.error().toLogString()));
         QCOMPARE(listAll(dest), QStringList());
     }
 
@@ -897,6 +904,65 @@ private slots:
         QCOMPARE(fileBytes(back + QStringLiteral(".part")), QByteArray("mine"));
         QVERIFY(!QFileInfo::exists(working));
         QVERIFY(!QFileInfo::exists(copying));
+    }
+
+    // Files whose entries are damaged are not in an image's list, and an image
+    // whose edit was interrupted is neither the old one nor the new: nothing is
+    // made of either, instead of a new image without the missing files.
+    void damagedAndHalfEditedImagesAreNoSource()
+    {
+        const QString dir = m_root.filePath(QStringLiteral("nosource"));
+        QVERIFY(QDir().mkpath(dir));
+        const QString good = dir + QStringLiteral("/good.exfat");
+        auto built = m_env->runDirect(QStringLiteral("image.exfat.build"), {{QStringLiteral("source"), m_game}, {QStringLiteral("output"), good}});
+        QVERIFY2(built.ok(), built.ok() ? "" : qPrintable(built.error().toLogString()));
+        const auto refusedEverywhere = [&](const QString& image, const QString& words) {
+            const std::vector<std::pair<QString, QJsonObject>> jobs = {
+                {integration::kGameExtractJob, {{QStringLiteral("source"), image}, {QStringLiteral("output"), dir + QStringLiteral("/out")}}},
+                {integration::kConvertJob, {{QStringLiteral("image"), image}, {QStringLiteral("format"), QStringLiteral("ffpkg")},
+                                            {QStringLiteral("output"), dir + QStringLiteral("/out.ffpkg")}}},
+            };
+            for (const auto& [kind, params] : jobs) {
+                auto r = m_env->runDirect(kind, params);
+                if (r.ok() || r.error().code != ErrorCode::CorruptData || !r.error().message.contains(words)) {
+                    qWarning() << kind << (r.ok() ? r->summary : r.error().toLogString());
+                    return false;
+                }
+            }
+            return listAll(dir).filter(QStringLiteral("out")).isEmpty();
+        };
+
+        const QString damaged = dir + QStringLiteral("/damaged.exfat");
+        QVERIFY(QFile::copy(good, damaged));
+        qint64 at = -1;
+        {
+            auto reader = exfat::ExfatReader::open(good);
+            QVERIFY(reader.ok());
+            auto tree = reader.value()->readTree(CancellationToken(), true);
+            QVERIFY(tree.ok());
+            const int i = tree->find(QStringLiteral("data/level1.bin"));
+            QVERIFY(i > 0);
+            at = tree->entries[size_t(i)].entryOffset;
+        }
+        {
+            QFile f(damaged);
+            QVERIFY(f.open(QIODevice::ReadWrite) && f.seek(at + 40) && f.write("\xFF\xFF\xFF\xFF", 4) == 4);
+        }
+        QVERIFY(refusedEverywhere(damaged, QStringLiteral("damaged")));
+
+        const QString half = dir + QStringLiteral("/half.exfat");
+        QVERIFY(QFile::copy(good, half));
+        QVERIFY(fwtest::writeTextFile(half + QStringLiteral(".edit-journal"), "a journal waiting to be applied"));
+        const QString words = QStringLiteral("was interrupted");
+        auto extracted = m_env->runDirect(integration::kGameExtractJob, {{QStringLiteral("source"), half}, {QStringLiteral("output"), dir + QStringLiteral("/out")}});
+        QVERIFY(!extracted.ok());
+        QVERIFY2(extracted.error().message.contains(words), qPrintable(extracted.error().toLogString()));
+        // As a file inside a container (the direct conversion), too.
+        auto boxed = m_env->runDirect(integration::kConvertJob, {{QStringLiteral("image"), half}, {QStringLiteral("format"), QStringLiteral("ffpfsc")},
+                                                                {QStringLiteral("output"), dir + QStringLiteral("/out.ffpfsc")}});
+        QVERIFY(!boxed.ok());
+        QVERIFY2(boxed.error().message.contains(words), qPrintable(boxed.error().toLogString()));
+        QVERIFY(listAll(dir).filter(QStringLiteral("out")).isEmpty());
     }
 
     // GitHub #97 for the jobs of this module: a cancel while finished work is

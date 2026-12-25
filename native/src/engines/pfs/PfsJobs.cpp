@@ -13,6 +13,7 @@
 #include "core/ArchiveSource.h"
 #include "core/ArchiveStream.h"
 
+#include "core/EditJournal.h"
 #include "core/FileUtil.h"
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
@@ -180,6 +181,8 @@ Status PfsBuildJob::validate(const SettingsValues& settings) const
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Choose where to save the PFS image."));
     if (QFileInfo(m_output).isDir())
         return Error(ErrorCode::InvalidArgument, QStringLiteral("The output must be a file name, not a folder."));
+    if (QFileInfo(m_source).isFile())
+        FW_TRY(requireNoInterruptedEdit(m_source)); // an image packed as a file, half edited
     if (archive::isZipSource(m_source)) { // #67: a zipped dump, unpacked in run()
         FW_TRY(archive::checkZipSource(m_source));
         if (QFileInfo::exists(m_output) && !m_params.value(QStringLiteral("replaceExisting")).toBool())
@@ -242,7 +245,8 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
         } else {
             const QString zip = m_source;
             ctx.log.info(archive::unpackFirstLogLine(zip, why));
-            FW_TRY_ASSIGN(m_source, archive::unpackZipSource(zip, ctx.tempDir, ctx.token, ctx.progress, freeSpaceMarginFrom(ctx.settings)));
+            FW_TRY_ASSIGN(m_source, archive::unpackZipSource(zip, ctx.tempDir, ctx.token, ctx.progress, freeSpaceMarginFrom(ctx.settings),
+                                                             general::filesAtOnce(ctx.settings, zip, ctx.tempDir)));
             ctx.log.info(QStringLiteral("Unpacked %1 to %2").arg(native(zip), native(m_source)));
             FW_TRY(validate(ctx.settings));
             // The unpack was a step of the first stage, which goes on (the stages
@@ -295,6 +299,16 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
         }
         FW_TRY_ASSIGN(in.plan, planFolder(root, planOptionsFrom(ctx.settings, now), ctx.token));
         const SourcePlan& p = in.plan;
+        if (p.leftOutLinks > 0) {
+            QString shown = p.leftOutLinkSamples.join(QStringLiteral(", "));
+            if (p.leftOutLinks > p.leftOutLinkSamples.size())
+                shown += QStringLiteral(", …");
+            outcomeWarnings << QStringLiteral("Links left out of the image (their target is missing, or is a folder that is in "
+                                              "the image already): %1 (%2).")
+                                   .arg(p.leftOutLinks)
+                                   .arg(shown);
+            ctx.log.warn(outcomeWarnings.back());
+        }
         ctx.log.info(QStringLiteral("Packing %1 files (%2) from %3").arg(formatCount(qint64(p.files.size())),
                                                                           formatBytes(p.totalBytes), native(m_source)));
         if (p.excludedFiles || p.excludedFolders)

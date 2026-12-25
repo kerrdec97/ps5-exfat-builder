@@ -106,7 +106,11 @@ damage (bad boot or backup boot region, up-case checksum, entry-set checksum,
 name hash, cluster range, FAT chain, cross-linked clusters, clusters in use
 but free in the bitmap). Full mode additionally compares every byte, several
 files at once (`performance.workerThreads`), in image order; a mismatch names
-the first differing byte. Lost clusters (allocated, unused) are a warning.
+the first differing byte. Lost clusters (allocated, unused) are a warning
+when the image is compared with its folder: a missing file is named there.
+Without a folder they fail the check, unless the volume is marked dirty: a
+folder whose list was wiped looks empty, and only the clusters of its files
+tell. A whole entry set behind the end of a folder's list is damage too.
 A cancel returns `Error::cancelled()` while nothing was found; a problem found
 before the cancel returns the partial, failed report (`VerifyReport::cancelled`,
 "Verification was cancelled after that, so there may be more."), so a job then

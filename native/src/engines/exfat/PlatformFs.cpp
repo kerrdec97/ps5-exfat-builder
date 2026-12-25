@@ -23,23 +23,6 @@ QString keepStagedFolder(const QString& stage, const QString& output)
     return renameWithoutCopying(stage, kept) ? kept : stage;
 }
 
-Error fileError(const QString& userMessage, const QFileDevice& file)
-{
-    bool full = file.error() == QFileDevice::ResourceError;
-#ifdef Q_OS_WIN
-    // Qt reports a failed WriteFile as a plain write error on Windows; the
-    // system's own text for "disk full" tells the two apart in any language.
-    if (!full && file.error() == QFileDevice::WriteError)
-        full = file.errorString() == qt_error_string(ERROR_DISK_FULL)
-               || file.errorString() == qt_error_string(ERROR_HANDLE_DISK_FULL);
-#endif
-    if (full)
-        return Error(ErrorCode::InsufficientSpace,
-                     QStringLiteral("The drive ran out of space. Free some space or choose another folder, then try again."),
-                     userMessage + QStringLiteral(" ") + file.errorString());
-    return Error(ErrorCode::IoError, userMessage, file.errorString());
-}
-
 Status syncFile(QFile& file, const QString& displayName)
 {
     // The flush here keeps the "drive ran out of space" wording; the device

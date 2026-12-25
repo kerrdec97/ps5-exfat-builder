@@ -93,12 +93,12 @@ std::vector<archive::Placement> archivePlacements(const SourceTree& tree, const 
 
 Result<ArchiveWriteStats> writeImageFromArchive(Ufs2Writer& writer, SourceTree& tree, const archive::GameListing& game,
                                                 const QString& path, qint64 bufferBytes, const CancellationToken& token,
-                                                ProgressReporter* progress)
+                                                ProgressReporter* progress, int threads)
 {
     ArchiveWriteStats stats;
     FW_TRY_ASSIGN(stats.metadata, writer.write(path, token, progress));
     FW_TRY_ASSIGN(stats.stream, archive::streamGameInto(game, archivePlacements(tree, writer, game), path, bufferBytes, token,
-                                                        progress));
+                                                        progress, threads));
     {
         QFile f(toLongPath(path));
         if (!f.open(QIODevice::ReadWrite))

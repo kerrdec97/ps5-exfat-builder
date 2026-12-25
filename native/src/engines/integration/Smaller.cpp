@@ -185,7 +185,7 @@ public:
         } else {
             if (QFileInfo(out).suffix().toLower() != target())
                 return Error(ErrorCode::InvalidArgument, QStringLiteral("The smaller image must end in .%1.").arg(target()));
-            if (QDir::cleanPath(out) == QDir::cleanPath(src.absoluteFilePath()))
+            if (isSameOrInside(out, src.absoluteFilePath())) // also in other letters, where the drive ignores case
                 return Error(ErrorCode::InvalidArgument, QStringLiteral("The smaller image cannot replace its source."));
             if (QFileInfo(out).isDir())
                 return Error(ErrorCode::InvalidArgument, QStringLiteral("The output must be a file name, not a folder."));
@@ -491,7 +491,7 @@ QString smallerDefaultOutput(const QString& source, const QString& outputDir, co
     const QFileInfo fi(source);
     const QString base = fi.isDir() ? fi.fileName() : fi.completeBaseName();
     QString out = QDir(dir).filePath(base + u'.' + to);
-    if (QDir::cleanPath(QFileInfo(out).absoluteFilePath()) == QDir::cleanPath(fi.absoluteFilePath()))
+    if (isSameOrInside(QFileInfo(out).absoluteFilePath(), fi.absoluteFilePath()))
         out = QDir(dir).filePath(QStringLiteral("%1 (smaller).%2").arg(base, to));
     return out;
 }

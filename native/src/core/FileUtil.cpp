@@ -5,6 +5,7 @@
 #include "core/PathSafety.h"
 #include "core/Paths.h"
 #include "core/Sha256.h"
+#include "core/SpaceShare.h"
 #include "core/Tr.h"
 
 #include <QCoreApplication>
@@ -659,22 +660,30 @@ bool TempDir::isOwnedFolder(const QString& dir)
     return marker.open(QIODevice::ReadOnly) && marker.read(sizeof(kOwnerMarkerMagic) - 1) == kOwnerMarkerMagic;
 }
 
-bool TempDir::isInUse(const QString& dir)
+namespace {
+// Whether the process the marker in `dir` names still runs; nothing when it
+// names none (a kept folder, or one of 5.0.2 and earlier).
+std::optional<bool> ownerRuns(const QString& dir)
 {
-    QFile marker(QDir(dir).filePath(ownerMarkerName()));
+    QFile marker(QDir(dir).filePath(TempDir::ownerMarkerName()));
     if (!marker.open(QIODevice::ReadOnly))
-        return false;
+        return std::nullopt;
     const QByteArray head = marker.read(512);
     marker.close();
     if (!head.startsWith(kOwnerMarkerMagic))
-        return false;
+        return std::nullopt;
     for (const QByteArray& line : head.split('\n'))
         if (line.startsWith("owner ")) {
             const QList<QByteArray> owner = line.mid(6).simplified().split(' ');
             return processStillRuns(owner.value(0).toLongLong(), owner.value(1).toLongLong());
         }
-    return false; // no owner: a kept folder, or one of 5.0.2 and earlier
+    return std::nullopt;
 }
+} // namespace
+
+bool TempDir::isInUse(const QString& dir) { return ownerRuns(dir).value_or(false); }
+
+bool TempDir::isOrphaned(const QString& dir) { return !ownerRuns(dir).value_or(true); }
 
 TempDir::~TempDir()
 {
@@ -745,11 +754,23 @@ Status ensureFreeSpaceOr(const QString& path, qint64 requiredBytes, qint64 margi
     const qint64 required = std::max<qint64>(0, requiredBytes), margin = std::max<qint64>(0, marginBytes);
     const qint64 need = required > std::numeric_limits<qint64>::max() - margin ? std::numeric_limits<qint64>::max()
                                                                                 : required + margin;
-    if (ds->available >= need)
-        return success();
     QString drive = QDir::toNativeSeparators(ds->rootPath);
     if (drive.endsWith(u'\\') && drive.size() > 1)
         drive.chop(1);
+    if (ds->available >= need) {
+        // Room there is, but part of it may be what another job is about to use.
+        QString other;
+        const qint64 others = SpaceShare::neededByOthers(ds->rootPath, ds->available, &other);
+        if (ds->available - others >= need) {
+            SpaceShare::claim(ds->rootPath, required, ds->available);
+            return success();
+        }
+        SpaceShare::noteBlocked(other);
+        return Error(ErrorCode::InsufficientSpace,
+                     QStringLiteral("Not enough space on %1 while \"%2\" is running: it still needs %3 there. Run this job after it.")
+                         .arg(drive, other, formatBytes(others)),
+                     QStringLiteral("need %1 bytes, available %2, needed by other jobs %3").arg(need).arg(ds->available).arg(others));
+    }
     return Error(ErrorCode::InsufficientSpace,
                  QStringLiteral("Not enough space on %1. Free %2 or %3.")
                      .arg(drive, formatBytes(need - ds->available), remedy),
@@ -1089,6 +1110,31 @@ bool removeTreeNoFollow(const QString& dir)
     // extraction keeps it): Windows refuses to remove it until it is cleared.
     QFile::setPermissions(dir, QFileInfo(dir).permissions() | QFileDevice::WriteOwner | QFileDevice::WriteUser);
     return QDir().rmdir(dir) && ok;
+}
+
+Result<ShortcutFile> shortcutFile(const QString& path)
+{
+    QFile f(toLongPath(path));
+    if (!f.open(QIODevice::ReadOnly))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not read %1.").arg(QDir::toNativeSeparators(path)), f.errorString());
+    return ShortcutFile{f.size(), f.fileTime(QFileDevice::FileModificationTime)};
+}
+
+Error fileError(const QString& userMessage, const QFileDevice& file)
+{
+    bool full = file.error() == QFileDevice::ResourceError;
+#ifdef Q_OS_WIN
+    // Qt reports a failed WriteFile as a plain write error on Windows; the
+    // system's own text for "disk full" tells the two apart in any language.
+    if (!full && file.error() == QFileDevice::WriteError)
+        full = file.errorString() == qt_error_string(ERROR_DISK_FULL)
+               || file.errorString() == qt_error_string(ERROR_HANDLE_DISK_FULL);
+#endif
+    if (full)
+        return Error(ErrorCode::InsufficientSpace,
+                     QStringLiteral("The drive ran out of space. Free some space or choose another folder, then try again."),
+                     userMessage + QStringLiteral(" ") + file.errorString());
+    return Error(ErrorCode::IoError, userMessage, file.errorString());
 }
 
 Status flushToDisk(QFile& file, const QString& displayName)

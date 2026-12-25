@@ -1,10 +1,12 @@
 #include "core/Zip.h"
 
+#include "core/ParallelWork.h"
 #include "core/PathSafety.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QtEndian>
 
 #include <zlib.h>
@@ -563,12 +565,23 @@ Status Reader::open(const QString& path)
         return corrupt(QStringLiteral("central directory out of range"));
     if (!f.seek(qint64(cdOffset)))
         return corrupt(QStringLiteral("central directory out of range"));
+    // Without ZIP64 records the count has 16 bits, and a writer that knows none
+    // of them leaves only the rest of a larger number there: the directory
+    // itself then tells how many entries there are.
+    const bool exact = hasZip64Locator;
     const QByteArray cd = f.read(qint64(cdSize));
     if (quint64(cd.size()) != cdSize)
         return corrupt(QStringLiteral("short central directory"));
     qsizetype pos = 0;
-    for (quint64 i = 0; i < count; ++i) {
-        if (pos + 46 > cd.size() || get32(cd.constData() + pos) != kCentralSig)
+    for (;;) {
+        const bool another = pos + 46 <= cd.size() && get32(cd.constData() + pos) == kCentralSig;
+        const quint64 done = m_entries.size();
+        if (exact ? done == count : !another && done % 65536 == count % 65536) {
+            if (another)
+                return corrupt(QStringLiteral("more entries than it says"));
+            break;
+        }
+        if (!another)
             return corrupt(QStringLiteral("bad central directory entry"));
         // As for 7z and RAR (ArchiveReader): far more than any game holds, and
         // what the entries cost in memory stays in bounds.
@@ -592,6 +605,10 @@ Status Reader::open(const QString& path)
         // on macOS they take the form the disk gives back (hostArchiveName).
         e.name = hostArchiveName(decodeName(rawName, flags & kFlagUtf8));
         e.encrypted = flags & kFlagEncrypted;
+        // "Made by" Unix or macOS: the file's mode is in the high half of the
+        // external attributes.
+        const int madeBy = get16(c + 4) >> 8;
+        e.link = (madeBy == 3 || madeBy == 19) && ((get32(c + 38) >> 16) & 0170000) == 0120000;
         // Some writers (Compress-Archive of Windows PowerShell 5, old .NET)
         // store '\' as the separator; everything here expects '/'.
         e.name.replace(u'\\', u'/');
@@ -891,7 +908,7 @@ Status Reader::verifyAll(const CancellationToken& token, ProgressReporter* progr
 }
 
 Status Reader::extractAll(const QString& destination, const CancellationToken& token, ProgressReporter* progress,
-                          bool overwrite, const QString& onlyUnder)
+                          bool overwrite, const QString& onlyUnder, int threads)
 {
     const auto wanted = [&](const Entry& e) {
         return onlyUnder.isEmpty() || e.name.startsWith(onlyUnder, Qt::CaseInsensitive);
@@ -936,6 +953,12 @@ Status Reader::extractAll(const QString& destination, const CancellationToken& t
     }
     QDir().mkpath(destination);
     const QDir dest(destination);
+    struct Item {
+        const Entry* entry;
+        QString rel, target;
+    };
+    std::vector<Item> files;
+    QSet<QString> folders, names;
     for (const Entry& e : m_entries) {
         if (!wanted(e) || extractionPath(spelled(e), rel) != NameCheck::Ok)
             continue; // not asked for, or the destination folder itself
@@ -946,7 +969,23 @@ Status Reader::extractAll(const QString& destination, const CancellationToken& t
             QDir().mkpath(target);
             continue;
         }
-        QDir().mkpath(QFileInfo(target).absolutePath());
+        if (e.link)
+            continue; // its data is only the path it points at
+        const QString parent = QFileInfo(target).absolutePath();
+        if (!folders.contains(parent)) {
+            folders.insert(parent);
+            QDir().mkpath(parent);
+        }
+        names.insert(hostNameKey(rel).toLower());
+        files.push_back({&e, rel, target});
+    }
+    // Two entries of one name are written one after the other: the second then
+    // finds the first (or replaces it, when files may be overwritten).
+    if (overwrite || names.size() != qsizetype(files.size()))
+        threads = 1;
+    return forEachParallel(files.size(), threads, token, [&](size_t k, int) -> Status {
+        const auto& [entry, rel, target] = files[k];
+        const Entry& e = *entry;
         const QString staged = stagingPath(target); // a long name may have no room for the part file's suffix
         PartFile part(staged);
         QFile out(toLongPath(part.partPath()));
@@ -961,9 +1000,8 @@ Status Reader::extractAll(const QString& destination, const CancellationToken& t
         // must stop the extraction, and `part` then removes the partial file.
         FW_TRY(finishWrittenFile(out, rel, e.modified));
         FW_TRY(part.commit(staged == target && overwrite));
-        FW_TRY(moveIntoPlace(staged, target, overwrite));
-    }
-    return success();
+        return moveIntoPlace(staged, target, overwrite);
+    });
 }
 
 } // namespace fw::zip

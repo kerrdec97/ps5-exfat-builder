@@ -638,6 +638,76 @@ private slots:
         QVERIFY(!QFileInfo::exists(PartFile::partPathFor(img)));
     }
 
+    // An image that cannot be read right now (another program holds it) says
+    // nothing about its journal, which is the only copy of what an interrupted
+    // edit replaced: it stays, and the edit is undone at the next try.
+    void aHeldImageKeepsItsJournal_data()
+    {
+        QTest::addColumn<bool>("partName");
+        QTest::newRow("journal") << false;
+        QTest::newRow("journal whose rename was lost") << true;
+    }
+    void aHeldImageKeepsItsJournal()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("Only Windows keeps other programs out of an open file.");
+#else
+        QFETCH(bool, partName);
+        const QString img = freshImage();
+        const QByteArray hash = fileHash(img);
+        const QString local = path(QStringLiteral("held.bin"));
+        QVERIFY(writeRandom(local, 2 * kMiB, 66));
+        EditOptions o = options();
+        o.testCrashAfterApply = true;
+        (void)editImage(img, {op(EditOp::Kind::Replace, QStringLiteral("data/large.bin"), local)}, o, CancellationToken());
+        QString journal = editJournalPath(img);
+        QVERIFY(QFileInfo::exists(journal));
+        QVERIFY(fileHash(img) != hash);
+        // The half-edited image is no source for another image.
+        FWTEST_COMPARE_ERROR(requireNoInterruptedEdit(img), ErrorCode::CorruptData);
+        if (partName) {
+            const QString part = PartFile::partPathFor(journal);
+            QVERIFY(QFile::rename(journal, part));
+            journal = part;
+        }
+        const HANDLE held = CreateFileW(reinterpret_cast<const wchar_t*>(QDir::toNativeSeparators(img).utf16()), GENERIC_READ, 0, nullptr,
+                                        OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        auto r = recoverInterruptedEdit(img);
+        CloseHandle(held);
+        QVERIFY(!r.ok());
+        QCOMPARE(r.error().code, ErrorCode::IoError);
+        QVERIFY2(!r.error().message.contains(QStringLiteral("Delete the journal")), qPrintable(r.error().message));
+        QVERIFY(QFileInfo::exists(journal));
+        r = recoverInterruptedEdit(img);
+        QVERIFY2(r.ok() && *r, qPrintable(r.ok() ? QString() : err(r.error())));
+        QCOMPARE(fileHash(img), hash);
+        QVERIFY(requireNoInterruptedEdit(img).ok());
+#endif
+    }
+
+    // The AMPR runtime goes by the index: an edit that changes other files and
+    // leaves the index as it is says so.
+    void aStaleAmprIndexIsReported()
+    {
+        const QString src = path(QStringLiteral("stale-src")), img = path(QStringLiteral("stale.exfat"));
+        QVERIFY(writeBytes(src + QStringLiteral("/eboot.bin"), "e"));
+        QVERIFY(writeBytes(src + QStringLiteral("/data.bin"), "data"));
+        QVERIFY(writeBytes(src + QStringLiteral("/fakelib/libSceAmpr.sprx"), "library"));
+        QVERIFY(writeBytes(src + QStringLiteral("/ampr_emu.index"), "index"));
+        auto plan = build(src, img);
+        QVERIFY(plan.ok());
+        const QString local = path(QStringLiteral("stale-new.bin"));
+        QVERIFY(writeBytes(local, "other data"));
+        auto r = editImage(img, {op(EditOp::Kind::Replace, QStringLiteral("data.bin"), local)}, options(), CancellationToken());
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : err(r.error())));
+        QVERIFY2(r->warnings.join(u'\n').contains(QStringLiteral("ampr_emu.index")), qPrintable(r->warnings.join(u'\n')));
+        r = editImage(img, {op(EditOp::Kind::Replace, QStringLiteral("data.bin"), local),
+                            op(EditOp::Kind::Replace, QStringLiteral("ampr_emu.index"), local)}, options(), CancellationToken());
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : err(r.error())));
+        QVERIFY2(!r->warnings.join(u'\n').contains(QStringLiteral("ampr_emu.index")), qPrintable(r->warnings.join(u'\n')));
+    }
+
     // Closing the app is no Cancel: an edit that was being verified is undone
     // (in place) or not swapped in (rebuilt), so the job can run again.
     void closingDuringVerificationUndoesTheEdit_data()

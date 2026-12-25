@@ -4,6 +4,7 @@
 // Info-ZIP unzip when available.
 
 #include "core/Zip.h"
+#include "core/ZipAhead.h"
 #include "core/ArchiveSource.h"
 #include "core/ProcessRunner.h"
 #include "support/TestSupport.h"
@@ -205,6 +206,128 @@ private slots:
         // Truncated archive: no end record.
         QVERIFY(fwtest::writeTextFile(z, bytes.left(bytes.size() / 2)));
         QVERIFY(!r.open(z).ok());
+    }
+
+    // The threads that unpack ahead give what EntryReader gives: the bytes,
+    // the checksums, and an entry's error only when that entry is read.
+    void entriesAhead()
+    {
+        const QString z = m_root.filePath(QStringLiteral("ahead.zip"));
+        std::vector<QByteArray> data;
+        {
+            zip::Writer w;
+            QVERIFY(w.open(z).ok());
+            for (int i = 0; i < 240; ++i) {
+                QByteArray d(i % 11 == 0 ? 0 : (i % 40 == 7 ? 3 * 1024 * 1024 + i : 1 + i * 97), Qt::Uninitialized);
+                for (qsizetype k = 0; k < d.size(); ++k)
+                    d[k] = char((k / 7 + i) * (k % 3 + 1));
+                QVERIFY(w.addData(QStringLiteral("game/f%1.bin").arg(i), d, i % 3 ? zip::Method::Deflate : zip::Method::Store).ok());
+                data.push_back(d);
+            }
+            QVERIFY(w.finish().ok());
+        }
+        zip::Reader r;
+        QVERIFY(r.open(z).ok());
+        const std::vector<zip::Entry> order = r.entries();
+        const auto readEntry = [](zip::EntriesAhead& a, size_t i, qint64 piece) -> Result<QByteArray> {
+            QByteArray all, buf(qsizetype(piece), Qt::Uninitialized);
+            for (;;) {
+                FW_TRY_ASSIGN(const qint64 n, a.read(i, buf.data(), piece));
+                if (n == 0)
+                    return all;
+                all.append(buf.constData(), qsizetype(n));
+            }
+        };
+        for (const int threads : {1, 2, 4}) {
+            // Little memory, so the threads wait for the reader too.
+            for (const qint64 memory : {qint64(1), qint64(64) << 20}) {
+                zip::EntriesAhead ahead(z, order, threads, memory);
+                for (size_t i = 0; i < order.size(); ++i) {
+                    if (i % 13 == 5)
+                        continue; // passed over
+                    if (i % 40 == 7 && i % 80 == 7) { // left before its end
+                        char some[100];
+                        auto n = ahead.read(i, some, 100);
+                        QVERIFY(n.ok() && *n > 0 && data[i].startsWith(QByteArray(some, qsizetype(*n))));
+                        continue;
+                    }
+                    auto got = readEntry(ahead, i, i % 2 ? 1000 : 1 << 20);
+                    QVERIFY2(got.ok(), got.ok() ? "" : qPrintable(got.error().toLogString()));
+                    QVERIFY(*got == data[i]);
+                    quint32 s1 = 1, s2 = 0; // Adler-32 as RFC 1950 gives it
+                    for (const char c : data[i]) {
+                        s1 = (s1 + quint8(c)) % 65521;
+                        s2 = (s2 + s1) % 65521;
+                    }
+                    QCOMPARE(ahead.adler32(), (s2 << 16) | s1);
+                    char extra;
+                    auto more = ahead.read(i, &extra, 1); // still at the end
+                    QVERIFY(more.ok() && *more == 0);
+                }
+                char c;
+                QVERIFY(!ahead.read(3, &c, 1).ok()); // it never goes back
+            }
+            zip::EntriesAhead unused(z, order, threads); // stops at once
+        }
+
+        // One damaged entry among the others.
+        QByteArray bytes = readFile(z);
+        const qsizetype name = bytes.indexOf("game/f60.bin"); // stored
+        QVERIFY(name > 0);
+        bytes[name + 12 + 200] = char(bytes[name + 12 + 200] ^ 1);
+        QVERIFY(fwtest::writeTextFile(z, bytes));
+        zip::EntriesAhead ahead(z, order, 4);
+        for (size_t i = 0; i < order.size(); ++i) {
+            auto got = readEntry(ahead, i, 4096);
+            if (i == 60) {
+                QVERIFY(!got.ok());
+                QCOMPARE(got.error().code, ErrorCode::CorruptData);
+                QVERIFY(got.error().message.contains(QLatin1String("f60.bin")));
+            } else {
+                QVERIFY(got.ok() && *got == data[i]);
+            }
+        }
+    }
+
+    void extractsSeveralFilesAtOnce()
+    {
+        const QString z = m_root.filePath(QStringLiteral("several.zip"));
+        QHash<QString, QByteArray> files;
+        {
+            zip::Writer w;
+            QVERIFY(w.open(z).ok());
+            for (int i = 0; i < 300; ++i) {
+                const QString name = QStringLiteral("d%1/e%2/f%3.bin").arg(i % 5).arg(i % 17).arg(i);
+                files.insert(name, QByteArray(i * 31, char('a' + i % 26)));
+                QVERIFY(w.addData(name, files[name]).ok());
+            }
+            QVERIFY(w.addDirectory(QStringLiteral("empty")).ok());
+            QVERIFY(w.finish().ok());
+        }
+        zip::Reader r;
+        QVERIFY(r.open(z).ok());
+        const QString out = m_root.filePath(QStringLiteral("several"));
+        auto st = r.extractAll(out, CancellationToken(), nullptr, false, {}, 6);
+        QVERIFY2(st.ok(), st.ok() ? "" : qPrintable(st.error().toLogString()));
+        QVERIFY(QFileInfo(out + QStringLiteral("/empty")).isDir());
+        for (auto it = files.cbegin(); it != files.cend(); ++it)
+            QCOMPARE(readFile(out + u'/' + it.key()), it.value());
+        // The files are there: extracting again without consent changes none.
+        QVERIFY(!r.extractAll(out, CancellationToken(), nullptr, false, {}, 6).ok());
+        QVERIFY(r.extractAll(out, CancellationToken(), nullptr, true, {}, 6).ok());
+
+        // A damaged entry: an error, and no file of that name or part of one.
+        QByteArray bytes = readFile(z);
+        const qsizetype name = bytes.indexOf("d4/e0/f204.bin");
+        QVERIFY(name > 0);
+        bytes[name + 14 + 3] = char(~bytes[name + 14 + 3]);
+        QVERIFY(fwtest::writeTextFile(z, bytes));
+        const QString broken = m_root.filePath(QStringLiteral("several-broken"));
+        st = r.extractAll(broken, CancellationToken(), nullptr, false, {}, 6);
+        QVERIFY(!st.ok());
+        QCOMPARE(st.error().code, ErrorCode::CorruptData);
+        QVERIFY(!QFileInfo::exists(broken + QStringLiteral("/d4/e0/f204.bin")));
+        QVERIFY(!QFileInfo::exists(PartFile::partPathFor(broken + QStringLiteral("/d4/e0/f204.bin"))));
     }
 
     void zipSlipIsRefusedBeforeWritingAnything()
@@ -463,6 +586,82 @@ private slots:
         bytes.replace(bytes.size() - 22 + 16, 4, QByteArray("\xFF\xFF\xFF\xFF"));
         QVERIFY(fwtest::writeTextFile(z, bytes));
         QVERIFY(!r.open(z).ok());
+    }
+
+    // A writer that knows no ZIP64 leaves only the rest of a larger count in the
+    // 16 bits there are: 65,537 entries say "1". Every one of them is read; with
+    // ZIP64 records, whose count is exact, entries beyond it are damage.
+    void moreEntriesThanA16BitCountCanSay()
+    {
+        const QString z = m_root.filePath(QStringLiteral("more.zip"));
+        {
+            zip::Writer w;
+            QVERIFY(w.open(z).ok());
+            for (int i = 0; i < 65537; ++i)
+                QVERIFY(w.addData(QStringLiteral("f%1").arg(i), QByteArray(), zip::Method::Store).ok());
+            QVERIFY(w.finish().ok());
+        }
+        const QByteArray whole = readFile(z);
+        const qsizetype eocd = whole.size() - 22, record = eocd - 20 - 56;
+        QVERIFY(whole.mid(record, 4) == QByteArray("PK\x06\x06"));
+        QByteArray classic = whole.mid(eocd);
+        classic.replace(8, 4, QByteArray("\x01\x00\x01\x00", 4)); // 65,537 modulo 65,536
+        classic.replace(12, 4, whole.mid(record + 40, 4));
+        classic.replace(16, 4, whole.mid(record + 48, 4));
+        QVERIFY(fwtest::writeTextFile(z, whole.left(record) + classic));
+        zip::Reader r;
+        const Status st = r.open(z);
+        QVERIFY2(st.ok(), st.ok() ? "" : qPrintable(st.error().toLogString()));
+        QCOMPARE(int(r.entries().size()), 65537);
+        QCOMPARE(r.entries().back().name, QStringLiteral("f65536"));
+
+        // A count that fits neither way is damage.
+        classic.replace(8, 4, QByteArray("\x05\x00\x05\x00", 4));
+        QVERIFY(fwtest::writeTextFile(z, whole.left(record) + classic));
+        QCOMPARE(r.open(z).error().code, ErrorCode::CorruptData);
+
+        QByteArray fewer = whole;
+        fewer.replace(record + 24, 16, QByteArray("\x05\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0", 16));
+        QVERIFY(fwtest::writeTextFile(z, fewer));
+        QCOMPARE(r.open(z).error().code, ErrorCode::CorruptData);
+    }
+
+    // A symbolic link in a ZIP from Linux or macOS (zip -y) holds the path it
+    // points at. It is left out and counted, as out of a 7z or RAR, and not
+    // written as a small text file with a game file's name.
+    void linksAreLeftOutAndCounted()
+    {
+        const QString z = m_root.filePath(QStringLiteral("links.zip"));
+        {
+            zip::Writer w;
+            QVERIFY(w.open(z).ok());
+            QVERIFY(w.addData(QStringLiteral("g/eboot.bin"), QByteArray(500, 'e'), zip::Method::Store).ok());
+            QVERIFY(w.addData(QStringLiteral("g/sce_sys/param.json"), "{}", zip::Method::Store).ok());
+            QVERIFY(w.addData(QStringLiteral("g/data/link.bin"), "../eboot.bin", zip::Method::Store).ok());
+            QVERIFY(w.finish().ok());
+        }
+        QByteArray bytes = readFile(z);
+        qsizetype at = -1; // the link's central entry
+        for (qsizetype p = bytes.indexOf("PK\x01\x02"); p >= 0; p = bytes.indexOf("PK\x01\x02", p + 1))
+            if (bytes.mid(p + 46, 15) == "g/data/link.bin")
+                at = p;
+        QVERIFY(at > 0);
+        bytes[at + 5] = 3; // made by Unix
+        bytes.replace(at + 38, 4, QByteArray("\x00\x00\xFF\xA1", 4)); // 0120777
+        QVERIFY(fwtest::writeTextFile(z, bytes));
+
+        auto g = archive::inspectArchive(z, CancellationToken());
+        QVERIFY2(g.ok(), g.ok() ? "" : qPrintable(g.error().toLogString()));
+        QCOMPARE(g->links, qint64(1));
+        QCOMPARE(g->files, qint64(2));
+        auto listed = archive::listArchiveGame(z, CancellationToken());
+        QVERIFY(listed.ok());
+        QCOMPARE(listed->links, qint64(1));
+        QCOMPARE(listed->files, qint64(2));
+        auto root = archive::unpackArchiveSource(z, m_root.filePath(QStringLiteral("links-out")), CancellationToken(), nullptr, 0, 3);
+        QVERIFY2(root.ok(), root.ok() ? "" : qPrintable(root.error().toLogString()));
+        QVERIFY(QFileInfo(*root + QStringLiteral("/eboot.bin")).isFile());
+        QVERIFY(!QFileInfo::exists(*root + QStringLiteral("/data/link.bin")));
     }
 
     // A central directory of 2,000,001 entries (46 bytes each, all pointing at

@@ -450,6 +450,16 @@ private slots:
         other.insert(QStringLiteral("format"), QStringLiteral("ffpfsc"));
         QVERIFY(refused(other, QStringLiteral("Use Convert")));
         QVERIFY(refused(params(src, src), QStringLiteral("cannot replace its source")));
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        // The same file, spelled in other letters: the drive tells no difference.
+        const QString shouted = QFileInfo(src).absolutePath() + u'/' + QFileInfo(src).completeBaseName().toUpper() + QStringLiteral(".exfat");
+        QVERIFY(shouted != src);
+        QJsonObject over = params(src, shouted);
+        over.insert(QStringLiteral("replaceExisting"), true);
+        QVERIFY(refused(over, QStringLiteral("cannot replace its source")));
+        const QString suggested = integration::smallerDefaultOutput(shouted.chopped(6) + QStringLiteral(".EXFAT"), {}, {});
+        QVERIFY2(suggested.contains(QStringLiteral("(smaller)")), qPrintable(suggested));
+#endif
         QVERIFY(fwtest::writeTextFile(path(QStringLiteral("x.zstd")), "zstd"));
         QVERIFY(refused(params(path(QStringLiteral("x.zstd")), out), QStringLiteral("zstd packs")));
         // An existing output is replaced only when that was asked for.

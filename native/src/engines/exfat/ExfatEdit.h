@@ -24,6 +24,7 @@
 //    edited contents no longer fit.
 
 #include "core/Cancellation.h"
+#include "core/EditJournal.h"
 #include "core/Log.h"
 #include "core/Progress.h"
 #include "core/Result.h"
@@ -95,8 +96,6 @@ struct EditResult {
 Result<EditResult> editImage(const QString& image, const std::vector<EditOp>& ops, const EditOptions& options,
                              const CancellationToken& token, ProgressReporter* progress = nullptr,
                              const Log* log = nullptr);
-
-QString editJournalPath(const QString& image);
 
 // Rolls back an in-place edit that was interrupted. Returns true when the
 // image was restored from its journal, false when there was nothing to undo.

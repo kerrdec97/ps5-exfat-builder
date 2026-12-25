@@ -16,6 +16,7 @@
 #include "core/FileReadAhead.h"
 #include "core/Result.h"
 #include "core/Zip.h"
+#include "core/ZipAhead.h"
 #include "engines/pfs/PfsLayout.h"
 #include "engines/pfs/PfsSource.h"
 
@@ -97,7 +98,8 @@ std::vector<FileReadAhead::Item> readAheadList(const SourcePlan& plan);
 class FolderImageSource final : public SeqSource {
 public:
     // `layout` must have every file placed; both objects must outlive this one.
-    // `readAhead`: threads that open the plan's files ahead of the reading.
+    // `readAhead`: threads that open the plan's files ahead of the reading, or
+    // unpack those of a ZIP.
     FolderImageSource(const FolderLayout& layout, const SourcePlan& plan, int readAhead = 1);
     qint64 size() const override { return m_size; }
     Result<qint64> read(char* dst, qint64 n) override;
@@ -115,8 +117,13 @@ private:
         QByteArray mem;   // metadata bytes (shorter than length: the rest is zero)
         int file = -1;    // plan file index (data, then zero padding)
     };
+    Result<std::unique_ptr<SeqSource>> openFile(size_t file);
+
     const SourcePlan& m_plan;
+    int m_threads = 1;
     std::unique_ptr<FileReadAhead> m_ahead; // the first pass only
+    std::unique_ptr<zip::EntriesAhead> m_zipAhead; // the files of a ZIP, this pass
+    std::vector<size_t> m_zipIndex;                // where each file of the plan is in it
     std::vector<Segment> m_segments;
     QByteArray m_header;
     qint64 m_size = 0;

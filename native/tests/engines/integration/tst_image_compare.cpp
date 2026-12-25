@@ -142,7 +142,13 @@ class TstImageCompare : public QObject {
         o.depth = depth;
         o.listLimit = limit;
         o.chunkBytes = 64 * 1024; // several chunks per file
-        return compareTrees(*ta, *tb, o, {});
+        auto one = compareTrees(*ta, *tb, o, {});
+        // Several files at once: the same report, word for word.
+        o.threads = 5;
+        auto many = compareTrees(*ta, *tb, o, {});
+        if (one.ok() != many.ok() || (one.ok() && one->toJson() != many->toJson()))
+            return Error(ErrorCode::Internal, QStringLiteral("The comparison depends on the number of threads."));
+        return many;
     }
 
 private slots:

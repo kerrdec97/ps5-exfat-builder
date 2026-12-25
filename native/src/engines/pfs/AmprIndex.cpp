@@ -272,6 +272,21 @@ QString amprLeftOutLogLine(const QStringList& leftOut)
         .arg(shown);
 }
 
+QString amprStaleIndexWarning(bool hasLibrary, bool hasIndex, const QStringList& changed)
+{
+    if (!hasLibrary || !hasIndex || changed.isEmpty())
+        return {};
+    for (QString path : changed) {
+        path.replace(u'\\', u'/');
+        while (path.startsWith(u'/'))
+            path.remove(0, 1);
+        if (path.compare(kAmprIndexName, Qt::CaseInsensitive) == 0)
+            return {}; // the edit brought an index of its own
+    }
+    return QStringLiteral("The image's ampr_emu.index still lists the files as they were before this edit. Update the AMPR "
+                          "runtime in the image (Image tools, Runtime…) to make a new one.");
+}
+
 AmprIndexDecision decideAmprIndex(AmprMode mode, const AmprIndexState& state, const std::function<QByteArray()>& fresh,
                                   const std::function<Result<QByteArray>()>& existing)
 {

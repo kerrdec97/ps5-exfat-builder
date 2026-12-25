@@ -19,7 +19,8 @@
 // digest, since there is no folder to compare it with.
 //
 // Memory: one write buffer of `bufferBytes` (plus what the decoder of the
-// archive's method needs, as when unpacking). Nothing is written anywhere but
+// archive's method needs, as when unpacking, and what waits unpacked from a
+// ZIP: zip::EntriesAhead). Nothing is written anywhere but
 // into the image.
 
 #include "core/ArchiveSource.h"
@@ -57,7 +58,9 @@ struct Placement {
 class ContentDigest {
 public:
     void add(const char* data, qint64 size);
-    quint64 value() const { return (quint64(m_crc) << 32) | m_adler; }
+    quint64 value() const { return of(m_crc, m_adler); }
+    // From the two sums, when they are known already.
+    static quint64 of(quint32 crc, quint32 adler) { return (quint64(crc) << 32) | adler; }
 
 private:
     quint32 m_crc = 0;
@@ -78,22 +81,29 @@ struct StreamStats {
 // delivered exactly once: begin(item), its bytes in order through data(), then
 // end(). The checks are streamGameInto()'s: checksums verified while decoded,
 // an entry larger or smaller than listed, missing, unlisted or listed twice
-// fails the pass (CorruptData); items not wanted are passed over.
+// fails the pass (CorruptData); items not wanted are passed over. `digest`,
+// if set, gets the ContentDigest of each file's bytes, just before end().
+// `threads`: how many files of a ZIP are unpacked at the same time (they are
+// still delivered one by one); 1 when the archive is on a hard disk
+// (general::readersAtOnce()). A 7z or RAR has one stream.
 struct GameFileVisitor {
     std::function<Status(int item)> begin;
     std::function<Status(const char* data, qint64 size)> data;
     std::function<Status()> end;
+    std::function<void(quint64 digest)> digest = {};
 };
 Status visitGameFiles(const GameListing& game, const std::vector<int>& wanted, const GameFileVisitor& visitor,
-                      const CancellationToken& token);
+                      const CancellationToken& token, int threads = 1);
 
 // Writes the game's files into `image`, an existing file that already has its
 // full length (the builder's metadata pass made it). Placements are indexed
 // like game.items. Runs of zeros of 1 MiB or more are left as they are (the
 // image is new, so they read back as zeros). Progress: bytes and files
-// written. The image is flushed, not synced to the device.
+// written. The image is flushed, not synced to the device. `threads` as for
+// visitGameFiles().
 Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Placement>& placements, const QString& image,
-                                   qint64 bufferBytes, const CancellationToken& token, ProgressReporter* progress = nullptr);
+                                   qint64 bufferBytes, const CancellationToken& token, ProgressReporter* progress = nullptr,
+                                   int threads = 1);
 
 // What a build log says about a streamed archive: "Building straight from
 // Game.7z (one pass, nothing is unpacked to disk)".

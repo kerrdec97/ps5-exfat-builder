@@ -545,6 +545,7 @@ public:
 
         CompareOptions opt;
         opt.depth = dep;
+        opt.threads = general::readersAtOnce(ctx.settings, {a(), b()});
         FW_TRY_ASSIGN(CompareReport rep, compareTrees(*treeA, *treeB, opt, ctx.token, ctx.progress, 2));
 
         JobOutcome out;

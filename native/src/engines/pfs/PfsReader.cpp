@@ -259,6 +259,14 @@ void PfsImage::setDecodeThreads(int threads, int readers)
     m_pool = threads > 1 ? std::make_shared<PfscDecodePool>(threads, readers) : nullptr;
 }
 
+QString PfsImage::cutOffProblem() const
+{
+    if (m_cutOff == 0)
+        return {};
+    return QStringLiteral("The image is cut off: %1 is missing at its end, with the data of %2.")
+        .arg(formatBytes(m_missingTail), m_cutOff == 1 ? QStringLiteral("1 file") : QStringLiteral("%1 files").arg(m_cutOff));
+}
+
 const PfsEntry* PfsImage::findFile(const QByteArray& path) const
 {
     auto it = m_fileIndex.find(path);
@@ -423,6 +431,11 @@ Status PfsImage::parse()
                             .arg(start)
                             .arg(end)
                             .arg(H.ndblock));
+            // An image written in Lazy_MkPFS's memory mode ends with its last
+            // stored byte: only padding is missing then. Bytes of a file that
+            // are missing were cut off.
+            if (start * bs + ino.storedSize() > fsize)
+                ++m_cutOff;
             ranges.push_back({start, end, ino.number});
         }
         std::sort(ranges.begin(), ranges.end(), [](const Range& a, const Range& b) {

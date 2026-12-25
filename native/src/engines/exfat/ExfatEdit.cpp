@@ -3,6 +3,7 @@
 #include "core/FileUtil.h"
 #include "engines/exfat/ExfatReader.h"
 #include "engines/exfat/PlatformFs.h"
+#include "engines/pfs/AmprIndex.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -92,11 +93,6 @@ QString EditResult::summary() const
     return parts.join(QStringLiteral(", ")) + QStringLiteral(" (") + how + u')';
 }
 
-QString editJournalPath(const QString& image)
-{
-    return image + QStringLiteral(".edit-journal");
-}
-
 // ---- undo journal ---------------------------------------------------------------------
 //
 // "FWEXJNL1", u64 image size, u32 volume serial, u32 record count, records
@@ -126,15 +122,20 @@ quint64 fnv(quint64 h, const char* p, qint64 n)
     return h;
 }
 constexpr quint64 kFnvBasis = 14695981039346656037ULL;
-constexpr int kJournalHeader = 24;
+constexpr int kJournalHeader = kEditJournalHead;
 
 // VolumeSerialNumber of the image's main boot sector.
-quint32 imageSerial(QFile& f)
+bool imageSerial(QFile& f, quint32& serial)
 {
     uchar b[4] = {};
+    if (f.size() < 104) { // no volume at all: not this journal's image
+        serial = 0;
+        return true;
+    }
     if (!f.seek(100) || f.read(reinterpret_cast<char*>(b), 4) != 4)
-        return 0;
-    return get32(b);
+        return false;
+    serial = get32(b);
+    return true;
 }
 
 Status readExact(QFile& f, char* p, qint64 n, const QString& what)
@@ -142,7 +143,9 @@ Status readExact(QFile& f, char* p, qint64 n, const QString& what)
     qint64 got = 0;
     while (got < n) {
         const qint64 r = f.read(p + got, n - got);
-        if (r <= 0)
+        if (r == 0) // the file ends here: written only in part
+            return Error(ErrorCode::CorruptData, QStringLiteral("Could not read %1.").arg(what), QStringLiteral("it ends early"));
+        if (r < 0)
             return Error(ErrorCode::IoError, QStringLiteral("Could not read %1.").arg(what), f.errorString());
         got += r;
     }
@@ -159,20 +162,6 @@ Status writeExact(QFile& f, const char* p, qint64 n, const QString& what)
         done += w;
     }
     return success();
-}
-
-// A journal whose edit was verified but which could not be deleted or emptied
-// then is disowned by this file next to it (see retireJournal).
-QString journalDoneMarker(const QString& journal)
-{
-    return journal + QStringLiteral(".done");
-}
-
-// Where a journal may be while it is written: its PartFile working name, and
-// "<journal>.part", where versions up to 5.0.2 wrote it.
-QStringList partJournalsOf(const QString& journal)
-{
-    return {PartFile::partPathFor(journal), journal + QStringLiteral(".part")};
 }
 
 // Copies everything the edit will overwrite. Nothing in the image has changed
@@ -193,7 +182,7 @@ Status writeJournal(const QString& image, const QString& journal, const std::vec
     // Recovery reads the journal's working file, and an older version's
     // "<journal>.part": one still there (it could not be removed when the
     // edit started) is not this edit's to replace or to leave beside it.
-    for (const QString& left : partJournalsOf(journal))
+    for (const QString& left : partEditJournals(journal))
         if (QFileInfo::exists(left))
             return Error(ErrorCode::IoError,
                          QStringLiteral("Could not remove %1, left by an earlier edit. Close any program using it, then try again.")
@@ -205,7 +194,10 @@ Status writeJournal(const QString& image, const QString& journal, const std::vec
     uchar head[kJournalHeader];
     std::memcpy(head, kJournalMagic, 8);
     put64(head + 8, quint64(in.size()));
-    put32(head + 16, imageSerial(in));
+    quint32 serial = 0;
+    if (!imageSerial(in, serial))
+        return Error(ErrorCode::IoError, QStringLiteral("Could not read the image."), in.errorString());
+    put32(head + 16, serial);
     put32(head + 20, quint32(pieces.size()));
     FW_TRY(writeExact(out, reinterpret_cast<const char*>(head), kJournalHeader, what));
     quint64 sum = kFnvBasis;
@@ -260,30 +252,9 @@ bool retireJournal(const QString& journal, const QByteArray& identity)
                 return true;
         }
     }
-    QFile marker(toLongPath(journalDoneMarker(journal)));
+    QFile marker(toLongPath(editJournalDoneMarker(journal)));
     return !identity.isEmpty() && marker.open(QIODevice::WriteOnly | QIODevice::Truncate)
            && marker.write(identity) == identity.size() && marker.flush();
-}
-
-// True for a journal that retireJournal() emptied or disowned.
-bool journalIsRetired(const QString& journal)
-{
-    QFile j(toLongPath(journal));
-    if (!j.open(QIODevice::ReadOnly))
-        return false;
-    if (j.size() == 0)
-        return true;
-    QFile marker(toLongPath(journalDoneMarker(journal)));
-    if (!marker.open(QIODevice::ReadOnly))
-        return false;
-    const QByteArray identity = marker.read(kJournalHeader + 8 + 1);
-    if (identity.size() != kJournalHeader + 8 || j.size() < identity.size())
-        return false;
-    QByteArray own = j.read(kJournalHeader);
-    if (!j.seek(j.size() - 8))
-        return false;
-    own += j.read(8);
-    return own == identity;
 }
 
 // `writingBack` (optional) becomes true once the journal has been checked and
@@ -303,8 +274,17 @@ Status rollbackJournal(const QString& image, const QString& journal, bool* writi
     const quint32 serial = get32(head + 16);
     const quint32 count = get32(head + 20);
     {
+        // An image another program holds says nothing about its journal,
+        // which stays: it is the only copy of what the edit replaced.
         QFile probe(toLongPath(image));
-        if (!probe.open(QIODevice::ReadOnly) || probe.size() != imageSize || imageSerial(probe) != serial)
+        quint32 found = 0;
+        if (!probe.open(QIODevice::ReadOnly) || !imageSerial(probe, found))
+            return Error(ErrorCode::IoError,
+                         QStringLiteral("An edit of %1 was interrupted, and the image cannot be read to undo it. Close the "
+                                        "program that uses it, then try again.")
+                             .arg(QDir::toNativeSeparators(image)),
+                         probe.errorString());
+        if (probe.size() != imageSize || found != serial)
             return Error(ErrorCode::CorruptData,
                          QStringLiteral("The undo journal %1 does not belong to this image (the image was replaced "
                                         "since). Delete the journal; the image itself is not affected.")
@@ -937,7 +917,7 @@ Result<EditResult> editInPlace(const QString& image, ExfatReader& reader, const 
                      QStringLiteral("Could not remove the old undo journal %1. Close any program using it, then try again.")
                          .arg(QDir::toNativeSeparators(journal)));
     // A marker of an earlier journal must not disown the one written now.
-    if (const QString marker = journalDoneMarker(journal); QFileInfo::exists(marker) && !QFile::remove(marker))
+    if (const QString marker = editJournalDoneMarker(journal); QFileInfo::exists(marker) && !QFile::remove(marker))
         return Error(ErrorCode::IoError,
                      QStringLiteral("Could not remove %1, left by an earlier edit. Delete it, then try again.")
                          .arg(QDir::toNativeSeparators(marker)));
@@ -1181,7 +1161,7 @@ Result<EditResult> editRebuild(const QString& image, std::unique_ptr<ExfatReader
 Result<bool> recoverInterruptedEdit(const QString& image, const Log* log)
 {
     const QString journal = editJournalPath(image);
-    const QStringList partJournals = partJournalsOf(journal);
+    const QStringList partJournals = partEditJournals(journal);
     for (const QString& partJournal : partJournals) {
         if (!QFileInfo::exists(partJournal))
             continue;
@@ -1203,17 +1183,19 @@ Result<bool> recoverInterruptedEdit(const QString& image, const Log* log)
                                   .arg(QDir::toNativeSeparators(image), QDir::toNativeSeparators(partJournal)));
                 return true;
             }
-            if (writingBack)
+            // What could not be read now (a file another program holds) may be a
+            // complete journal: only one that is known to be useless goes.
+            if (writingBack || st.error().code != ErrorCode::CorruptData)
                 return st.error();
         }
         QFile::remove(partJournal);
     }
-    const QString marker = journalDoneMarker(journal);
+    const QString marker = editJournalDoneMarker(journal);
     if (!QFileInfo::exists(journal)) {
         QFile::remove(marker); // nothing left to disown
         return false;
     }
-    if (journalIsRetired(journal)) {
+    if (editJournalIsRetired(journal)) {
         // Left by an edit that was verified: it only needs removing. The
         // marker goes last, so a journal that is still held stays disowned.
         if (QFile::remove(journal)) {
@@ -1274,6 +1256,16 @@ Result<EditResult> editImage(const QString& image, const std::vector<EditOp>& op
         res.newVolumeBytes = res.oldVolumeBytes;
         res.verification.full = o.verify.full;
         return res; // nothing changes (e.g. mkdir of an existing folder)
+    }
+    {
+        const auto has = [&](const QStringList& path) { return m.find(path) >= 0; };
+        QStringList changed;
+        for (const EditOp& op : ops)
+            changed << op.imagePath;
+        const QString stale = pfs::amprStaleIndexWarning(has({QStringLiteral("fakelib"), QStringLiteral("libSceAmpr.sprx")}),
+                                                         has({QStringLiteral("ampr_emu.index")}), changed);
+        if (!stale.isEmpty())
+            res.warnings << stale;
     }
     if (inPlace)
         return editInPlace(image, *reader, tree, m, d, o, token, progress, log, res);

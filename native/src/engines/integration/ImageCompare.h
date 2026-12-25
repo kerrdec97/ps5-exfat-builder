@@ -37,6 +37,7 @@ struct CompareOptions {
     CompareDepth depth = CompareDepth::Full;
     int listLimit = 500;           // entries kept per list; the counts stay exact
     qint64 chunkBytes = 1 << 20;   // full depth: bytes read per side per step
+    int threads = 1;               // full depth: files compared at the same time (trees that have another())
 };
 
 struct SizeDifference {

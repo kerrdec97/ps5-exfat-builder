@@ -397,7 +397,9 @@ private slots:
 
         // Unpack: plain files again, no pack files, a fresh ampr_emu.index.
         const QString un = m_tmp.filePath(QStringLiteral("unpacked/PPSA01234"));
-        auto u = unpackGame(*packed, un, {}, {}, nullptr, Log(QStringLiteral("test")));
+        UnpackOptions several;
+        several.threads = 4;
+        auto u = unpackGame(*packed, un, several, {}, nullptr, Log(QStringLiteral("test")));
         QVERIFY2(u.ok(), u.ok() ? "" : qPrintable(u.error().toLogString()));
         QCOMPARE(u->kind, PackKind::Zstd);
         QCOMPARE(u->unpackedFiles, qint64(2));
@@ -582,7 +584,9 @@ private slots:
         auto packed = openFolderGame(out, {});
         QVERIFY(packed.ok());
         const QString un = m_tmp.filePath(QStringLiteral("cjk-unpacked/PPSA06666"));
-        auto u = unpackGame(*packed, un, {}, {}, nullptr, Log(QStringLiteral("test")));
+        UnpackOptions several;
+        several.threads = 4;
+        auto u = unpackGame(*packed, un, several, {}, nullptr, Log(QStringLiteral("test")));
         QVERIFY2(u.ok(), u.ok() ? "" : qPrintable(u.error().toLogString()));
         QVERIFY(u->amprIndexWritten);
         QCOMPARE(bytesOf(un + u'/' + name), content); // the file itself is unpacked

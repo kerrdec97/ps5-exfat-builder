@@ -934,6 +934,59 @@ private slots:
         QCOMPARE(r->summary, QStringLiteral("The image is damaged."));
     }
 
+    // A folder whose list was wiped looks empty: nothing in the list itself
+    // says that files are missing. The clusters of its files do, and so do the
+    // entries that follow a wiped one.
+    void standaloneCheckFindsAWipedFolder()
+    {
+        const QString src = makeGame(QStringLiteral("wiped"), 5);
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(writeRandom(src + QStringLiteral("/data/deep/part%1.bin").arg(i), 90 * 1024 + i, 70 + i));
+        const QString img = path(QStringLiteral("wiped.exfat"));
+        QVERIFY(m_env.run(kJobBuild, buildParams(src, img)).ok());
+        qint64 list = -1, firstEntry = -1;
+        {
+            auto reader = ExfatReader::open(img);
+            QVERIFY(reader.ok());
+            auto tree = reader.value()->readTree(CancellationToken(), true);
+            QVERIFY(tree.ok());
+            QCOMPARE(tree->lostClusters, qint64(0));
+            const int dir = tree->find(QStringLiteral("data/deep")), file = tree->find(QStringLiteral("data/deep/part0.bin"));
+            QVERIFY(dir > 0 && file > 0);
+            list = reader.value()->geometry().clusterOffset(tree->entries[size_t(dir)].firstCluster);
+            firstEntry = tree->entries[size_t(file)].entryOffset;
+            QCOMPARE(firstEntry, list);
+        }
+        const auto damage = [&](const QString& name, qint64 bytes) {
+            const QString bad = path(name);
+            QFile::remove(bad);
+            if (!QFile::copy(img, bad))
+                return QString();
+            QFile f(bad);
+            if (!f.open(QIODevice::ReadWrite) || !f.seek(list) || f.write(QByteArray(bytes, '\0')) != bytes)
+                return QString();
+            return bad;
+        };
+        // The whole list: only the clusters of its files are left.
+        const QString all = damage(QStringLiteral("wiped-all.exfat"), 64 * 1024);
+        QVERIFY(!all.isEmpty());
+        auto r = m_env.run(kJobVerify, {{QStringLiteral("image"), all}});
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : err(r.error())));
+        QCOMPARE(r->verification, Verification::Failed);
+        QVERIFY2(r->verificationDetail.contains(QStringLiteral("belong to no file")), qPrintable(r->verificationDetail));
+
+        // Only its beginning: whole entries follow the end of the list. Such an
+        // image is not extracted either: files would be missing.
+        const QString some = damage(QStringLiteral("wiped-some.exfat"), 32);
+        QVERIFY(!some.isEmpty());
+        r = m_env.run(kJobVerify, {{QStringLiteral("image"), some}});
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : err(r.error())));
+        QCOMPARE(r->verification, Verification::Failed);
+        QVERIFY2(r->verificationDetail.contains(QStringLiteral("is cut off")), qPrintable(r->verificationDetail));
+        FWTEST_COMPARE_ERROR(m_env.run(kJobExtract, {{QStringLiteral("image"), some}, {QStringLiteral("output"), path(QStringLiteral("wiped-out"))}}),
+                             ErrorCode::CorruptData);
+    }
+
     // The extraction marker is compared the way the destination drive
     // compares names: an entry with that name in another case is refused too.
     void extractRefusesTheMarkerNameInAnyCase()

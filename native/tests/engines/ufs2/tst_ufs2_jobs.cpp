@@ -440,6 +440,26 @@ private slots:
         QVERIFY(!QFileInfo::exists(theirs));
     }
 
+    // The AMPR runtime goes by the index: an edit that changes other files and
+    // leaves the index as it is says so.
+    void aStaleAmprIndexIsReported()
+    {
+        const QString src = freshGame("stale-src", 1024 * 1024);
+        const QString img = m_tmp.filePath("stale.ffpkg");
+        QVERIFY(QDir(src).mkpath("fakelib"));
+        for (const char* name : {"/fakelib/libSceAmpr.sprx", "/ampr_emu.index", "/note.txt"}) {
+            QFile f(src + QLatin1String(name));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write("bytes") == 5);
+        }
+        QVERIFY(runJob(ufs2::kinds::kBuild, buildParams(src, img)).ok());
+        auto o = runJob(ufs2::kinds::kEdit, QJsonObject{{"image", img}, {"operations", QJsonArray{QJsonObject{{"op", "delete"}, {"path", "/note.txt"}}}}});
+        QVERIFY2(o.ok(), o.ok() ? "" : qPrintable(o.error().toLogString()));
+        QVERIFY2(o->warnings.join('\n').contains("still lists the files"), qPrintable(o->warnings.join('\n')));
+        o = runJob(ufs2::kinds::kEdit, QJsonObject{{"image", img}, {"operations", QJsonArray{QJsonObject{{"op", "delete"}, {"path", "/ampr_emu.index"}}}}});
+        QVERIFY2(o.ok(), o.ok() ? "" : qPrintable(o.error().toLogString()));
+        QVERIFY2(!o->warnings.join('\n').contains("still lists the files"), qPrintable(o->warnings.join('\n')));
+    }
+
     // An edit whose verification is cancelled is applied: the names and sizes
     // of the edited tree are still checked (what runs with verification
     // turned off), the contents are not, and the outcome says so.

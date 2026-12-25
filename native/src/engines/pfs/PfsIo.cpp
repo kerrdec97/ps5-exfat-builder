@@ -90,26 +90,48 @@ std::unique_ptr<SeqSource> openPlanFile(const SourceFile& f)
 
 namespace {
 
-// One file of a zipped dump, read out of the ZIP as it is needed.
+// The ZIP entry of one file of a zipped dump.
+Result<const zip::Entry*> zipEntryOf(const ArchiveFiles& files, const SourceFile& f)
+{
+    const archive::GameListing& g = files.game;
+    const QString name = QFileInfo(g.archive).fileName();
+    if (!g.zip)
+        return Error(ErrorCode::Internal, QStringLiteral("%1 cannot be read file by file.").arg(name));
+    if (f.archiveItem < 0 || size_t(f.archiveItem) >= g.items.size())
+        return Error(ErrorCode::Internal, QStringLiteral("The plan of %1 is inconsistent.").arg(name));
+    const archive::GameItem& it = g.items[size_t(f.archiveItem)];
+    if (it.source < 0 || size_t(it.source) >= files.zipEntries.size() || files.zipEntries[size_t(it.source)].name != it.entry
+        || qint64(files.zipEntries[size_t(it.source)].uncompressedSize) != f.size)
+        return Error(ErrorCode::CorruptData, QStringLiteral("%1 changed while the image was being built.").arg(name));
+    return &files.zipEntries[size_t(it.source)];
+}
+
+// One file of a zipped dump, read out of the ZIP as it is needed, or from
+// `ahead`, where it is entry `index`.
 class ZipEntrySeqSource final : public SeqSource {
 public:
-    ZipEntrySeqSource(std::shared_ptr<const ArchiveFiles> files, const SourceFile& f) : m_files(std::move(files)), m_file(f) {}
+    ZipEntrySeqSource(std::shared_ptr<const ArchiveFiles> files, const SourceFile& f, zip::EntriesAhead* ahead = nullptr,
+                      size_t index = 0)
+        : m_files(std::move(files)), m_file(f), m_ahead(ahead), m_index(index)
+    {
+    }
     qint64 size() const override { return m_file.size; }
     QString describe() const override { return QString::fromLatin1(m_file.relPath); }
     Status rewind() override
     {
         m_reader.reset();
+        m_ahead = nullptr; // it only goes forward
         m_pos = 0;
         return success();
     }
     Result<qint64> read(char* dst, qint64 n) override
     {
-        if (!m_reader)
+        if (!m_reader && !m_ahead)
             FW_TRY(open());
         const qint64 want = std::min(n, m_file.size - m_pos);
         qint64 got = 0;
         while (got < want) {
-            FW_TRY_ASSIGN(const qint64 r, m_reader->read(dst + got, want - got));
+            FW_TRY_ASSIGN(const qint64 r, readEntry(dst + got, want - got));
             if (r == 0)
                 return Error(ErrorCode::CorruptData, QStringLiteral("%1 is shorter in the archive than its list says.").arg(describe()));
             got += r;
@@ -118,7 +140,7 @@ public:
         if (m_pos == m_file.size && got > 0) {
             // Read to the end: the reader has checked the CRC-32; a byte more is an error too.
             char extra;
-            FW_TRY_ASSIGN(const qint64 more, m_reader->read(&extra, 1));
+            FW_TRY_ASSIGN(const qint64 more, readEntry(&extra, 1));
             if (more != 0)
                 return Error(ErrorCode::CorruptData, QStringLiteral("%1 is larger than the archive says.").arg(describe()));
         }
@@ -128,23 +150,16 @@ public:
 private:
     Status open()
     {
-        const archive::GameListing& g = m_files->game;
-        const QString name = QFileInfo(g.archive).fileName();
-        if (!g.zip)
-            return Error(ErrorCode::Internal, QStringLiteral("%1 cannot be read file by file.").arg(name));
-        const int item = m_file.archiveItem;
-        if (item < 0 || size_t(item) >= g.items.size())
-            return Error(ErrorCode::Internal, QStringLiteral("The plan of %1 is inconsistent.").arg(name));
-        const archive::GameItem& it = g.items[size_t(item)];
-        if (it.source < 0 || size_t(it.source) >= m_files->zipEntries.size() || m_files->zipEntries[size_t(it.source)].name != it.entry
-            || qint64(m_files->zipEntries[size_t(it.source)].uncompressedSize) != m_file.size)
-            return Error(ErrorCode::CorruptData, QStringLiteral("%1 changed while the image was being built.").arg(name));
+        FW_TRY_ASSIGN(const zip::Entry* entry, zipEntryOf(*m_files, m_file));
         m_reader = std::make_unique<zip::EntryReader>();
-        return m_reader->open(g.archive, m_files->zipEntries[size_t(it.source)]);
+        return m_reader->open(m_files->game.archive, *entry);
     }
+    Result<qint64> readEntry(char* dst, qint64 max) { return m_ahead ? m_ahead->read(m_index, dst, max) : m_reader->read(dst, max); }
 
     std::shared_ptr<const ArchiveFiles> m_files;
     const SourceFile& m_file;
+    zip::EntriesAhead* m_ahead;
+    size_t m_index;
     std::unique_ptr<zip::EntryReader> m_reader;
     qint64 m_pos = 0;
 };
@@ -171,6 +186,7 @@ std::vector<FileReadAhead::Item> readAheadList(const SourcePlan& plan)
 
 FolderImageSource::FolderImageSource(const FolderLayout& L, const SourcePlan& plan, int readAhead)
     : m_plan(plan)
+    , m_threads(readAhead)
     , m_ahead(readAhead > 1 ? std::make_unique<FileReadAhead>(readAheadList(plan), readAhead) : nullptr)
 {
     const qint64 bs = L.options.blockSize;
@@ -211,7 +227,31 @@ Status FolderImageSource::rewind()
     m_seg = 0;
     m_open.reset();
     m_openRead = 0;
+    m_zipAhead.reset();
     return success();
+}
+
+// Opens a file of the plan for one reading from its start to its end.
+Result<std::unique_ptr<SeqSource>> FolderImageSource::openFile(size_t file)
+{
+    const SourceFile& f = m_plan.files[file];
+    if (f.archiveItem < 0 || f.generated || !m_plan.archive)
+        return openPlanFile(f, m_plan);
+    if (!m_zipAhead) {
+        // This file and every later one, in the image's order.
+        std::vector<zip::Entry> order;
+        m_zipIndex.assign(m_plan.files.size(), 0);
+        for (size_t s = m_seg; s < m_segments.size(); ++s) {
+            const int i = m_segments[s].file;
+            if (i < 0 || m_plan.files[size_t(i)].archiveItem < 0 || m_plan.files[size_t(i)].generated || m_plan.files[size_t(i)].size == 0)
+                continue;
+            FW_TRY_ASSIGN(const zip::Entry* entry, zipEntryOf(*m_plan.archive, m_plan.files[size_t(i)]));
+            m_zipIndex[size_t(i)] = order.size();
+            order.push_back(*entry);
+        }
+        m_zipAhead = std::make_unique<zip::EntriesAhead>(m_plan.archive->game.archive, std::move(order), m_threads);
+    }
+    return std::unique_ptr<SeqSource>(std::make_unique<ZipEntrySeqSource>(m_plan.archive, f, m_zipAhead.get(), m_zipIndex[file]));
 }
 
 Result<qint64> FolderImageSource::read(char* dst, qint64 n)
@@ -244,7 +284,7 @@ Result<qint64> FolderImageSource::read(char* dst, qint64 n)
                 if (!m_open) {
                     if (m_ahead)
                         m_ahead->reached(size_t(s.file));
-                    m_open = openPlanFile(f, m_plan);
+                    FW_TRY_ASSIGN(m_open, openFile(size_t(s.file)));
                     m_openRead = 0;
                 }
                 FW_TRY_ASSIGN(const qint64 got, m_open->read(out, fromFile));
@@ -300,14 +340,12 @@ Status ImageWriter::flushBuffer()
     if (m_bufLen == 0)
         return success();
     if (m_file.pos() != m_bufStart && !m_file.seek(m_bufStart))
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), m_file.errorString());
+        return fileError(QStringLiteral("Could not write the image."), m_file);
     qint64 off = 0;
     while (off < m_bufLen) {
         const qint64 w = m_file.write(m_buf.constData() + off, m_bufLen - off);
         if (w <= 0)
-            return Error(ErrorCode::IoError,
-                         QStringLiteral("Could not write the image. The drive may be full or disconnected."),
-                         m_file.errorString());
+            return fileError(QStringLiteral("Could not write the image. The drive may be full or disconnected."), m_file);
         off += w;
     }
     m_bufStart += m_bufLen;
@@ -333,14 +371,12 @@ Status ImageWriter::writeAt(qint64 offset, const char* data, qint64 len)
     FW_TRY(flushBuffer());
     if (len >= cap) {
         if (!m_file.seek(offset))
-            return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), m_file.errorString());
+            return fileError(QStringLiteral("Could not write the image."), m_file);
         qint64 off = 0;
         while (off < len) {
             const qint64 w = m_file.write(data + off, len - off);
             if (w <= 0)
-                return Error(ErrorCode::IoError,
-                             QStringLiteral("Could not write the image. The drive may be full or disconnected."),
-                             m_file.errorString());
+                return fileError(QStringLiteral("Could not write the image. The drive may be full or disconnected."), m_file);
             off += w;
         }
         m_bufStart = offset + len;
@@ -368,7 +404,7 @@ Status ImageWriter::flush()
 {
     FW_TRY(flushBuffer());
     if (!m_file.flush())
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), m_file.errorString());
+        return fileError(QStringLiteral("Could not write the image."), m_file);
     return success();
 }
 
@@ -378,8 +414,7 @@ Status ImageWriter::resize(qint64 size)
         FW_TRY(writeZeros(m_fileEnd, size - m_fileEnd));
     FW_TRY(flushBuffer());
     if (!m_file.resize(size))
-        return Error(ErrorCode::IoError,
-                     QStringLiteral("Could not set the image size. The drive may be full."), m_file.errorString());
+        return fileError(QStringLiteral("Could not set the image size. The drive may be full."), m_file);
     m_fileEnd = size;
     return success();
 }
@@ -393,7 +428,7 @@ Status ImageWriter::close()
     FW_TRY(flushToDisk(m_file, QStringLiteral("the image")));
     m_file.close();
     if (m_file.error() != QFileDevice::NoError)
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write the image."), m_file.errorString());
+        return fileError(QStringLiteral("Could not write the image."), m_file);
     return success();
 }
 

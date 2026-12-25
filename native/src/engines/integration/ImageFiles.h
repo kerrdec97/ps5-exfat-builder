@@ -16,8 +16,9 @@
 //
 // Used by image.compare and by the Image tools page's hex preview. A FileTree
 // keeps its image open while it lives and must be used by one thread at a
-// time; callers that are not jobs (the preview) open it per request and close
-// it right away, so no handle stays on an image a queued edit may replace.
+// time (another() opens one more for another thread); callers that are not jobs
+// (the preview) open it per request and close it right away, so no handle
+// stays on an image a queued edit may replace.
 
 #include "core/Cancellation.h"
 #include "core/Result.h"
@@ -55,6 +56,11 @@ public:
     const std::vector<TreeItem>& items() const { return m_items; } // sorted by path
     int find(const QString& path) const;                          // -1 when absent
     const QStringList& warnings() const { return m_warnings; }
+    // Damage that leaves files out of items() or makes them unreadable. What
+    // shows or compares the image goes on with it; what makes a new image or
+    // folder of it must not (requireIntact()).
+    const QStringList& problems() const { return m_problems; }
+    Status requireIntact() const;
     // A PFS container around one image: that image's file name ("" otherwise).
     const QString& innerImage() const { return m_innerImage; }
     void setInnerImage(const QString& name) { m_innerImage = name; }
@@ -66,10 +72,16 @@ public:
     // read: fewer than `len` only at the end of the file, 0 at or past it.
     virtual Result<qint64> read(int index, qint64 offset, char* buf, qint64 len) = 0;
 
+    // The same tree, with the same items, through a reader of its own, for
+    // another thread (called while this one is in use). Null: there is none.
+    virtual Result<std::unique_ptr<FileTree>> another(const CancellationToken&) const { return std::unique_ptr<FileTree>(); }
+
 protected:
     FileTree(TreeFormat format, QString root) : m_format(format), m_root(std::move(root)) {}
     // Sorts the items, builds the index and the totals.
     void finish();
+    // `other`, when it lists the same items as this one.
+    Result<std::unique_ptr<FileTree>> sameTree(Result<std::unique_ptr<FileTree>> other) const;
 
     TreeFormat m_format;
     QString m_root;
@@ -77,7 +89,7 @@ protected:
     QString m_innerImage;
     std::vector<TreeItem> m_items;
     QHash<QString, int> m_index;
-    QStringList m_warnings;
+    QStringList m_warnings, m_problems;
     qint64 m_files = 0, m_dirs = 0, m_bytes = 0;
 };
 

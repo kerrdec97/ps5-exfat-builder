@@ -41,8 +41,9 @@ struct ArchiveWriteStats {
 // leaveArchiveData set), then the archive's files, then flushes the image to
 // the device. Afterwards every node from the archive carries its digest
 // (TreeNode::hasDigest), so compareImage() checks it against the image.
+// `threads`: how many files of a ZIP are unpacked at the same time.
 Result<ArchiveWriteStats> writeImageFromArchive(Ufs2Writer& writer, SourceTree& tree, const archive::GameListing& game,
                                                 const QString& path, qint64 bufferBytes, const CancellationToken& token,
-                                                ProgressReporter* progress = nullptr);
+                                                ProgressReporter* progress = nullptr, int threads = 1);
 
 } // namespace fw::ufs2

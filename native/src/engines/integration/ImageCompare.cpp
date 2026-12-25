@@ -1,6 +1,7 @@
 #include "engines/integration/ImageCompare.h"
 
 #include "core/FileUtil.h"
+#include "core/ParallelWork.h"
 
 #include <QJsonArray>
 
@@ -248,93 +249,140 @@ Result<CompareReport> compareTrees(FileTree& a, FileTree& b, const CompareOption
     if (options.depth != CompareDepth::Full)
         return rep;
     const qint64 chunk = std::max<qint64>(4096, options.chunkBytes);
-    QByteArray bufA(qsizetype(chunk), Qt::Uninitialized), bufB(qsizetype(chunk), Qt::Uninitialized);
-    for (const Pair& p : toCompare) {
-        if (!token.checkpoint())
-            return Error::cancelled();
+    int threads = int(std::min<size_t>(size_t(std::max(1, options.threads)), std::max<size_t>(1, toCompare.size())));
+    // Each thread reads through trees of its own; the first uses the caller's.
+    struct Reader {
+        std::unique_ptr<FileTree> ownA, ownB;
+        FileTree* a = nullptr;
+        FileTree* b = nullptr;
+        QByteArray bufA, bufB;
+        Status open(const FileTree& from, const FileTree& to, const CancellationToken& t)
+        {
+            FW_TRY_ASSIGN(ownA, from.another(t));
+            FW_TRY_ASSIGN(ownB, to.another(t));
+            a = ownA.get();
+            b = ownB.get();
+            return success();
+        }
+    };
+    std::vector<Reader> readers(static_cast<size_t>(threads));
+    readers[0].a = &a;
+    readers[0].b = &b;
+    if (threads > 1) {
+        FW_TRY(readers[1].open(a, b, token));
+        if (!readers[1].a || !readers[1].b)
+            threads = 1;
+    }
+    // What was found out about each file, put into the report in the order of the paths.
+    struct Outcome {
+        qint64 bytes = 0;
+        qint64 differsAt = -1;
+        QString unreadable;
+    };
+    std::vector<Outcome> outcomes(toCompare.size());
+    const auto compareFile = [&](const Pair& p, Reader& r, Outcome& out) -> Status {
         const TreeItem& x = ia[size_t(p.a)];
         const TreeItem& y = ib[size_t(p.b)];
         if (progress)
             progress->setCurrentItem(x.path);
         const qint64 total = std::max(x.size, y.size);
         qint64 consumed = 0;
-        bool differs = false, failed = false;
-        const auto unreadable = [&](const QString& message) {
-            ++rep.unreadableCount;
-            keep(rep.unreadable, limit, UnreadableFile{x.path, message});
-            failed = true;
-        };
         // Reads exactly `n` bytes of one side; false (and the file listed as unreadable) otherwise.
         const auto readExact = [&](FileTree& t, const TreeItem& it, int index, qint64 at, char* buf, qint64 n, const QString& label) {
             qint64 got = 0;
             while (got < n) {
-                auto r = t.read(index, at + got, buf + got, n - got);
-                if (!r.ok()) {
-                    unreadable(QStringLiteral("%1: %2").arg(label, r.error().message));
+                auto done = t.read(index, at + got, buf + got, n - got);
+                if (!done.ok()) {
+                    out.unreadable = QStringLiteral("%1: %2").arg(label, done.error().message);
                     return false;
                 }
-                if (r.value() <= 0) {
-                    unreadable(QStringLiteral("%1: the file ended at byte %2 of %3.").arg(label, formatCount(at + got), formatCount(it.size)));
+                if (done.value() <= 0) {
+                    out.unreadable =
+                        QStringLiteral("%1: the file ended at byte %2 of %3.").arg(label, formatCount(at + got), formatCount(it.size));
                     return false;
                 }
-                got += r.value();
+                got += done.value();
             }
             return true;
         };
+        const auto settled = [&] { return out.differsAt >= 0 || !out.unreadable.isEmpty(); };
         qint64 pos = 0;
-        while (pos < p.common && !differs && !failed) {
+        while (pos < p.common && !settled()) {
             if (!token.checkpoint())
                 return Error::cancelled();
             const qint64 n = std::min(chunk, p.common - pos);
-            if (!readExact(a, x, p.a, pos, bufA.data(), n, QStringLiteral("A")) || !readExact(b, y, p.b, pos, bufB.data(), n, QStringLiteral("B")))
+            if (!readExact(*r.a, x, p.a, pos, r.bufA.data(), n, QStringLiteral("A"))
+                || !readExact(*r.b, y, p.b, pos, r.bufB.data(), n, QStringLiteral("B")))
                 break;
-            if (std::memcmp(bufA.constData(), bufB.constData(), size_t(n)) != 0) {
+            if (std::memcmp(r.bufA.constData(), r.bufB.constData(), size_t(n)) != 0) {
                 qint64 k = 0;
-                while (k < n && bufA.at(qsizetype(k)) == bufB.at(qsizetype(k)))
+                while (k < n && r.bufA.at(qsizetype(k)) == r.bufB.at(qsizetype(k)))
                     ++k;
-                ++rep.contentCount;
-                keep(rep.contentDifferent, limit, ContentDifference{x.path, pos + k});
-                differs = true;
-                noteBuiltIndex(x.path);
+                out.differsAt = pos + k;
             }
             pos += n;
             consumed += n;
-            rep.bytesCompared += n;
+            out.bytes += n;
             if (progress)
                 progress->advance(n);
         }
         // The padded side's tail must be zeros.
-        if (!differs && !failed && total > p.common) {
-            const bool padA = x.size > p.common;
-            FileTree& t = padA ? a : b;
-            const TreeItem& it = padA ? x : y;
-            const int index = padA ? p.a : p.b;
-            while (pos < total && !differs && !failed) {
-                const qint64 n = std::min(chunk, total - pos);
-                if (!readExact(t, it, index, pos, bufA.data(), n, padA ? QStringLiteral("A") : QStringLiteral("B")))
+        const bool padA = x.size > p.common;
+        while (pos < total && !settled()) {
+            if (!token.checkpoint())
+                return Error::cancelled();
+            const qint64 n = std::min(chunk, total - pos);
+            if (!readExact(padA ? *r.a : *r.b, padA ? x : y, padA ? p.a : p.b, pos, r.bufA.data(), n,
+                           padA ? QStringLiteral("A") : QStringLiteral("B")))
+                break;
+            for (qint64 k = 0; k < n; ++k)
+                if (r.bufA.at(qsizetype(k)) != 0) {
+                    out.differsAt = pos + k;
                     break;
-                for (qint64 k = 0; k < n; ++k)
-                    if (bufA.at(qsizetype(k)) != 0) {
-                        ++rep.contentCount;
-                        keep(rep.contentDifferent, limit, ContentDifference{x.path, pos + k});
-                        differs = true;
-                        break;
-                    }
-                pos += n;
-                consumed += n;
-                if (progress)
-                    progress->advance(n);
-            }
+                }
+            pos += n;
+            consumed += n;
+            if (progress)
+                progress->advance(n);
         }
-        if (!token.checkpoint())
-            return Error::cancelled();
         if (progress) {
             if (consumed < total)
                 progress->advance(total - consumed);
             progress->advanceFiles(1);
         }
-        if (!failed)
-            ++rep.contentCompared;
+        return success();
+    };
+    FW_TRY(forEachParallel(toCompare.size(), threads, token, [&](size_t k, int worker) -> Status {
+        Reader& r = readers[size_t(worker)];
+        if (!r.a) { // opened by the thread that uses it
+            FW_TRY(r.open(a, b, token));
+            if (!r.a || !r.b)
+                return Error(ErrorCode::Internal, QStringLiteral("The images cannot be opened twice."));
+        }
+        if (r.bufA.isEmpty()) {
+            r.bufA = QByteArray(qsizetype(chunk), Qt::Uninitialized);
+            r.bufB = QByteArray(qsizetype(chunk), Qt::Uninitialized);
+        }
+        return compareFile(toCompare[k], r, outcomes[k]);
+    }));
+    if (!token.checkpoint())
+        return Error::cancelled();
+    for (size_t k = 0; k < toCompare.size(); ++k) {
+        const QString& path = ia[size_t(toCompare[k].a)].path;
+        const Outcome& out = outcomes[k];
+        rep.bytesCompared += out.bytes;
+        if (!out.unreadable.isEmpty()) {
+            ++rep.unreadableCount;
+            keep(rep.unreadable, limit, UnreadableFile{path, out.unreadable});
+            continue;
+        }
+        ++rep.contentCompared;
+        if (out.differsAt >= 0) {
+            ++rep.contentCount;
+            keep(rep.contentDifferent, limit, ContentDifference{path, out.differsAt});
+            if (out.differsAt < toCompare[k].common)
+                noteBuiltIndex(path);
+        }
     }
     return rep;
 }

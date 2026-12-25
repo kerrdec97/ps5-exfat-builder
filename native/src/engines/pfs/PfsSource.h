@@ -67,6 +67,10 @@ struct SourcePlan {
     bool amprGenerated = false; // the plan's ampr_emu.index was built here (added, or put in place of the dump's)
     AmprIndexAction amprAction = AmprIndexAction::Off; // what was decided about it, for the log
     QStringList excludedSamples; // first few excluded paths, for the log
+    // Links that add nothing to the image, as in Lazy_MkPFS: a second link to a
+    // folder that is packed already, or one whose target is missing.
+    int leftOutLinks = 0;
+    QStringList leftOutLinkSamples;
     QStringList amprLeftOut; // amprGenerated: files its index leaves out (AmprIndexDecision::leftOut)
 };
 

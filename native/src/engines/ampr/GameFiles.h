@@ -16,6 +16,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -42,6 +43,10 @@ public:
     virtual QStringList warnings() const { return {}; }
     // The item as a file of its own on disk; empty when it is not one.
     virtual QString localPath(int) const { return {}; }
+    // The same files, in the same order, through a reader of its own, for
+    // another thread (called while this one is in use). Null: there is none,
+    // and the caller goes on with one thread.
+    virtual Result<std::shared_ptr<GameFiles>> another(const CancellationToken&) const { return std::shared_ptr<GameFiles>(); }
 };
 
 // A folder on disk: hidden and system files included; symbolic links and
@@ -96,6 +101,7 @@ public:
     Result<qint64> read(int index, qint64 offset, char* dst, qint64 len) override;
     QStringList warnings() const override;
     QString localPath(int index) const override;
+    Result<std::shared_ptr<GameFiles>> another(const CancellationToken& token) const override;
 
     PackKind kind() const { return m_kind; }
     qint64 packedFiles() const { return m_packedFiles; }
@@ -125,5 +131,12 @@ private:
 // The files a pack or unpack job may read as one tree: a packed game is
 // unpacked, a plain one passed through.
 Result<std::shared_ptr<GameFiles>> logicalGame(std::shared_ptr<GameFiles> files, const CancellationToken& token);
+
+// Calls work(files, item, worker) for each of `items` on up to `threads`
+// threads, each with a reader of its own (`files` itself for the first). A
+// failure stops the rest, as in forEachParallel().
+Status forEachGameFile(const std::shared_ptr<GameFiles>& files, const std::vector<int>& items, int threads,
+                       const CancellationToken& token,
+                       const std::function<Status(GameFiles& files, size_t k, int worker)>& work);
 
 } // namespace fw::ampr

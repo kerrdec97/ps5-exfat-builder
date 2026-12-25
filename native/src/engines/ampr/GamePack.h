@@ -137,6 +137,7 @@ struct UnpackOptions {
     bool refreshAmprIndex = true;
     std::function<bool(const QString& relPath, bool isDir)> exclude;
     qint64 freeSpaceMarginBytes = 256LL * 1024 * 1024;
+    int threads = 1; // files written at the same time (general::readersAtOnce())
 };
 Result<UnpackReport> unpackGame(std::shared_ptr<GameFiles> source, const QString& outFolder, const UnpackOptions& options,
                                 const CancellationToken& token, ProgressReporter* progress, const Log& log);

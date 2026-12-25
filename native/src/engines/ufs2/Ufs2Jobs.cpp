@@ -385,7 +385,8 @@ public:
         if (game) {
             // The metadata first, then the archive's files where the plan put them.
             FW_TRY_ASSIGN(ArchiveWriteStats as, writeImageFromArchive(writer, tree, *game, part.partPath(),
-                                                                      ioBufferBytes(ctx.settings), ctx.token, ctx.progress));
+                                                                      ioBufferBytes(ctx.settings), ctx.token, ctx.progress,
+                                                                      opt.readAhead));
             ws = as.metadata;
             ws.elapsedMs += as.stream.elapsedMs;
             ws.bytesPerSec = ws.elapsedMs > 0 ? double(ws.dataBytes) * 1000.0 / double(ws.elapsedMs) : 0.0;
@@ -776,6 +777,13 @@ public:
             FW_TRY(applyEdits(tree, ops, ctx.token, &log));
             for (const QString& l : log)
                 ctx.log.info(l);
+            QStringList changed;
+            for (const EditOp& op : ops)
+                changed << op.path << (op.newName.isEmpty() ? QStringList() : QStringList{op.path.section(u'/', 0, -2) + u'/' + op.newName});
+            const QString stale = pfs::amprStaleIndexWarning(tree.find(QStringLiteral("fakelib/libSceAmpr.sprx")) >= 0,
+                                                             tree.find(QStringLiteral("ampr_emu.index")) >= 0, changed);
+            if (!stale.isEmpty())
+                outcome.warnings << stale;
 
             QStringList notes;
             WriterOptions opt;
