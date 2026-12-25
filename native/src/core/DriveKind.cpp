@@ -178,6 +178,37 @@ QString physicalDriveId(const QString& path)
 #endif
 }
 
+bool isExternalDrive(const QString& path)
+{
+#ifdef Q_OS_WIN
+    const Volume v(path);
+    if (v.h == INVALID_HANDLE_VALUE)
+        return false;
+    STORAGE_PROPERTY_QUERY query = {};
+    query.PropertyId = StorageDeviceProperty;
+    query.QueryType = PropertyStandardQuery;
+    STORAGE_DEVICE_DESCRIPTOR d = {}; // the strings after it are not needed
+    DWORD got = 0;
+    if (!DeviceIoControl(v.h, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), &d, sizeof(d), &got, nullptr) || got < sizeof(d))
+        return false;
+    return d.RemovableMedia || d.BusType == BusTypeUsb || d.BusType == BusType1394 || d.BusType == BusTypeSd || d.BusType == BusTypeMmc;
+#elif defined(Q_OS_LINUX)
+    const QString drive = sysWholeDrive(path);
+    if (drive.isEmpty())
+        return false;
+    QFile f(drive + QStringLiteral("/removable"));
+    return drive.contains(QStringLiteral("/usb")) || drive.contains(QStringLiteral("/mmc"))
+        || (f.open(QIODevice::ReadOnly) && f.readAll().trimmed() == "1");
+#elif defined(Q_OS_MACOS)
+    // Drives other than the system's appear here; network folders do too.
+    const QStorageInfo at(nearestExisting(path));
+    return at.rootPath().startsWith(QStringLiteral("/Volumes/")) && at.device().startsWith("/dev/");
+#else
+    Q_UNUSED(path);
+    return false;
+#endif
+}
+
 void overrideDriveKindForTests(DriveKind kind) { g_override = int(kind); }
 void clearDriveKindOverride() { g_override = -1; }
 

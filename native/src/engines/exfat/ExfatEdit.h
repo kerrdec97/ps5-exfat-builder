@@ -63,6 +63,8 @@ struct EditOptions {
     qint64 freeSpaceMarginBytes = 0;
     // Phase changes: 0 planning, 1 writing, 2 verifying (total, files, unit is bytes).
     std::function<void(int, qint64, qint64, bool)> onPhase;
+    // Called with the written image right before it is verified.
+    std::function<void(const QString&)> beforeVerify;
     // Tests only: stop right after an in-place edit was applied, as if the
     // app had crashed (the journal stays behind).
     bool testCrashAfterApply = false;

@@ -33,6 +33,9 @@ inline const QString kLogMaxMiB = QStringLiteral("logging.maxFileMiB");
 inline const QString kKeepJobTemp = QStringLiteral("advanced.keepJobTempFolders");
 inline const QString kVerifyAfterBuild = QStringLiteral("verification.verifyAfterBuild");
 inline const QString kVerifyMode = QStringLiteral("verification.mode");
+// "external", "always" or "never": when a verification drops the image from
+// the system's memory first (engines/general/ReadBack.h).
+inline const QString kReadFromDrive = QStringLiteral("verification.readFromDrive");
 // Build jobs write `<image>.sha256` beside a finished image (engines/general/Fingerprint.h).
 inline const QString kWriteFingerprint = QStringLiteral("verification.writeFingerprint");
 inline const QString kAfterQueueAction = QStringLiteral("general.afterQueueAction");

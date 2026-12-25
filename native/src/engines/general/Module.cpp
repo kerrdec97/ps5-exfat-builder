@@ -478,6 +478,23 @@ void registerModule(ModuleContext& ctx)
         s.add(d);
     }
     {
+        // Read by the image build and verify jobs (ReadBack.h). Not a per-job
+        // option: it belongs to the drives, not to one build.
+        SettingDef d;
+        d.key = keys::kReadFromDrive;
+        d.section = QStringLiteral("Verification");
+        d.group = QStringLiteral("After building");
+        d.label = QStringLiteral("Read back from the drive itself");
+        d.description = QStringLiteral("A new image is still in the computer's memory, so reading it back says little about the drive. Read from the drive, a USB stick or an old disk that stored something wrong is noticed. This takes as long as reading the image once.");
+        d.type = SettingType::Enum;
+        d.defaultValue = QStringLiteral("external");
+        d.choices = {{QStringLiteral("external"), QStringLiteral("On external drives"), QStringLiteral("USB drives and memory cards")},
+                     {QStringLiteral("always"), QStringLiteral("Always"), {}},
+                     {QStringLiteral("never"), QStringLiteral("Never"), {}}};
+        d.order = order++;
+        s.add(d);
+    }
+    {
         // Read by the image build and edit jobs (Fingerprint.h). Not a per-job
         // option: it is a habit of the user's, not a property of one build.
         SettingDef d;

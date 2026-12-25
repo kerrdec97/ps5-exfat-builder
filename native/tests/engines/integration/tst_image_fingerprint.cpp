@@ -7,7 +7,9 @@
 // the three image formats. All data is synthetic; nothing here says anything
 // about a console (MOCK).
 
+#include "core/DriveKind.h"
 #include "core/FileUtil.h"
+#include "core/Log.h"
 #include "core/Settings.h"
 #include "connect/ps5/Module.h"
 #include "engines/ampr/Module.h"
@@ -25,11 +27,14 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
 using namespace fw;
 namespace fp = fw::general::fingerprint;
@@ -677,6 +682,45 @@ private slots:
         const auto clean = m_env->run(f.verifyKind, {{QStringLiteral("image"), image}});
         QVERIFY2(clean.ok() && clean->verification == Verification::Passed, qPrintable(describe(clean)));
         QVERIFY(!clean->verificationDetail.contains(QStringLiteral("ingerprint")));
+    }
+
+    // "Read back from the drive itself": before an image is verified, in a
+    // build and in a job of its own, unless the setting or the drive says no.
+    void aVerificationReadsFromTheDrive_data() { formats_data(); }
+    void aVerificationReadsFromTheDrive()
+    {
+        QFETCH(QString, format);
+        const Fmt& f = fmt(format);
+        const QString src = game(noise(300000, 23));
+        std::atomic<int> dropped = 0;
+        auto sink = std::make_shared<CallbackSink>([&](const LogRecord& r) {
+            dropped += r.message.contains(QStringLiteral("from the drive itself"));
+        });
+        Logger::instance().addSink(sink);
+        const auto remove = qScopeGuard([&] { Logger::instance().removeSink(sink); });
+        const QString key = general::keys::kReadFromDrive;
+        QCOMPARE(m_env->settings().string(key), QStringLiteral("external"));
+        for (const QString& when : {QStringLiteral("always"), QStringLiteral("never"), QStringLiteral("external")}) {
+            const int expected = when == u"always" || (when == u"external" && isExternalDrive(m_dir.path())) ? 1 : 0;
+            const QString image = fresh(QStringLiteral("Game") + f.ext);
+            dropped = 0;
+            const auto built = m_env->run(f.buildKind, buildParams(f, src, image), {{key, when}});
+            QVERIFY2(built.ok() && built->verification == Verification::Passed, qPrintable(describe(built)));
+            QCOMPARE(dropped.load(), expected);
+            dropped = 0;
+            const auto verified = m_env->run(f.verifyKind, {{QStringLiteral("image"), image}}, {{key, when}});
+            QVERIFY2(verified.ok() && verified->verification == Verification::Passed, qPrintable(describe(verified)));
+            QCOMPARE(dropped.load(), expected);
+            if (f.editKind.isEmpty() || f.id.startsWith(u"ffpfs"))
+                continue;
+            dropped = 0;
+            const QJsonObject op{{QStringLiteral("op"), QStringLiteral("delete")},
+                                 {f.id == u"exfat" ? QStringLiteral("imagePath") : QStringLiteral("path"), QStringLiteral("notes.txt")}};
+            const auto edited = m_env->run(f.editKind, {{QStringLiteral("image"), image}, {QStringLiteral("operations"), QJsonArray{op}}},
+                                           {{key, when}});
+            QVERIFY2(edited.ok() && edited->verification == Verification::Passed, qPrintable(describe(edited)));
+            QCOMPARE(dropped.load(), expected);
+        }
     }
 
     // What the fingerprint is for: a byte of a game file changes in a finished

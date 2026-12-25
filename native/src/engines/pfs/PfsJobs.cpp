@@ -18,6 +18,7 @@
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
 #include "engines/general/PackedGames.h"
+#include "engines/general/ReadBack.h"
 #include "engines/pfs/Module.h"
 #include "engines/pfs/PfsVerify.h"
 
@@ -399,6 +400,7 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
         ex.file = m_source;
         ex.fileName = in.fileName;
     }
+    general::readBackFromDrive(part.partPath(), ctx);
     if (depth && pr) {
         auto work = verifyWorkBytes(part.partPath(), ex, *depth);
         pr->beginPhase(2, work.ok() ? *work : 0);
@@ -580,6 +582,7 @@ Result<JobOutcome> PfsVerifyJob::run(JobContext& ctx)
             ex.format = OutputFormat::Container;
         }
     }
+    general::readBackFromDrive(m_image, ctx);
     if (ctx.progress) {
         auto work = verifyWorkBytes(m_image, ex, depth);
         ctx.progress->beginPhase(0, work.ok() ? *work : 0);

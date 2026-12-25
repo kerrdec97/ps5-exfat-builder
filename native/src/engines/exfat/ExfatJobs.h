@@ -31,7 +31,6 @@ struct ExfatSettings {
     bool deleteSource = false;
     bool verify = true;      // verification.verifyAfterBuild
     bool fullVerify = true;  // verification.mode == full
-    int threads = 1;         // performance.workerThreads
     qint64 marginBytes = 0;  // storage.freeSpaceMarginMiB
     EditStrategy editStrategy = EditStrategy::Auto;
 };

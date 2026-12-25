@@ -1006,6 +1006,8 @@ Result<EditResult> editInPlace(const QString& image, ExfatReader& reader, const 
         vo.onCompareStart = [onPhase](qint64 total, qint64 files, bool bytes) { onPhase(2, total, files, bytes); };
     }
     bool cancelled = false;
+    if (o.beforeVerify)
+        o.beforeVerify(image);
     auto report = verifyEdited(image, expected, vo, token, progress, log, cancelled);
     if (!report.ok())
         return undoAfter(image, journal, report.takeError());
@@ -1141,6 +1143,8 @@ Result<EditResult> editRebuild(const QString& image, std::unique_ptr<ExfatReader
         vo.onCompareStart = [onPhase](qint64 total, qint64 files, bool bytes) { onPhase(2, total, files, bytes); };
     }
     bool cancelled = false;
+    if (o.beforeVerify)
+        o.beforeVerify(part.partPath());
     auto report = verifyEdited(part.partPath(), expected, vo, token, progress, log, cancelled, image, &geo);
     if (!report.ok())
         return report.takeError();

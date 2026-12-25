@@ -126,7 +126,6 @@ private slots:
         QCOMPARE(x.verify, false);
         QCOMPARE(x.writer.bufferBytes, 8 * kMiB);
         QCOMPARE(x.marginBytes, 123 * kMiB);
-        QCOMPARE(x.threads, 1);
         QVERIFY(!m_env.schema->normalize(keys::kLabel, QStringLiteral("WAY TOO LONG LABEL")).ok());
     }
 

@@ -5,6 +5,7 @@
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
 #include "engines/general/PackedGames.h"
+#include "engines/general/ReadBack.h"
 #include "engines/ufs2/Module.h"
 #include "core/ArchiveStream.h"
 #include "engines/ufs2/Ufs2Ampr.h"
@@ -410,6 +411,7 @@ public:
         const bool compare = verifyEnabled(ctx.settings);
         const CompareDepth depth = verifyDepth(ctx.settings);
         bool structurePassed = false;
+        general::readBackFromDrive(part.partPath(), ctx);
         auto checked = [&]() -> Result<VerifyResult> {
             if (!game)
                 return verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer);
@@ -531,6 +533,7 @@ public:
         JobOutcome outcome;
         const CompareDepth depth = verifyDepth(ctx.settings);
         ctx.progress->setPhases(phases(), phaseWeights(ctx.settings));
+        general::readBackFromDrive(image(), ctx);
         if (!source().isEmpty()) {
             ctx.progress->beginPhase(0, 0, 0, false);
             FW_TRY_ASSIGN(SourceTree tree, scanLocalFolder(source(), ctx.token));
@@ -863,6 +866,7 @@ public:
             ctx.log.info(QStringLiteral("Rebuilt image: %1 in %2").arg(formatBytes(ws.imageBytes), seconds(ws.elapsedMs)));
 
             bool structurePassed = false;
+            general::readBackFromDrive(part.partPath(), ctx);
             auto checked = verifyImage(part.partPath(), tree, true, depth, ctx, 2, 2, &structurePassed, &writer);
             const bool cancelled = !checked.ok() && ctx.token.isCancelled();
             if (cancelled)

@@ -26,6 +26,11 @@ QString driveKindName(DriveKind kind);
 // the same drive (also on two partitions of it); empty when it cannot be told.
 QString physicalDriveId(const QString& path);
 
+// True for a USB stick, a USB or FireWire enclosure and a memory card: what is
+// unplugged and carried to another device. False for a network folder and for
+// a drive that does not say.
+bool isExternalDrive(const QString& path);
+
 // Makes driveKind() answer `kind` for every path until cleared (tests).
 void overrideDriveKindForTests(DriveKind kind);
 void clearDriveKindOverride();

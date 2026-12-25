@@ -14,6 +14,7 @@
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
 #include "engines/general/PackedGames.h"
+#include "engines/general/ReadBack.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -54,7 +55,6 @@ ExfatSettings readSettings(const SettingsValues& s)
     x.deleteSource = s.boolean(keys::kDeleteSourceAfterVerify);
     x.verify = s.boolean(general::keys::kVerifyAfterBuild);
     x.fullVerify = s.string(general::keys::kVerifyMode) != u"structure";
-    x.threads = general::workerThreads(s);
     x.marginBytes = std::max<qint64>(0, s.integer(general::keys::kFreeSpaceMarginMiB)) * kMiB;
     x.editStrategy = s.string(keys::kEditStrategy) == u"rebuild" ? EditStrategy::Rebuild : EditStrategy::Auto;
     return x;
@@ -136,11 +136,13 @@ Status checkSourceFolder(const QString& source)
     return success();
 }
 
-VerifyOptions verifyOptions(const ExfatSettings& x, JobContext& ctx, int phase)
+// `places`: the image and what it is compared with, whose drives say how many
+// files are read at once.
+VerifyOptions verifyOptions(const ExfatSettings& x, JobContext& ctx, int phase, const QStringList& places)
 {
     VerifyOptions vo;
     vo.full = x.fullVerify;
-    vo.threads = x.threads;
+    vo.threads = general::readersAtOnce(ctx.settings, places);
     vo.bufferBytes = x.writer.bufferBytes;
     ProgressReporter* p = ctx.progress;
     vo.onCompareStart = [p, phase](qint64 total, qint64 files, bool bytes) { p->beginPhase(phase, total, files, bytes); };
@@ -395,6 +397,7 @@ public:
         // Verify the finished image before it gets its final name (audit M1).
         if (x.verify) {
             ctx.progress->beginPhase(2, 0);
+            general::readBackFromDrive(part.partPath(), ctx);
             // The folder is scanned again and compared with the image; the
             // index the build made is expected in place of the folder's.
             // From an archive there is no folder: every file the pass wrote
@@ -404,7 +407,7 @@ public:
                     archive::SecondReading again(*game, digests, x.fullVerify, ctx.token, w.readAhead);
                     FW_TRY(again.readFirst(ctx.progress));
                     FW_TRY_ASSIGN(VerifyReport rep, verifyImage(part.partPath(), expectedFromArchive(tree, digests),
-                                                                verifyOptions(x, ctx, 2), ctx.token, ctx.progress));
+                                                                verifyOptions(x, ctx, 2, {part.partPath()}), ctx.token, ctx.progress));
                     if (rep.passed())
                         FW_TRY(again.finish());
                     return rep;
@@ -412,7 +415,7 @@ public:
                 FW_TRY_ASSIGN(SourceTree expected, scanSource(m_source, rules, ctx.token, ctx.progress));
                 if (!ampr.indexFile.isEmpty())
                     placeAmprIndex(expected, ampr.indexFile);
-                return verifyImage(part.partPath(), expectedFromFolder(expected), verifyOptions(x, ctx, 2), ctx.token, ctx.progress);
+                return verifyImage(part.partPath(), expectedFromFolder(expected), verifyOptions(x, ctx, 2, {part.partPath(), m_source}), ctx.token, ctx.progress);
             }();
             if (verificationCancelled(checked, ctx)) {
                 markVerificationCancelled(o, QStringLiteral("Verification was cancelled, so the image is not verified."), ctx.log);
@@ -533,6 +536,7 @@ public:
         ctx.progress->setPhases(phases(), phaseWeights(ctx.settings));
         ctx.progress->beginPhase(0, 0);
         FW_TRY_ASSIGN(const bool recovered, recoverInterruptedEdit(m_image, &ctx.log));
+        general::readBackFromDrive(m_image, ctx);
         if (m_source.trimmed().isEmpty())
             return runStandalone(ctx, recovered, x.fullVerify);
         ScanRules rules = x.rules;
@@ -540,7 +544,7 @@ public:
         FW_TRY_ASSIGN(SourceTree expected, scanSource(m_source, rules, ctx.token, ctx.progress));
         // A build may have put a new ampr_emu.index into the image (exfat.amprIndex).
         const bool builtIndex = acceptBuiltAmprIndex(expected, m_image, ctx.tempDir, ctx.token);
-        FW_TRY_ASSIGN(VerifyReport rep, verifyImage(m_image, expectedFromFolder(expected), verifyOptions(x, ctx, 1), ctx.token,
+        FW_TRY_ASSIGN(VerifyReport rep, verifyImage(m_image, expectedFromFolder(expected), verifyOptions(x, ctx, 1, {m_image, m_source}), ctx.token,
                                                      ctx.progress));
         JobOutcome o;
         if (recovered)
@@ -609,9 +613,15 @@ private:
             FW_TRY(stream.open());
             QByteArray buf;
             buf.resize(4 * 1024 * 1024);
-            for (const ImageEntry& e : tree.entries) {
-                if (e.isDir)
-                    continue;
+            // In the order the files lie in the image: a hard disk then reads
+            // it from one end to the other instead of going back and forth.
+            std::vector<const ImageEntry*> order;
+            for (const ImageEntry& e : tree.entries)
+                if (!e.isDir)
+                    order.push_back(&e);
+            std::sort(order.begin(), order.end(), [](const ImageEntry* a, const ImageEntry* b) { return a->firstCluster < b->firstCluster; });
+            for (const ImageEntry* const entry : order) {
+                const ImageEntry& e = *entry;
                 qint64 off = 0;
                 while (off < e.size) {
                     if (!ctx.token.checkpoint())
@@ -778,7 +788,7 @@ public:
                 for (SourceNode& n : out.nodes)
                     if (const auto it = st.imagePath.constFind(n.relativePath); it != st.imagePath.cend())
                         n.relativePath = *it;
-                return verifyImage(m_image, expectedFromFolder(out), verifyOptions(x, ctx, 2), ctx.token, ctx.progress);
+                return verifyImage(m_image, expectedFromFolder(out), verifyOptions(x, ctx, 2, {m_image, stage}), ctx.token, ctx.progress);
             }();
             if (verificationCancelled(checked, ctx)) {
                 // GitHub #97: the extracted files are kept.
@@ -873,11 +883,12 @@ public:
         eo.writer = x.writer;
         eo.writer.volumeBytes = 0;
         eo.verify.full = x.fullVerify;
-        eo.verify.threads = x.threads;
+        eo.verify.threads = general::readersAtOnce(ctx.settings, {m_image});
         eo.verify.bufferBytes = x.writer.bufferBytes;
         eo.freeSpaceMarginBytes = x.marginBytes;
         ProgressReporter* p = ctx.progress;
         eo.onPhase = [p](int phase, qint64 total, qint64 files, bool bytes) { p->beginPhase(phase, total, files, bytes); };
+        eo.beforeVerify = [&ctx](const QString& image) { general::readBackFromDrive(image, ctx); };
         FW_TRY_ASSIGN(EditResult r, editImage(m_image, m_ops.value(), eo, ctx.token, ctx.progress, &ctx.log));
         JobOutcome o;
         o.warnings = r.warnings;

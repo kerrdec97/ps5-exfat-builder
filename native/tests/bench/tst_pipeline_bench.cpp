@@ -293,6 +293,7 @@ private:
             {"ffpfsc9-build", "image.pfs.build", build(game(), out("a9.ffpfsc"), "ffpfsc"), {game()}, out("a9.ffpfsc"), level(9)},
             {"ffpfsc1-build", "image.pfs.build", build(game(), out("a1.ffpfsc"), "ffpfsc"), {game()}, out("a1.ffpfsc"), level(1)},
             {"exfat-verify", "image.exfat.verify", {{"image", exfat}}, {exfat}, {}, {}, "exfat-build"},
+            {"exfat-compare", "image.exfat.verify", {{"image", exfat}, {"source", game()}}, {exfat, game()}, {}, {}, "exfat-build"},
             {"ffpkg-verify", "image.ffpkg.verify", {{"image", ffpkg}}, {ffpkg}, {}, {}, "ffpkg-build"},
             {"ffpfs-verify", "image.pfs.verify", {{"image", ffpfs}}, {ffpfs}, {}, {}, "ffpfs-build"},
             {"ffpfsc-verify", "image.pfs.verify", {{"image", ffpfsc}}, {ffpfsc}, {}, {}, "ffpfsc6-build"},

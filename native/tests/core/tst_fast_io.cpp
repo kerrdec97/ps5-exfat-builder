@@ -2,6 +2,7 @@
 // extraction, checking and fingerprints stand on.
 
 #include "core/DriveKind.h"
+#include "core/FileCache.h"
 #include "core/FileReadAhead.h"
 #include "core/FileUtil.h"
 #include "core/ParallelWork.h"
@@ -10,13 +11,21 @@
 
 #include <QCryptographicHash>
 #include <QRandomGenerator>
+#include <QStorageInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
+#ifdef Q_OS_LINUX
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <new>
 #include <set>
+#include <vector>
 
 using namespace fw;
 
@@ -166,6 +175,46 @@ private slots:
         QCOMPARE(driveKind(dir.path()), DriveKind::HardDisk);
         clearDriveKindOverride();
         QCOMPARE(driveKind(dir.path()), kind);
+    }
+
+    // Forgetting what the system holds of a file changes nothing in it, also
+    // while it is open and when the last bytes were only just written.
+    void dropsAFileFromMemory()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("written.bin"));
+        const QByteArray data(9 * 1024 * 1024 + 11, 'x');
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        QCOMPARE(f.write(data), qint64(data.size()));
+        QVERIFY(f.flush());
+        QVERIFY(dropFromFileCache(path));
+        QVERIFY(f.seek(0));
+        QCOMPARE(f.readAll(), data);
+        f.close();
+        QVERIFY(dropFromFileCache(path));
+#ifdef Q_OS_LINUX
+        // The system tells which pages it holds: hardly any (tmpfs has no drive to go back to).
+        if (QStorageInfo(path).fileSystemType() != "tmpfs") {
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            void* const map = ::mmap(nullptr, size_t(data.size()), PROT_READ, MAP_SHARED, f.handle(), 0);
+            QVERIFY(map != MAP_FAILED);
+            const size_t page = size_t(::sysconf(_SC_PAGESIZE));
+            std::vector<unsigned char> held((size_t(data.size()) + page - 1) / page);
+            QCOMPARE(::mincore(map, size_t(data.size()), held.data()), 0);
+            const auto count = std::count_if(held.begin(), held.end(), [](unsigned char c) { return c & 1; });
+            ::munmap(map, size_t(data.size()));
+            f.close();
+            QVERIFY2(size_t(count) < held.size() / 10, qPrintable(QString::number(count)));
+        }
+#endif
+        QFile again(path);
+        QVERIFY(again.open(QIODevice::ReadOnly));
+        QCOMPARE(again.readAll(), data);
+        QVERIFY(!dropFromFileCache(dir.filePath(QStringLiteral("not there"))));
+        qInfo("temporary folder is on an external drive: %d", int(isExternalDrive(dir.path())));
+        QCOMPARE(isExternalDrive(dir.filePath(QStringLiteral("not/there/yet"))), isExternalDrive(dir.path()));
+        QVERIFY(!isExternalDrive(QStringLiteral("//no-such-host-fw/share/folder")));
     }
 
     // Files are opened ahead of the job, at most a window of them; one that
