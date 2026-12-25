@@ -117,8 +117,9 @@ image is now really read back from the disk (see Checks below). All numbers:
   answer. A system that refuses is asked again after ten minutes.
 
 Tests: `tst_queue_rules`, `tst_fast_io`, `tst_convert_stream`, `tst_pfs_deflate`
-and `tst_pipeline_bench` are new. Nothing here has been tried on a console by
-the tests (HARDWARE REQUIRED), and the macOS build has not been compiled yet.
+and `tst_pipeline_bench` are new. The whole suite passes on Windows, Linux and macOS
+(Apple silicon and Intel). Nothing here has been tried on a console by the tests
+(HARDWARE REQUIRED).
 
 ## [5.4.0] - unreleased
 
