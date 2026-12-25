@@ -2,6 +2,7 @@
 // import) and the job queue (run, fail, cancel, pause, verification, history,
 // persistence and restart recovery).
 
+#include "core/DriveKind.h"
 #include "core/FileUtil.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -655,6 +656,9 @@ private slots:
     // concurrency limit would allow it; a job on another image runs alongside.
     void jobsOnTheSamePathNeverRunTogether()
     {
+        // On a hard disk the other image would wait too (performance.jobsPerDrive).
+        overrideDriveKindForTests(DriveKind::SolidState);
+        const auto asked = qScopeGuard([] { clearDriveKindOverride(); });
         fwtest::Registry reg;
         addFakeKind(reg.jobs);
         SettingsStore store(reg.schema, m_root.filePath(QStringLiteral("q9/settings.json")));

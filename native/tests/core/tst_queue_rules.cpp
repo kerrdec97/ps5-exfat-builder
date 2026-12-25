@@ -157,9 +157,9 @@ private slots:
         QVERIFY(QDir().mkpath(dir));
         const auto space = diskSpace(dir);
         QVERIFY(space.ok());
-        const double need = double(space->available) * 0.6;
+        const double need = double(space->available) * 0.85; // both fit only near the end of the first
         JobQueue q(*s, m_reg.jobs);
-        auto a = q.enqueue(kFake, params(QStringLiteral("Big one"), 60, {{QStringLiteral("need"), need}, {QStringLiteral("output"), dir + QStringLiteral("/a.exfat")}}));
+        auto a = q.enqueue(kFake, params(QStringLiteral("Big one"), 120, {{QStringLiteral("need"), need}, {QStringLiteral("output"), dir + QStringLiteral("/a.exfat")}}));
         QVERIFY(reaches(q, a, JobState::Running));
         QTest::qWait(60); // it has asked by now
         auto b = q.enqueue(kFake, params(QStringLiteral("Big two"), 1, {{QStringLiteral("need"), need}, {QStringLiteral("output"), dir + QStringLiteral("/b.exfat")}}));
@@ -187,9 +187,9 @@ private slots:
         QVERIFY(QDir().mkpath(dir));
         const auto space = diskSpace(dir);
         QVERIFY(space.ok());
-        const double need = double(space->available) * 0.6;
+        const double need = double(space->available) * 0.85; // both fit only near the end of the first
         JobQueue q(*s, m_reg.jobs);
-        auto a = q.enqueue(kFake, params(QStringLiteral("Big one"), 60, {{QStringLiteral("need"), need}, {QStringLiteral("output"), dir + QStringLiteral("/a.exfat")}}));
+        auto a = q.enqueue(kFake, params(QStringLiteral("Big one"), 120, {{QStringLiteral("need"), need}, {QStringLiteral("output"), dir + QStringLiteral("/a.exfat")}}));
         QVERIFY(reaches(q, a, JobState::Running));
         QTest::qWait(60);
         auto other = q.enqueue(kFake, params(QStringLiteral("Elsewhere"), 1000));
