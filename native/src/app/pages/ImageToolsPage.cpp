@@ -990,6 +990,9 @@ void ImageToolsPage::updateActions()
     m_verifyHelp->setText(cmp ? QString()
                           : f == u"pkg" || f == u"ffpfsc"
                               ? FW_TR("Reads the whole image and checks its structure and its checksums. Nothing is written.")
+                          : !m_summary.packs.isEmpty()
+                              ? FW_TR("Checks the structure, reads every file and unpacks the game's packs, whose compressed parts have "
+                                      "checksums. To prove all contents, compare the image with the game folder.")
                               : FW_TR("Checks the structure and reads every file. This format holds no checksums of the files: "
                                       "to prove their contents, compare the image with the game folder."));
     m_verifyHelp->setVisible(!cmp);

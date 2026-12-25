@@ -17,6 +17,7 @@
 #include "core/FileUtil.h"
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
+#include "engines/general/PackedGames.h"
 #include "engines/pfs/Module.h"
 #include "engines/pfs/PfsVerify.h"
 
@@ -600,6 +601,26 @@ Result<JobOutcome> PfsVerifyJob::run(JobContext& ctx)
     outcome.details.insert(QStringLiteral("nested"), vr.nested);
     outcome.details.insert(QStringLiteral("depth"), d);
     outcome.summary = vr.summary;
+    // On its own, a packed game's packs are unpacked too: their compressed
+    // parts have checksums the image knows nothing about.
+    if (vr.passed && m_source.isEmpty() && str(m_params, "depth") != u"structure") {
+        FW_TRY_ASSIGN(const auto packed, general::readPackedGame(m_image, false, ctx, [&](qint64 bytes, qint64) {
+                          if (ctx.progress)
+                              ctx.progress->beginStep(QStringLiteral("Checking packs"), bytes);
+                      }));
+        if (packed && !packed->damage.isEmpty()) {
+            outcome.verification = Verification::Failed;
+            outcome.verificationDetail = QStringLiteral("The game's %1 packs are damaged: %2").arg(packed->packs, packed->damage);
+            outcome.details.insert(QStringLiteral("problems"), QJsonArray{packed->damage});
+            outcome.summary = outcome.verificationDetail;
+            ctx.log.error(outcome.verificationDetail);
+        } else if (packed) {
+            outcome.verificationDetail += QStringLiteral("; %1 %2 (%3) unpacked from the game's %4 packs without errors")
+                                              .arg(packed->files)
+                                              .arg(packed->files == 1 ? QStringLiteral("file") : QStringLiteral("files"),
+                                                   formatBytes(packed->bytes), packed->packs);
+        }
+    }
     FW_TRY(general::checkFingerprint(m_image, ctx, outcome));
     return outcome;
 }

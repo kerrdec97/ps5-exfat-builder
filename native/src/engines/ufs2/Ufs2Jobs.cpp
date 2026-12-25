@@ -4,6 +4,7 @@
 #include "core/FileUtil.h"
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
+#include "engines/general/PackedGames.h"
 #include "engines/ufs2/Module.h"
 #include "core/ArchiveStream.h"
 #include "engines/ufs2/Ufs2Ampr.h"
@@ -545,20 +546,20 @@ public:
             outcome.verification = v.verification == Verification::Skipped ? Verification::Passed : v.verification;
             outcome.verificationDetail = v.verification == Verification::Skipped ? QStringLiteral("Structure check passed.") : v.detail;
             if (outcome.verification == Verification::Passed && depth == CompareDepth::Full) {
-                // No source to compare with: read every file back instead.
-                FW_TRY_ASSIGN(auto reader, Ufs2Reader::open(image()));
-                FW_TRY_ASSIGN(SourceTree tree, reader->loadTree(ctx.token));
-                ctx.progress->beginPhase(1, tree.totalBytes, tree.fileCount);
-                auto read = readEveryFile(*reader, tree, ctx.token, ctx.progress, ioBufferBytes(ctx.settings),
-                                          general::readersAtOnce(ctx.settings, {image()}));
-                if (!read.ok()) {
-                    if (read.error().code != ErrorCode::CorruptData)
-                        return read.takeError();
+                // No source to compare with: read every file back instead, a
+                // packed game's through its packs.
+                FW_TRY_ASSIGN(const auto packed, general::readPackedGame(image(), true, ctx, [&](qint64 bytes, qint64 files) {
+                                  ctx.progress->beginPhase(1, bytes, files);
+                              }));
+                if (packed && !packed->damage.isEmpty()) {
                     outcome.verification = Verification::Failed;
-                    outcome.verificationDetail = read.error().message;
+                    outcome.verificationDetail = QStringLiteral("The game's %1 packs are damaged: %2").arg(packed->packs, packed->damage);
+                } else if (packed) {
+                    outcome.verificationDetail =
+                        QStringLiteral("Structure check passed; %1 (%2) read back without errors, unpacked from the game's %3 packs.")
+                            .arg(counted(packed->files, "file", "files"), formatBytes(packed->bytes), packed->packs);
                 } else {
-                    outcome.verificationDetail = QStringLiteral("Structure check passed; %1 (%2) read back without errors.")
-                                                     .arg(counted(tree.fileCount, "file", "files"), formatBytes(read.value()));
+                    FW_TRY(readFiles(ctx, outcome));
                 }
             }
         }
@@ -573,6 +574,25 @@ public:
     }
 
 private:
+    Status readFiles(JobContext& ctx, JobOutcome& outcome) const
+    {
+        FW_TRY_ASSIGN(auto reader, Ufs2Reader::open(image()));
+        FW_TRY_ASSIGN(SourceTree tree, reader->loadTree(ctx.token));
+        ctx.progress->beginPhase(1, tree.totalBytes, tree.fileCount);
+        auto read = readEveryFile(*reader, tree, ctx.token, ctx.progress, ioBufferBytes(ctx.settings),
+                                  general::readersAtOnce(ctx.settings, {image()}));
+        if (!read.ok()) {
+            if (read.error().code != ErrorCode::CorruptData)
+                return read.takeError();
+            outcome.verification = Verification::Failed;
+            outcome.verificationDetail = read.error().message;
+            return success();
+        }
+        outcome.verificationDetail = QStringLiteral("Structure check passed; %1 (%2) read back without errors.")
+                                         .arg(counted(tree.fileCount, "file", "files"), formatBytes(read.value()));
+        return success();
+    }
+
     QString image() const { return absolute(m_p.value(QStringLiteral("image")).toString()); }
     QString source() const { return absolute(m_p.value(QStringLiteral("source")).toString()); }
     QJsonObject m_p;

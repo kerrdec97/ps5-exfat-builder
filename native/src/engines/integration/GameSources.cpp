@@ -16,6 +16,7 @@
 #include "engines/fpkg/DumpRules.h"
 #include "engines/fpkg/SourceStager.h"
 #include "engines/general/Module.h"
+#include "engines/general/PackedGames.h"
 #include "engines/integration/ZstdImage.h"
 #include "engines/pfs/Module.h"
 #include "engines/ufs2/Module.h"
@@ -926,6 +927,88 @@ void registerGameJobs(ModuleContext& ctx)
     ctx.jobs.add(kGameExtractJob, QStringLiteral("Extract a game"),
                  [](const QJsonObject& p) -> Result<std::unique_ptr<Job>> { return std::unique_ptr<Job>(new GameExtractJob(p)); });
 }
+
+namespace {
+
+// Every file of a packed game to its end, its packs unpacked as they are read.
+Result<std::optional<general::PackedGameRead>> readPackedGameOf(const QString& image, bool everyFile, JobContext& ctx,
+                                                                const general::PackedGameBegin& begin)
+{
+    const std::optional<general::PackedGameRead> none;
+    const auto notRead = [&](const Error& e) {
+        ctx.log.warn(QStringLiteral("The packs in this image were not unpacked: %1").arg(e.message));
+        return none;
+    };
+    auto opened = openGameFiles(image, ctx.token);
+    if (!opened.ok()) {
+        const ErrorCode c = opened.error().code;
+        if (c == ErrorCode::Cancelled || c == ErrorCode::IoError)
+            return opened.takeError();
+        return notRead(opened.error()); // the caller has checked the image itself
+    }
+    const std::shared_ptr<ampr::GameFiles> files = std::move(opened).value();
+    const ampr::PackKind kind = ampr::detectPackKind(*files);
+    if (kind == ampr::PackKind::None)
+        return none;
+    general::PackedGameRead r;
+    r.packs = ampr::packKindName(kind);
+    const auto damaged = [&](const Error& e) { return e.code == ErrorCode::CorruptData || e.code == ErrorCode::NotFound; };
+    auto unpacked = ampr::UnpackedGame::open(files, ctx.token);
+    if (!unpacked.ok()) {
+        if (damaged(unpacked.error())) {
+            r.damage = unpacked.error().message;
+            return std::optional(r);
+        }
+        if (unpacked.error().code == ErrorCode::Unsupported)
+            return notRead(unpacked.error());
+        return unpacked.takeError();
+    }
+    const std::shared_ptr<ampr::UnpackedGame> game = std::move(unpacked).value();
+    std::vector<int> items;
+    for (int i = 0; i < int(game->items().size()); ++i) {
+        const ampr::GameItem& it = game->items()[size_t(i)];
+        if (it.isDir || (!everyFile && !game->isPacked(i)))
+            continue;
+        items.push_back(i);
+        r.bytes += it.size;
+    }
+    r.files = qint64(items.size());
+    begin(r.bytes, r.files);
+    const int threads = general::readersAtOnce(ctx.settings, {image});
+    std::vector<std::vector<char>> buffers(size_t(std::max(1, threads)));
+    const Status read = ampr::forEachGameFile(game, items, threads, ctx.token, [&](ampr::GameFiles& from, size_t k, int worker) -> Status {
+        const ampr::GameItem& it = from.items()[size_t(items[k])];
+        std::vector<char>& buf = buffers[size_t(worker)];
+        if (buf.empty())
+            buf.resize(size_t(1) << 20);
+        for (qint64 pos = 0; pos < it.size;) {
+            if (!ctx.token.checkpoint())
+                return Error::cancelled();
+            auto n = from.read(items[k], pos, buf.data(), std::min<qint64>(qint64(buf.size()), it.size - pos));
+            if (!n.ok())
+                return damaged(n.error()) ? Error(ErrorCode::CorruptData, QStringLiteral("%1 does not unpack: %2").arg(it.path, n.error().message))
+                                          : n.takeError();
+            if (*n <= 0)
+                return Error(ErrorCode::CorruptData, QStringLiteral("%1 could not be read back.").arg(it.path));
+            pos += *n;
+            if (ctx.progress)
+                ctx.progress->advance(*n);
+        }
+        if (ctx.progress)
+            ctx.progress->advanceFiles(1);
+        return success();
+    });
+    if (!read.ok()) {
+        if (!damaged(read.error()))
+            return read.error();
+        r.damage = read.error().message;
+    }
+    return std::optional(r);
+}
+
+} // namespace
+
+void registerPackedGameReader() { general::setPackedGameReader(readPackedGameOf); }
 
 void registerFpkgGameStager() { fpkg::registerSourceStager(std::make_shared<FpkgGameStager>()); }
 

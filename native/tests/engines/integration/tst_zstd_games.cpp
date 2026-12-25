@@ -203,6 +203,61 @@ private slots:
         }
     }
 
+    // Verifying an image on its own unpacks the packs in it: to the image a
+    // pack is a file like any other, so damage in one read back as "intact".
+    void verifyFindsDamageInsideThePacks()
+    {
+        Env env(m_root.filePath(QStringLiteral("e-verify")));
+        const QString out = m_root.filePath(QStringLiteral("zstd-verify"));
+        const QString packed = out + QStringLiteral("/packed");
+        auto r = env.run(ampr::kPackJob, {{QStringLiteral("source"), m_game}, {QStringLiteral("output"), packed}});
+        QVERIFY2(succeeded(r), qPrintable(describe(r)));
+
+        const struct {
+            const char *format, *build, *verify;
+        } kinds[] = {{"exfat", "image.exfat.build", "image.exfat.verify"},
+                     {"ffpkg", "image.ffpkg.build", "image.ffpkg.verify"},
+                     {"ffpfs", "image.pfs.build", "image.pfs.verify"},
+                     {"ffpfsc", "image.pfs.build", "image.pfs.verify"}};
+        const auto buildAll = [&](const QString& name) {
+            for (const auto& k : kinds) {
+                const QString image = out + u'/' + name + u'.' + QLatin1String(k.format);
+                auto built = env.run(QLatin1String(k.build), {{QStringLiteral("source"), packed},
+                                                              {QStringLiteral("output"), image},
+                                                              {QStringLiteral("format"), QLatin1String(k.format)}});
+                if (!succeeded(built))
+                    return QLatin1String(k.format) + u' ' + describe(built);
+            }
+            return QString();
+        };
+        QCOMPARE(buildAll(QStringLiteral("good")), QString());
+
+        // One byte of the packed text file's compressed piece.
+        QFile volume(packed + u'/' + ampr::zstdVolumeName(0));
+        QVERIFY(volume.open(QIODevice::ReadWrite));
+        const QByteArray bytes = volume.readAll();
+        const qsizetype frame = bytes.indexOf(QByteArray("\x28\xB5\x2F\xFD", 4));
+        QVERIFY(frame > 0);
+        QVERIFY(volume.seek(frame + 40));
+        QVERIFY(volume.putChar(char(bytes.at(frame + 40) ^ 0x10)));
+        volume.close();
+        QCOMPARE(buildAll(QStringLiteral("damaged")), QString());
+
+        for (const auto& k : kinds) {
+            const QString suffix = u'.' + QLatin1String(k.format);
+            auto good = env.run(QLatin1String(k.verify), {{QStringLiteral("image"), out + QStringLiteral("/good") + suffix}});
+            QVERIFY2(succeeded(good), qPrintable(suffix + describe(good)));
+            QCOMPARE(good->outcome->verification, Verification::Passed);
+            QVERIFY2(good->outcome->verificationDetail.contains(QStringLiteral("zstd packs")), qPrintable(good->outcome->verificationDetail));
+
+            auto bad = env.run(QLatin1String(k.verify), {{QStringLiteral("image"), out + QStringLiteral("/damaged") + suffix}});
+            QVERIFY2(bad && bad->outcome, qPrintable(suffix + describe(bad)));
+            QCOMPARE(bad->outcome->verification, Verification::Failed);
+            QVERIFY2(bad->outcome->verificationDetail.contains(QStringLiteral("data/strings/ja.txt")),
+                     qPrintable(suffix + bad->outcome->verificationDetail));
+        }
+    }
+
     // The packer writes ampr_emu.index for the game as the game sees it (the
     // files inside the packs included). The image build that follows must not
     // replace it, whatever the user's "AMPR file index" settings say.

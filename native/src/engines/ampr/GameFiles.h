@@ -104,6 +104,7 @@ public:
     Result<std::shared_ptr<GameFiles>> another(const CancellationToken& token) const override;
 
     PackKind kind() const { return m_kind; }
+    bool isPacked(int index) const { return m_sources[size_t(index)].packed; } // served from the packs
     qint64 packedFiles() const { return m_packedFiles; }
     qint64 packedBytes() const { return m_packedBytes; }
     QStringList droppedFiles() const { return m_dropped; } // the pack files left out

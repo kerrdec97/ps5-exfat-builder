@@ -738,6 +738,7 @@ void registerModule(ModuleContext& ctx)
     // FPKG builds from images and packed folders stage only what the package keeps.
     registerFpkgGameStager();
     registerImageLister(); // conversions build from the files of another image
+    registerPackedGameReader();
     registerGameJobs(ctx);
 
     const JobFactory* factory = &ctx.jobs;

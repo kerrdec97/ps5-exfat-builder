@@ -42,5 +42,8 @@ std::optional<QString> findGameRoot(const ampr::GameFiles& files);
 
 void registerGameJobs(ModuleContext& ctx);
 void registerFpkgGameStager();
+// Lets the images' own verify jobs unpack the packs of the game inside
+// (general/PackedGames.h).
+void registerPackedGameReader();
 
 } // namespace fw::integration

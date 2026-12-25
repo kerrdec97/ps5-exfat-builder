@@ -13,6 +13,7 @@
 #include "engines/exfat/PlatformFs.h"
 #include "engines/general/Fingerprint.h"
 #include "engines/general/Module.h"
+#include "engines/general/PackedGames.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -594,7 +595,15 @@ private:
                 ++files;
                 bytes += e.size;
             }
+        // A packed game is read through its packs, whose compressed parts have checksums.
+        std::optional<general::PackedGameRead> packed;
         if (full) {
+            FW_TRY_ASSIGN(packed, general::readPackedGame(m_image, true, ctx,
+                                                          [&](qint64 b, qint64 n) { ctx.progress->beginPhase(1, b, n); }));
+        }
+        if (packed && !packed->damage.isEmpty())
+            return damaged(QStringLiteral("The game's %1 packs are damaged: %2").arg(packed->packs, packed->damage), {packed->damage});
+        if (full && !packed) {
             ctx.progress->beginPhase(1, bytes, files);
             ImageFileStream stream(m_image, reader->geometry());
             FW_TRY(stream.open());
@@ -621,9 +630,11 @@ private:
             }
         }
         o.verification = Verification::Passed;
-        o.verificationDetail = full ? QStringLiteral("Structure intact; %1 (%2) read back without errors.")
-                                          .arg(counted(files, "file", "files"), formatBytes(bytes))
-                                    : QStringLiteral("Structure intact; %1.").arg(counted(files, "file", "files"));
+        o.verificationDetail = packed ? QStringLiteral("Structure intact; %1 (%2) read back without errors, unpacked from the game's %3 packs.")
+                                            .arg(counted(packed->files, "file", "files"), formatBytes(packed->bytes), packed->packs)
+                               : full ? QStringLiteral("Structure intact; %1 (%2) read back without errors.")
+                                            .arg(counted(files, "file", "files"), formatBytes(bytes))
+                                      : QStringLiteral("Structure intact; %1.").arg(counted(files, "file", "files"));
         // exFAT keeps no checksum of a file's contents: only a fingerprint
         // made when the image was built proves those.
         o.summary = full ? QStringLiteral("The image's structure is intact and every file can be read.")
