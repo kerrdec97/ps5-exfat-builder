@@ -1,6 +1,7 @@
 #include "app/pages/ImageToolsPage.h"
 
 #include "app/AppContext.h"
+#include "app/pages/ActionBar.h"
 #include "app/pages/CompareResultSheet.h"
 #include "app/pages/HexPreviewSheet.h"
 #include "app/pages/MakeSmallerSheet.h"
@@ -9,7 +10,6 @@
 #include "app/services/JobSubmit.h"
 #include "app/ui/Components.h"
 #include "app/ui/Icons.h"
-#include "app/ui/Motion.h"
 #include "app/ui/Sheet.h"
 #include "core/FileUtil.h"
 #include "core/Tr.h"
@@ -20,13 +20,9 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontMetrics>
 #include <QHeaderView>
 #include <QJsonArray>
-#include <QKeyEvent>
 #include <QMenu>
-#include <QMouseEvent>
-#include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
 #include <QStyledItemDelegate>
@@ -103,196 +99,6 @@ QString imageNameProblem(const QString& name, const QString& format)
     // exFAT has the Windows rules; a UFS2 image (.ffpkg) takes any other name.
     return format == QLatin1String("ffpkg") ? QString() : gameinfo::folderNameProblem(name);
 }
-
-// The four actions as one row of tiles: icon square, title, one short line.
-// Selection uses the signature gradient like ChoiceTiles; two columns when narrow.
-class ActionBar : public QWidget {
-public:
-    struct Item {
-        QString title, text, icon, tip;
-        bool enabled = true;
-    };
-    std::function<void(int)> onChanged;
-
-    explicit ActionBar(QWidget* parent) : QWidget(parent)
-    {
-        setFocusPolicy(Qt::StrongFocus);
-        setMouseTracking(true);
-        setAttribute(Qt::WA_Hover);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        setAccessibleName(FW_TR("Action"));
-        setProperty("fwRole", "choice"); // one control to a screen reader, its value the current action (V-13)
-        m_hover = new motion::HoverFade(this, [this](int i) {
-            if (i >= 0 && i < int(m_items.size()))
-                update(tile(i));
-        });
-        m_glow = new SelectionGlow(this);
-    }
-    void add(const QString& title, const QString& text, const QString& icon)
-    {
-        m_items.push_back({title, text, icon, {}, true});
-        m_hover->reset();
-        updateGeometry();
-        syncGlow();
-    }
-    void setEnabledAt(int i, bool on, const QString& tip = {})
-    {
-        m_items[size_t(i)].enabled = on;
-        m_items[size_t(i)].tip = tip;
-        update();
-    }
-    bool enabledAt(int i) const { return m_items[size_t(i)].enabled; }
-    int current() const { return m_current; }
-    void setCurrent(int i)
-    {
-        if (i == m_current || i < 0 || i >= int(m_items.size()))
-            return;
-        m_current = i;
-        setAccessibleDescription(FW_TR("Selected: %1").arg(m_items[size_t(i)].title)); // the tiles are painted, not widgets
-        setProperty("fwChoiceValue", m_items[size_t(i)].title);
-        update();
-        syncGlow();
-        if (onChanged)
-            onChanged(i);
-    }
-    bool hasHeightForWidth() const override { return true; }
-    int heightForWidth(int w) const override
-    {
-        const int rows = (int(m_items.size()) + columns(w) - 1) / columns(w);
-        return rows * kH + (rows - 1) * kGap;
-    }
-    QSize sizeHint() const override { return {720, heightForWidth(720)}; }
-    QSize minimumSizeHint() const override { return {300, kH}; }
-
-protected:
-    int columns(int w) const { return w >= int(m_items.size()) * 150 + (int(m_items.size()) - 1) * kGap ? int(m_items.size()) : 2; }
-    QRect tile(int i) const
-    {
-        const int cols = columns(width());
-        const int w = (width() - (cols - 1) * kGap) / cols;
-        return mirrored(this, QRect((i % cols) * (w + kGap), (i / cols) * (kH + kGap), w, kH)); // RTL: first at the right
-    }
-    int at(const QPoint& p) const
-    {
-        for (int i = 0; i < int(m_items.size()); ++i)
-            if (tile(i).contains(p))
-                return i;
-        return -1;
-    }
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const qreal dpr = devicePixelRatioF();
-        for (int i = 0; i < int(m_items.size()); ++i) {
-            const Item& it = m_items[size_t(i)];
-            const QRectF tileR = QRectF(tile(i)).adjusted(0.5, 0.5, -0.5, -0.5);
-            // The inside is worked out left to right and mirrored as it is drawn.
-            const QRectF r = mirrored(this, tileR);
-            const auto vis = [this](const QRectF& x) { return mirrored(this, x); };
-            const bool sel = i == m_current;
-            const qreal hov = it.enabled && !sel ? m_hover->amount(i) : 0.0; // the hover tint fades
-            if (sel) {
-                p.setPen(Qt::NoPen);
-                p.setBrush(color::bg_2);
-                p.drawRoundedRect(tileR, radius::md, radius::md);
-                p.setBrush(accentGradient(tileR, 40));
-                p.drawRoundedRect(tileR, radius::md, radius::md);
-                p.setPen(QPen(QBrush(accentGradient(tileR, 230)), 1.5));
-                p.setBrush(Qt::NoBrush);
-                p.drawRoundedRect(tileR.adjusted(0.5, 0.5, -0.5, -0.5), radius::md, radius::md);
-            } else {
-                // The tiles sit on the page, between two cards: plates like them.
-                paintPlate(p, tileR, radius::md, hov);
-            }
-            const QRectF ir = vis(QRectF(r.left() + kPad, r.center().y() - 17, 34, 34));
-            p.setPen(Qt::NoPen);
-            p.setBrush(sel ? QBrush(accentFillGradient(ir)) : QBrush(color::bg_4)); // white only on the fill gradient
-            p.drawRoundedRect(ir, 10, 10);
-            const QColor glyph = sel ? color::on_accent : it.enabled ? color::fg_2 : color::fg_5;
-            p.drawPixmap(QRectF(ir.center().x() - 9, ir.center().y() - 9, 18, 18).toRect(), iconPixmap(it.icon, 18, glyph, dpr));
-            const qreal tx = r.left() + kPad + 34 + kPad;
-            const qreal tw = r.right() - kPad - tx;
-            p.setFont(font::bodyStrong());
-            p.setPen(it.enabled ? color::fg_0 : color::fg_5);
-            p.drawText(vis(QRectF(tx, r.center().y() - 19, tw, 20)), Qt::AlignLeft | Qt::AlignVCenter,
-                       QFontMetrics(font::bodyStrong()).elidedText(it.title, Qt::ElideRight, int(tw)));
-            p.setFont(font::caption());
-            p.setPen(it.enabled ? (sel ? color::fg_2 : color::fg_3) : color::fg_6);
-            p.drawText(vis(QRectF(tx, r.center().y() + 1, tw, 18)), Qt::AlignLeft | Qt::AlignVCenter,
-                       QFontMetrics(font::caption()).elidedText(it.text, Qt::ElideRight, int(tw)));
-            if (hasFocus() && sel) {
-                p.setPen(QPen(color::focus, 2));
-                p.setBrush(Qt::NoBrush);
-                p.drawRoundedRect(tileR.adjusted(-3, -3, 3, 3), radius::md + 3, radius::md + 3);
-            }
-        }
-    }
-    void mousePressEvent(QMouseEvent* e) override
-    {
-        if (e->button() != Qt::LeftButton)
-            return;
-        const int i = at(e->position().toPoint());
-        if (i >= 0 && m_items[size_t(i)].enabled) {
-            setFocus(Qt::MouseFocusReason);
-            setCurrent(i);
-        }
-    }
-    void mouseMoveEvent(QMouseEvent* e) override
-    {
-        const int i = at(e->position().toPoint());
-        if (i != m_hover->hovered()) {
-            m_hover->setHovered(i);
-            // Why a tile cannot be chosen, or its second line when a narrow tile cuts it.
-            QString tip = i >= 0 ? m_items[size_t(i)].tip : QString();
-            if (i >= 0 && tip.isEmpty()
-                && QFontMetrics(font::caption()).horizontalAdvance(m_items[size_t(i)].text) > tile(i).width() - 2 * kPad - 34 - kPad - 1)
-                tip = m_items[size_t(i)].text;
-            setToolTip(tip);
-            setCursor(i >= 0 && m_items[size_t(i)].enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
-        }
-    }
-    void leaveEvent(QEvent*) override { m_hover->setHovered(-1); }
-    void resizeEvent(QResizeEvent* e) override
-    {
-        QWidget::resizeEvent(e);
-        syncGlow();
-    }
-    void keyPressEvent(QKeyEvent* e) override
-    {
-        // Left and right as they are on screen.
-        const bool rtl = isRightToLeft();
-        const int k = e->key();
-        const int step = k == Qt::Key_Down || k == (rtl ? Qt::Key_Left : Qt::Key_Right) ? 1
-                       : k == Qt::Key_Up || k == (rtl ? Qt::Key_Right : Qt::Key_Left) ? -1 : 0;
-        if (!step) {
-            QWidget::keyPressEvent(e);
-            return;
-        }
-        for (int i = m_current + step; i >= 0 && i < int(m_items.size()); i += step)
-            if (m_items[size_t(i)].enabled) {
-                setCurrent(i);
-                break;
-            }
-    }
-
-private:
-    // The selected tile's soft glow lies outside the tile: its own widget draws it.
-    void syncGlow()
-    {
-        const bool any = m_current >= 0 && m_current < int(m_items.size());
-        m_glow->setItemRect(any ? QRectF(tile(m_current)).adjusted(0.5, 0.5, -0.5, -0.5) : QRectF(), radius::md);
-    }
-    static constexpr int kH = 64;
-    static constexpr int kGap = 10;
-    static constexpr int kPad = 10; // around the icon square; 10 leaves the second line room at form width
-    std::vector<Item> m_items;
-    int m_current = 0;
-    motion::HoverFade* m_hover; // which tile the pointer is over; the tint fades
-    SelectionGlow* m_glow;
-};
-
-ActionBar* bar(QWidget* w) { return static_cast<ActionBar*>(w); }
 
 // Rows of the app's compact height (28 px), whatever the font gives.
 class CompactRowDelegate : public ItemDelegate {
@@ -942,11 +748,11 @@ void ImageToolsPage::setAction(Action a)
     if (!m_path.isEmpty() && !isActionEnabled(a))
         return;
     m_action = a;
-    if (bar(m_actionsBar)->current() != int(a)) {
-        auto keep = bar(m_actionsBar)->onChanged;
-        bar(m_actionsBar)->onChanged = nullptr;
-        bar(m_actionsBar)->setCurrent(int(a));
-        bar(m_actionsBar)->onChanged = keep;
+    if (m_actionsBar->current() != int(a)) {
+        auto keep = m_actionsBar->onChanged;
+        m_actionsBar->onChanged = nullptr;
+        m_actionsBar->setCurrent(int(a));
+        m_actionsBar->onChanged = keep;
     }
     clearFormError();
     updateActions();
@@ -957,7 +763,7 @@ void ImageToolsPage::setAction(Action a)
 void ImageToolsPage::updateActions()
 {
     const bool open = !m_path.isEmpty() && m_summary.exists && !m_summary.format.isEmpty();
-    auto* ab = bar(m_actionsBar);
+    auto* ab = m_actionsBar;
     const QString f = m_summary.format;
     ab->setEnabledAt(int(Action::Extract), open);
     ab->setEnabledAt(int(Action::Verify), open);

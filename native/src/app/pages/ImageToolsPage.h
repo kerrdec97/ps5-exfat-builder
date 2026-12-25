@@ -42,6 +42,7 @@ class Switch;
 
 namespace fw::pages {
 
+class ActionBar;
 class SpaceNote;
 
 class CompareResultSheet;
@@ -192,7 +193,7 @@ private:
     ui::ElideLabel* m_stripPath = nullptr;
     QPushButton* m_smaller = nullptr; // Make smaller…
     ui::MessageRow* m_imageMsg = nullptr;
-    QWidget* m_actionsBar = nullptr; // ActionBar (anonymous namespace)
+    ActionBar* m_actionsBar = nullptr;
     QWidget* m_extractPanel = nullptr;
     QWidget* m_unpackRow = nullptr;
     ui::Switch* m_unpackPacks = nullptr;

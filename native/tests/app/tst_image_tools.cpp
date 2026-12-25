@@ -9,6 +9,7 @@
 
 #include "app/AppContext.h"
 #include "app/MainWindow.h"
+#include "app/pages/ActionBar.h"
 #include "app/pages/BuildImagePage.h"
 #include "app/pages/CompareResultSheet.h"
 #include "app/pages/HexPreviewSheet.h"
@@ -33,10 +34,14 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFontMetrics>
+#include <QImage>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSettings>
@@ -195,6 +200,131 @@ private slots:
         m_ffpfsc = build(jobs::kFormatFfpfsc, m_src, QStringLiteral("game"));
         QVERIFY(!m_ffpfsc.isEmpty());
         m_ctx->queue().clearFinished();
+    }
+
+    // The four actions say what they do in every language, at every width the
+    // form can have: no title and no text is cut with "…". (A tile that cuts
+    // something says it whole in its tooltip.)
+    void actionTilesShowTheirWholeTexts()
+    {
+        const auto cutTexts = [](pages::ActionBar& bar) {
+            QStringList cut;
+            for (int i = 0; i < bar.count(); ++i) {
+                const QPointF at = bar.tileRect(i).center();
+                QMouseEvent move(QEvent::MouseMove, at, bar.mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+                QApplication::sendEvent(&bar, &move);
+                if (!bar.toolTip().isEmpty())
+                    cut << bar.toolTip();
+            }
+            QEvent leave(QEvent::Leave);
+            QApplication::sendEvent(&bar, &leave);
+            return cut;
+        };
+
+        // The page itself, from its narrowest window to a wide one.
+        auto* page = qobject_cast<pages::ImageToolsPage*>(m_window->page(QStringLiteral("imagetools")));
+        QVERIFY(page);
+        m_window->navigate(QStringLiteral("imagetools"), {{QStringLiteral("source"), m_exfat}});
+        QTRY_VERIFY(page->isActionEnabled(pages::ImageToolsPage::Action::Edit));
+        pages::ActionBar* inPage = nullptr;
+        for (QWidget* w : page->findChildren<QWidget*>())
+            if (auto* b = dynamic_cast<pages::ActionBar*>(w))
+                inPage = b;
+        QVERIFY(inPage);
+        const QSize before = m_window->size();
+        const auto back = qScopeGuard([&] { m_window->resize(before); });
+        int narrowest = 10000, widest = 0;
+        for (const int w : {m_window->minimumWidth(), 1100, 1280, 1440, 1920}) {
+            m_window->resize(w, 920);
+            QTRY_COMPARE(inPage->height(), inPage->heightForWidth(inPage->width())); // the page gives it the room it asks for
+            QVERIFY2(cutTexts(*inPage).isEmpty(), qPrintable(QStringLiteral("window %1: %2").arg(w).arg(cutTexts(*inPage).join(u'|'))));
+            narrowest = std::min(narrowest, inPage->width());
+            widest = std::max(widest, inPage->width());
+        }
+
+        // Every language that is shipped. Without a real font (Windows, off
+        // screen) every letter is as wide as an "M", twice what a screen shows:
+        // the longest texts then need 40 px more than the narrowest form has.
+        const QFontMetrics fm(theme::font::caption());
+        if (fm.horizontalAdvance(u'i') == fm.horizontalAdvance(u'M'))
+            narrowest += 40;
+        Q_INIT_RESOURCE(lang); // main() does it in the app
+        const QStringList files = QDir(QStringLiteral(":/lang")).entryList({QStringLiteral("*.json")}, QDir::Files);
+        int languages = 0;
+        QStringList cut;
+        for (const QString& name : files) {
+            if (name.startsWith(u'_'))
+                continue;
+            QFile f(QStringLiteral(":/lang/") + name);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QJsonObject strings = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("strings")).toObject();
+            pages::ActionBar bar;
+            for (const auto& [title, text] : {std::pair("Extract", "Copy the files out"), std::pair("Verify", "Check or compare"),
+                                              std::pair("Convert", "Change the format"), std::pair("Edit", "Change its files")}) {
+                const QString shownTitle = strings.value(QLatin1String(title)).toString(), shownText = strings.value(QLatin1String(text)).toString();
+                QVERIFY2(!shownTitle.isEmpty() && !shownText.isEmpty(), qPrintable(name + u' ' + QLatin1String(text)));
+                bar.add(shownTitle, shownText, QStringLiteral("convert"));
+            }
+            ++languages;
+            for (int w = narrowest; w <= widest; w += 10) {
+                bar.resize(w, bar.heightForWidth(w));
+                const QStringList c = cutTexts(bar);
+                if (!c.isEmpty()) {
+                    cut << QStringLiteral("%1 at %2 px: %3").arg(name).arg(w).arg(c.join(u'|'));
+                    break;
+                }
+                for (int i = 0; i < bar.count(); ++i)
+                    QVERIFY(bar.rect().contains(bar.tileRect(i)));
+            }
+        }
+        QCOMPARE_GE(languages, 42);
+        QVERIFY2(cut.isEmpty(), qPrintable(QStringLiteral("widths %1 to %2, %3 of %4 languages:\n").arg(narrowest).arg(widest).arg(cut.size()).arg(languages)
+                                           + cut.join(u'\n')));
+    }
+
+    // A text that needs it is painted on a second line, inside its tile; the
+    // tiles are higher only then, and all of them alike.
+    void actionTileTextsWrap()
+    {
+        const auto make = [](pages::ActionBar& bar, const QString& text) {
+            bar.add(QStringLiteral("Extract"), text, QStringLiteral("folder_out"));
+            for (const QString& title : {QStringLiteral("Verify"), QStringLiteral("Convert"), QStringLiteral("Edit")})
+                bar.add(title, QStringLiteral("Go"), QStringLiteral("convert"));
+            bar.setCurrent(3); // the tile looked at is a plain one
+            bar.resize(720, bar.heightForWidth(720));
+        };
+        // Whether something is drawn in rows `from` to `to` of tile 0, right of its icon.
+        const auto ink = [](pages::ActionBar& bar, int from, int to) {
+            const QImage img = bar.grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const qreal dpr = img.devicePixelRatio();
+            const QRect tile = bar.tileRect(0);
+            int darkest = 255, lightest = 0;
+            for (int y = tile.top() + from; y < tile.top() + to; ++y)
+                for (int x = tile.left() + 54; x < tile.right() - 8; ++x) {
+                    const int g = qGray(img.pixel(int(x * dpr), int(y * dpr)));
+                    darkest = std::min(darkest, g);
+                    lightest = std::max(lightest, g);
+                }
+            return lightest - darkest > 40;
+        };
+        pages::ActionBar shortText, longText;
+        make(shortText, QStringLiteral("Copy"));
+        // Longer than one line and shorter than two, in whatever font this system has.
+        QString twoLines = QStringLiteral("Copy");
+        while (QFontMetrics(theme::font::caption()).horizontalAdvance(twoLines) < 125)
+            twoLines += QStringLiteral(" it");
+        make(longText, twoLines);
+        QCOMPARE(shortText.tileRect(0).height(), 64);
+        QCOMPARE(longText.tileRect(0).height(), 80);
+        QCOMPARE(longText.tileRect(3).height(), 80);
+        QCOMPARE(longText.tileRect(3).top(), longText.tileRect(0).top()); // still one row
+        QVERIFY(ink(shortText, 36, 50) && !ink(shortText, 52, 62));
+        QVERIFY(ink(longText, 36, 50) && ink(longText, 52, 66) && !ink(longText, 70, 78));
+        // A word that is wider than a tile of the row: two tiles per row instead of a cut word.
+        pages::ActionBar longWord;
+        make(longWord, QStringLiteral("Gesamtdateisystemherauskopieren"));
+        QVERIFY(longWord.tileRect(2).top() > longWord.tileRect(0).bottom());
+        QCOMPARE(longWord.heightForWidth(720), longWord.tileRect(3).bottom() + 1);
     }
 
     // The v5.0 keys still work: they open Image tools with the action selected.

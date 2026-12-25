@@ -745,11 +745,21 @@ constexpr int kTileMin3 = 170;   // three per row
 constexpr int kTileMin2 = 190;   // two per row
 constexpr int kTileLines = 3;    // description lines at most (the rest is cut with "…", whole on hover)
 
-QStringList wrapText(const QString& text, const QFont& font, int width, int maxLines)
+} // namespace
+
+QStringList wrapText(const QString& text, const QFont& font, int width, int maxLines, bool* cut)
 {
+    if (cut)
+        *cut = !text.isEmpty() && width <= 10;
     QStringList out;
     if (text.isEmpty() || width <= 10)
         return out;
+    // A line that is wider all the same (one long word) ends in "…" too.
+    const auto add = [&](const QString& line) {
+        out << QFontMetrics(font).elidedText(line, Qt::ElideRight, width);
+        if (cut && out.last() != line)
+            *cut = true;
+    };
     QTextLayout layout(text, font);
     layout.beginLayout();
     while (out.size() < maxLines) {
@@ -760,34 +770,21 @@ QStringList wrapText(const QString& text, const QFont& font, int width, int maxL
         const int start = line.textStart();
         const int len = line.textLength();
         if (out.size() == maxLines - 1 && start + len < text.size()) {
-            out << QFontMetrics(font).elidedText(text.mid(start), Qt::ElideRight, width);
+            add(text.mid(start));
             break;
         }
-        out << text.mid(start, len).trimmed();
+        add(text.mid(start, len).trimmed());
     }
     layout.endLayout();
     return out;
 }
 
-// Whether `text` takes at most `maxLines` lines of `width` (wrapText() cuts the rest with "…").
 bool fitsLines(const QString& text, const QFont& font, int width, int maxLines)
 {
-    if (text.isEmpty())
-        return true;
-    if (width <= 10)
-        return false;
-    QTextLayout layout(text, font);
-    layout.beginLayout();
-    int lines = 0;
-    for (QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
-        line.setLineWidth(width);
-        ++lines;
-    }
-    layout.endLayout();
-    return lines <= maxLines;
+    bool cut = false;
+    wrapText(text, font, width, maxLines, &cut);
+    return !cut;
 }
-
-} // namespace
 
 OptionTiles::OptionTiles(QWidget* parent) : QWidget(parent)
 {

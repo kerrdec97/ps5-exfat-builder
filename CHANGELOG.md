@@ -106,6 +106,8 @@ image is now really read back from the disk (see Checks below). All numbers:
 * Cancel says what happens to the unfinished file. Folder settings show the
   folder that is used. Whole first sentences instead of cut ones. Buttons wrap
   instead of being cut off. DLC says above the list that fpkg-cli is missing.
+* The four actions of Image tools show their whole text in every language: it
+  takes a second line where it needs one. So do the texts in a drop zone.
 * All new texts in 42 languages. In Arabic, Persian, Hebrew and Urdu, a sign stays
   at its Latin name: "ShadowMount+" and ".zstd", no longer "+ShadowMount" and
   "zstd.".

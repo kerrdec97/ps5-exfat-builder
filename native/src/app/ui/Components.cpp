@@ -446,6 +446,22 @@ void DropZone::setCompact(bool compact)
 
 QSize DropZone::sizeHint() const { return {480, m_compact ? 96 : 148}; }
 
+namespace {
+constexpr int kZoneLines = 2;  // of the title and of the text, at most
+constexpr int kZoneLineH = 16; // a line of the text
+} // namespace
+
+int DropZone::textWidth() const { return width() - 2 - (m_compact ? 22 + 40 + 16 + 16 : 32); }
+
+bool DropZone::isCut() const
+{
+    const auto cut = [w = textWidth()](const QString& text, const QFont& font) {
+        const QStringList lines = wrapLines(text, font, w, kZoneLines);
+        return lines.isEmpty() ? !text.isEmpty() : lines.last().endsWith(u'…') && !text.endsWith(u'…');
+    };
+    return cut(m_title, font::bodyStrong()) || cut(m_text, font::caption());
+}
+
 void DropZone::enterEvent(QEnterEvent* e)
 {
     m_hover->animateTo(1.0);
@@ -496,27 +512,36 @@ void DropZone::paintEvent(QPaintEvent*)
         drawIconFade(p, QRectF(ir.center().x() - glyph / 2.0, ir.center().y() - glyph / 2.0, glyph, glyph).toRect(), m_icon,
                      glyph, color::fg_2, color::on_accent, active, dpr);
     };
+    // Title and text take a second line where they need one. The block they
+    // make (with the icon above it, unless compact) stays in the middle, so
+    // the zone keeps its height.
+    const QStringList title = wrapLines(m_title, font::bodyStrong(), textWidth(), kZoneLines);
+    const QStringList text = wrapLines(m_text, font::caption(), textWidth(), kZoneLines);
+    const int titleLineH = title.size() > 1 ? 18 : 20;
+    const int blockH = int(title.size()) * titleLineH + 1 + int(text.size()) * kZoneLineH;
+    const auto writeLines = [&](qreal x, qreal y, qreal w, Qt::Alignment align) {
+        const bool rtl = isRightToLeft();
+        const auto write = [&](const QStringList& lines, const QFont& font, const QColor& color, int lineH) {
+            p.setFont(font);
+            p.setPen(color);
+            for (const QString& l : lines) {
+                p.drawText(mirrored(this, QRectF(x, y, w, lineH)), align, rtl ? bidiSafe(l) : l);
+                y += lineH;
+            }
+        };
+        write(title, font::bodyStrong(), color::fg_0, titleLineH);
+        y += 1;
+        write(text, font::caption(), color::fg_3, kZoneLineH);
+    };
     if (m_compact) {
         const QRectF ir(r.left() + 22, r.center().y() - 20, 40, 40);
         iconSquare(mirrored(this, ir), 11, 20);
         const qreal tx = ir.right() + 16;
-        p.setFont(font::bodyStrong());
-        p.setPen(color::fg_0);
-        p.drawText(mirrored(this, QRectF(tx, r.center().y() - 19, r.right() - tx - 16, 20)), Qt::AlignLeft | Qt::AlignVCenter, m_title);
-        p.setFont(font::caption());
-        p.setPen(color::fg_3);
-        p.drawText(mirrored(this, QRectF(tx, r.center().y() + 1, r.right() - tx - 16, 18)), Qt::AlignLeft | Qt::AlignVCenter,
-                   QFontMetrics(font::caption()).elidedText(m_text, Qt::ElideRight, int(r.right() - tx - 16)));
+        writeLines(tx, r.top() + int(r.height() - blockH) / 2, r.right() - tx - 16, Qt::AlignLeft | Qt::AlignVCenter);
     } else {
-        const QRectF ir(r.center().x() - 24, r.top() + 24, 48, 48);
+        const QRectF ir(r.center().x() - 24, r.top() + int(r.height() - 48 - 12 - blockH) / 2, 48, 48);
         iconSquare(ir, 13, 24);
-        p.setFont(font::bodyStrong());
-        p.setPen(color::fg_0);
-        p.drawText(QRectF(r.left() + 16, ir.bottom() + 12, r.width() - 32, 20), Qt::AlignCenter, m_title);
-        p.setFont(font::caption());
-        p.setPen(color::fg_3);
-        p.drawText(QRectF(r.left() + 16, ir.bottom() + 32, r.width() - 32, 18), Qt::AlignCenter,
-                   QFontMetrics(font::caption()).elidedText(m_text, Qt::ElideRight, int(r.width() - 32)));
+        writeLines(r.left() + 16, ir.bottom() + 12, r.width() - 32, Qt::AlignCenter);
     }
 }
 

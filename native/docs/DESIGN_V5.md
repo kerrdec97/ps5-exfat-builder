@@ -39,7 +39,7 @@ gradient colours of their own).
 | `Card` | Section container (radius 12, sheen). `setTitle(title, rightSlot)`. Inset variant for nested strips. |
 | `Disclosure` | Folded section; `body()`, `setSummary(text, tone)`, `setExpanded`. |
 | `ChoiceTiles` | Large exclusive choices: `addChoice(title, description, icon, value, tag)`. The chosen tile's check sits on the icon's centre line, 14 px in from the end, as in `pages::OptionTiles`. |
-| `DropZone` | Folder/file pick + drop target; emits `clicked()`; `setHighlighted` while dragging. |
+| `DropZone` | Folder/file pick + drop target; emits `clicked()`; `setHighlighted` while dragging. Title and text take up to two lines each, the height stays. |
 | `IconTile` | Rounded icon square (page headers, strips, stats); `setTone`. |
 | `HeroBanner` | Home welcome banner with `actions()`. |
 | `StatTile` | Overline + big value + caption, clickable. |

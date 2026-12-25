@@ -260,6 +260,12 @@ void setDriveSpaceHookForTests(std::function<DriveSpace(const QString& folder)> 
 // not read as a stray glyph. The button keeps its size, icon and tooltip.
 void outlineIconButton(ui::IconButton* button);
 
+// `text` in at most `maxLines` lines of `width` px, broken between words, for
+// tiles that paint their text. What does not fit ends in "…"; `cut`: it did.
+QStringList wrapText(const QString& text, const QFont& font, int width, int maxLines, bool* cut = nullptr);
+// Whether wrapText() shows all of `text`.
+bool fitsLines(const QString& text, const QFont& font, int width, int maxLines);
+
 // The large choice of a form (Build › Format, Image tools › Convert to): icon
 // square at the top, title, a description of up to three lines, optional tag;
 // the selected tile has the gradient outline, a tint, a check bubble and a

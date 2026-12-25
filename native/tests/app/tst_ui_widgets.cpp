@@ -27,6 +27,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDir>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHelpEvent>
@@ -590,6 +591,99 @@ private slots:
         QTRY_VERIFY(spin->hasFocus());
         sendWheel(spin);
         QCOMPARE(spin->value(), 4);
+    }
+
+    // Title and hint of a drop zone take a second line where one is too short:
+    // in every language, in the narrowest form. The zone keeps its height.
+    void dropZoneShowsItsWholeTexts()
+    {
+        QWidget host;
+        host.resize(700, 400);
+        // Whether something is drawn in rows `from` to `to`, away from the zone's edge and icon.
+        const auto ink = [](DropZone& zone, int from, int to) {
+            const QImage img = zone.grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const qreal dpr = img.devicePixelRatio();
+            int darkest = 255, lightest = 0;
+            for (int y = from; y < to; ++y)
+                for (int x = 80; x < zone.width() - 8; ++x) {
+                    const int g = qGray(img.pixel(int(x * dpr), int(y * dpr)));
+                    darkest = std::min(darkest, g);
+                    lightest = std::max(lightest, g);
+                }
+            return lightest - darkest > 40;
+        };
+        const QFontMetrics fm(theme::font::caption());
+        QString oneLine = QStringLiteral("or drop"), twoLines = oneLine;
+        while (fm.horizontalAdvance(twoLines) < 460)
+            twoLines += QStringLiteral(" it");
+        QString longTitle = QStringLiteral("Drop");
+        while (QFontMetrics(theme::font::bodyStrong()).horizontalAdvance(longTitle) < 400)
+            longTitle += QStringLiteral(" it");
+        for (const bool compact : {false, true}) {
+            DropZone zone(QStringLiteral("folder"), QStringLiteral("Choose"), oneLine, &host);
+            zone.setCompact(compact);
+            zone.resize(400, zone.height());
+            const int height = zone.height();
+            QVERIFY(!zone.isCut());
+            const int second = compact ? 60 : 118; // rows of the second line
+            QVERIFY(!ink(zone, second + (compact ? 9 : 8), height - 6));
+            zone.setText(twoLines);
+            QVERIFY2(!zone.isCut(), compact ? "compact" : "large");
+            QVERIFY(ink(zone, second, second + 10));
+            QVERIFY(!ink(zone, height - 7, height - 4)); // and it stays inside
+            zone.setTitle(longTitle);
+            QVERIFY2(!zone.isCut(), compact ? "compact, long title" : "large, long title");
+            QVERIFY(ink(zone, height - (compact ? 28 : 24), height - (compact ? 16 : 12))); // the last line of the text
+            QVERIFY(!ink(zone, height - 7, height - 4));
+            QCOMPARE(zone.height(), height);
+        }
+        // (Without a real font every letter is as wide as an "M": that says nothing about the languages.)
+        if (fm.horizontalAdvance(u'i') == fm.horizontalAdvance(u'M'))
+            return;
+        Q_INIT_RESOURCE(lang); // main() does it in the app
+        const std::initializer_list<std::pair<const char*, const char*>> zones{
+            {"Add the folders that contain your extracted games", "Click to browse, or drag folders here. A game folder is one with eboot.bin at its root."},
+            {"Drop a game dump folder or an archive (.zip, .7z, .rar) here", "or click to browse — the folder that holds eboot.bin and sce_sys, or an archive of it"},
+            {"Drop a game dump folder or an archive (.zip, .7z, .rar) here", "or click to browse — a folder, an archive (.zip, .7z, .rar), an .exfat, .ffpfs, .ffpfsc or .ffpkg image, or a .gp5 project"},
+            {"Drop DLC INIs or DLC packages here", "dlc_emu.ini and other DLC lists (.ini), or PS5 DLC .pkg files. Click to browse."},
+            {"Open an image", "Drop an .exfat, .zstd, .ffpkg, .ffpfs, .ffpfsc or .pkg file here, or click to browse"},
+            {"Add a library folder", "Drop the folder that holds your game dumps here, or click to browse"},
+            {"Drop a game folder here", "or click to browse — the unpacked folder that holds eboot.bin and sce_sys"},
+            {"Drop a .pkg here", "or click to browse — it is sent to the console's package installer"}};
+        // Whether this system has a font for the text; if not, it shows wide boxes (Linux without the Indic fonts).
+        const auto hasFont = [](const QString& text) {
+            return std::none_of(text.begin(), text.end(), [](QChar c) {
+                const auto missing = [](QFontDatabase::WritingSystem ws) { return QFontDatabase::families(ws).isEmpty(); };
+                switch (c.script()) {
+                case QChar::Script_Bengali: return missing(QFontDatabase::Bengali);
+                case QChar::Script_Devanagari: return missing(QFontDatabase::Devanagari);
+                case QChar::Script_Tamil: return missing(QFontDatabase::Tamil);
+                case QChar::Script_Telugu: return missing(QFontDatabase::Telugu);
+                case QChar::Script_Thai: return missing(QFontDatabase::Thai);
+                default: return false;
+                }
+            });
+        };
+        QStringList cut;
+        int languages = 0;
+        for (const QString& name : QDir(QStringLiteral(":/lang")).entryList({QStringLiteral("*.json")}, QDir::Files)) {
+            if (name.startsWith(u'_'))
+                continue;
+            QFile f(QStringLiteral(":/lang/") + name);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QJsonObject strings = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("strings")).toObject();
+            ++languages;
+            for (const auto& [title, text] : zones) {
+                const QString t = strings.value(QString::fromUtf8(title)).toString(), x = strings.value(QString::fromUtf8(text)).toString();
+                QVERIFY2(!t.isEmpty() && !x.isEmpty(), qPrintable(name + u' ' + QString::fromUtf8(text)));
+                DropZone zone(QStringLiteral("folder"), t, x, &host);
+                zone.resize(530, zone.height()); // the narrowest form's
+                if (zone.isCut() && hasFont(t) && hasFont(x))
+                    cut << name + QStringLiteral(": ") + t + QStringLiteral(" / ") + x;
+            }
+        }
+        QCOMPARE_GE(languages, 42);
+        QVERIFY2(cut.isEmpty(), qPrintable(QStringLiteral("%1 cut:\n").arg(cut.size()) + cut.join(u'\n')));
     }
 
     // ---- Enter -------------------------------------------------------------------------

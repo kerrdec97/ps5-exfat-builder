@@ -84,6 +84,8 @@ public:
     void setText(const QString& text);
     void setHighlighted(bool on); // a drag is over the page
     void setCompact(bool compact); // 96 px instead of 148 px
+    // Whether the title or the text is too long for its two lines at the width it has now (tests).
+    bool isCut() const;
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override { return {200, m_compact ? 88 : 132}; }
 
@@ -93,6 +95,7 @@ protected:
     void leaveEvent(QEvent* e) override;
 
 private:
+    int textWidth() const;
     QString m_icon, m_title, m_text;
     bool m_hl = false, m_compact = false;
     motion::Value* m_hover; // the hover glow fades
