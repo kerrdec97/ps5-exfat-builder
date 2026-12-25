@@ -968,7 +968,7 @@ QString locateFpkgCli(const QString& setting, QString* why)
         why->clear();
     const QString help = FW_TR("fpkg-cli is the command-line program of PSVIETHOA FPKG Builder (fpkg-cli.exe in its fpkg-cli folder). "
                                "This program does not include it: choose your own copy under Game packages (.pkg) in the Backport settings, or "
-                               "in Settings > Tools.");
+                               "in Settings › Tools.");
     QStringList tried;
     for (const auto& [value, where] : {std::pair{setting, FW_TR("Backport settings")},
                                        std::pair{qEnvironmentVariable("D97_FPKG_CLI"), QStringLiteral("D97_FPKG_CLI")},

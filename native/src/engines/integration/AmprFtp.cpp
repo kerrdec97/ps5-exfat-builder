@@ -57,7 +57,7 @@ public:
     Status validate(const SettingsValues& s) const override
     {
         if (endpointFor(m_p, s).host.isEmpty())
-            return Error(ErrorCode::InvalidArgument, QStringLiteral("Enter your PS5 IP address in Settings > PS5 connection."));
+            return Error(ErrorCode::InvalidArgument, QStringLiteral("Enter your PS5 IP address in Settings › PS5 connection."));
         const QString raw = m_p.value(QStringLiteral("remoteFolder")).toString().trimmed();
         if (!raw.startsWith(u'/'))
             return Error(ErrorCode::InvalidArgument, QStringLiteral("Enter the game's app0 folder on the console, starting with \"/\"."));

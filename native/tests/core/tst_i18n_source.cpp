@@ -100,6 +100,8 @@ SourceList collect(QStringList* problems)
         add(list, d->label, where);
         add(list, d->description, where);
         add(list, d->fileFilter, where);
+        if (!QDir::isAbsolutePath(d->emptyMeans))
+            add(list, d->emptyMeans, where);
         if (isWord(d->unit))
             add(list, d->unit, where);
         if (d->key == general::keys::kLanguage)

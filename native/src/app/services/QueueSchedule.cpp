@@ -10,7 +10,7 @@ QueueSchedule::QueueSchedule(JobQueue& queue, QObject* parent) : QObject(parent)
 {
     m_tick.setInterval(1000);
     connect(&m_tick, &QTimer::timeout, this, &QueueSchedule::checkNow);
-    // The computer must be awake at that time (Settings > Performance > Keep the computer awake).
+    // The computer must be awake at that time (Settings › Performance › Keep the computer awake).
     connect(this, &QueueSchedule::changed, this, [this] { m_queue.setStartExpected(isArmed()); });
     // "Start queue" (or Resume) before the time: the list runs, the timer has nothing left to do.
     connect(&m_queue, &JobQueue::heldChanged, this, [this](bool held) {

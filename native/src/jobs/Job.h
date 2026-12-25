@@ -101,7 +101,7 @@ public:
     // take the results of many jobs).
     virtual QString outputFile() const;
 
-    // Settings > General > "Retry failed jobs automatically" repeats a job
+    // Settings › General > "Retry failed jobs automatically" repeats a job
     // whose error may pass by itself. Not one whose first attempt may already
     // have changed something on the console: the user decides about that.
     virtual bool autoRetry() const { return true; }

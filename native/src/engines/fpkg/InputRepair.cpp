@@ -135,7 +135,7 @@ Result<ImagePlan> planImageRecovery(const ScanResult& scan, bool recoverEnabled,
         if (!haveConverter)
             return Error(ErrorCode::DependencyMissing,
                          QStringLiteral("%1 and has to be rebuilt from %2, but prospero-dds2png.exe was not found. Put it "
-                                        "in the toolkit folder or choose it in Settings > Tools.").arg(reason, ddsRel));
+                                        "in the toolkit folder or choose it in Settings › Tools.").arg(reason, ddsRel));
         ImageConversion c;
         c.dst = existing ? existing->rel : dst;
         c.ddsRel = ddsRel;

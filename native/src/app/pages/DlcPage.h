@@ -12,10 +12,10 @@
 //                    INIs writes "<input>-<TitleId>-updated.ini" files.
 //   Save to          the output folder.
 //   Options          entitlement key and PKG source passcode; the engine
-//                    options live in Advanced options (Settings > DLC).
+//                    options live in Advanced options (Settings › DLC).
 //
 // The conversion runs as a dlc.convert job in the queue; the DLC engine is
-// fpkg-cli (Settings > Tools).
+// fpkg-cli (Settings › Tools).
 
 #include "app/pages/Page.h"
 #include "app/ui/Components.h"

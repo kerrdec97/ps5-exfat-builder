@@ -783,7 +783,7 @@ void JobQueue::startEntry(const std::shared_ptr<Entry>& e)
     emit jobChanged(id);
     Log(QStringLiteral("queue"), id).info(QStringLiteral("Started: %1").arg(title));
 
-    // Settings > Performance > Performance mode, also set per job on the Build
+    // Settings › Performance › Performance mode, also set per job on the Build
     // page: Low impact and Balanced lower the CPU and disk priority of every
     // thread that works for the job (core/WorkLoad.h).
     const int load = workLoadFromSetting(settings.string(QStringLiteral("performance.mode")));

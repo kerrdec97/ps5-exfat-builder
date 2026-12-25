@@ -77,7 +77,7 @@ int sweepStaleTempIn(const QString& folder, int maxAgeHours = 24);
 // not hold up the start of the app.
 void sweepStaleTempInBackground(const QStringList& otherFolders = {}, int maxAgeHours = 24);
 
-// Bytes used by the app's own temp root (Settings > Storage). Links and
+// Bytes used by the app's own temp root (Settings › Storage). Links and
 // junctions are not followed.
 qint64 tempUsageBytes();
 // The same for another folder (the temporary folder chosen in Settings): only

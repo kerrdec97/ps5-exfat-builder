@@ -1381,7 +1381,7 @@ private slots:
         QVERIFY(!temp.ok());
         QCOMPARE(temp.error().code, ErrorCode::InsufficientSpace);
         QVERIFY(temp.error().message.startsWith(QStringLiteral("Not enough space on ")));
-        QVERIFY(temp.error().message.endsWith(QStringLiteral("or choose another temporary folder in Settings > Storage.")));
+        QVERIFY(temp.error().message.endsWith(QStringLiteral("or choose another temporary folder in Settings › Storage.")));
         QVERIFY(ensureFreeTempSpace(m_root.path(), 1024, 0).ok());
         // Sizes taken from an archive can be absurd: the sum must not wrap
         // round to "nothing needed".

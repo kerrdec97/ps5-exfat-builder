@@ -590,7 +590,7 @@ private slots:
         o.insert(QStringLiteral("geometry"), QStringLiteral("900x700+10+10"));
         QVERIFY(fwtest::writeTextFile(m_settingsFile, QJsonDocument(o).toJson()));
 
-        // A folder is added here (as Library > Backport... does, with a list).
+        // A folder is added here (as Library › Backport... does, with a list).
         const QString mine = m_root.filePath(QStringLiteral("my-location"));
         QDir().mkpath(mine);
         page()->navigateWith({{QStringLiteral("folders"), QStringList{mine}}});

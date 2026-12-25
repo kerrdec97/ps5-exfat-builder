@@ -108,7 +108,7 @@ FpkgCli locateFpkgCli(const QString& configured, const QString& envValue)
     // `where` names the place in English (the job's text), `shownWhere` as the
     // row shows it: the Settings page in the interface language, the
     // environment variable as it is spelt.
-    const QString settingsPage = FW_TR_NOOP("Settings > Tools");
+    const QString settingsPage = FW_TR_NOOP("Settings › Tools");
     for (const auto& [base, where, shownWhere] : {std::tuple{configured, settingsPage, i18n::translate(settingsPage)},
                                                   std::tuple{envValue, kFpkgCliEnvVar, kFpkgCliEnvVar}}) {
         if (base.trimmed().isEmpty())
@@ -117,7 +117,7 @@ FpkgCli locateFpkgCli(const QString& configured, const QString& envValue)
             if (QFileInfo(cand).isFile())
                 return validate(cand);
         FpkgCli c;
-        const QString text = FW_TR_NOOP("%1 was not found at %2 (%3). Choose your own copy in Settings > Tools.");
+        const QString text = FW_TR_NOOP("%1 was not found at %2 (%3). Choose your own copy in Settings › Tools.");
         const QString path = QDir::toNativeSeparators(base.trimmed());
         c.problems << text.arg(kFpkgCliExeName, path, where);
         c.shownProblems << i18n::translate(text).arg(kFpkgCliExeName, path, shownWhere);
@@ -127,7 +127,7 @@ FpkgCli locateFpkgCli(const QString& configured, const QString& envValue)
         if (QFileInfo(cand).isFile())
             return validate(cand);
     FpkgCli c;
-    problem(c, FW_TR_NOOP("The DLC engine (fpkg-cli) is not set. Choose your own %1 in Settings > Tools."), kFpkgCliExeName);
+    problem(c, FW_TR_NOOP("The DLC engine (fpkg-cli) is not set. Choose your own %1 in Settings › Tools."), kFpkgCliExeName);
     return c;
 }
 
@@ -237,10 +237,10 @@ DependencyInfo probeFpkgCli(const SettingsValues& settings)
         info.status = cli.exe.isEmpty() ? DependencyStatus::Missing : DependencyStatus::Error;
         info.detail = cli.shownProblems.join(u' ');
 #ifdef Q_OS_WIN
-        info.howToFix = FW_TR("Choose fpkg-cli.exe (from PSVIETHOA FPKG Builder's fpkg-cli folder) in Settings > Tools.");
+        info.howToFix = FW_TR("Choose fpkg-cli.exe (from PSVIETHOA FPKG Builder's fpkg-cli folder) in Settings › Tools.");
 #else
         info.howToFix = FW_TR("Choose fpkg-cli from the Linux or macOS download of PSVIETHOA FPKG Builder (its fpkg-cli "
-                              "folder, or the whole unpacked folder) in Settings > Tools.");
+                              "folder, or the whole unpacked folder) in Settings › Tools.");
 #endif
         return info;
     }
@@ -259,7 +259,7 @@ DependencyInfo probeFpkgCli(const SettingsValues& settings)
 #ifdef Q_OS_MACOS
         else
             info.howToFix = FW_TR("Check that the whole fpkg-cli folder was copied. If macOS blocked the program, allow "
-                                  "it in System Settings > Privacy and Security, then check again.");
+                                  "it in System Settings › Privacy and Security, then check again.");
 #endif
         return info;
     }

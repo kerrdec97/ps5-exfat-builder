@@ -457,7 +457,7 @@ private slots:
         const QString cli = QStringLiteral("fpkg-cli");
 #endif
         const QString help = QStringLiteral(" fpkg-cli is the command-line program of PSVIETHOA FPKG Builder (fpkg-cli.exe in its fpkg-cli "
-                                            "folder). This program does not include it: choose your own copy under Game packages (.pkg) in the Backport settings, or in Settings > Tools.");
+                                            "folder). This program does not include it: choose your own copy under Game packages (.pkg) in the Backport settings, or in Settings › Tools.");
         QString why;
         QVERIFY(locateFpkgCli({}, &why).isEmpty());
         QCOMPARE(why, cli + QStringLiteral(" is not set.") + help);

@@ -76,7 +76,7 @@ const QString kSdkTip =
                "and the other from SDK 7; an SDK 5 build still has both.");
 const QString kSdkHelp =
     FW_TR_NOOP("Your console's SDK is the first number of its firmware: FW 9.60 is SDK 9, FW 10.01 is SDK 10, FW 13.60 is SDK 13. "
-               "The firmware is in the console's Settings > System > System Software. An SDK N build loads on firmware N.00 and "
+               "The firmware is in the console's Settings › System › System Software. An SDK N build loads on firmware N.00 and "
                "later only, so never choose a Target SDK above your console's.\n\n"
                "SDK 4 loads on every firmware from 4.00, so one SDK 4 package can do for several consoles, and for most games that "
                "works. Not for every game: some stop on firmware 5.00 and later with SDK 4 (for example a GPU fault in Phantom "

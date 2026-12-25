@@ -1427,7 +1427,7 @@ QProcessEnvironment publisherEnv(const QString& tempDir, AsciiAliases& aliases, 
                                  "path-length limit)."));
     if (t.size() > kPublisherTempMaxChars)
         log.warn(QStringLiteral("The publisher's temporary path is %1 characters long (the SDK may fail above %2). Choose a "
-                                "shorter temporary folder in Settings > Storage if this step fails.")
+                                "shorter temporary folder in Settings › Storage if this step fails.")
                      .arg(t.size()).arg(kPublisherTempMaxChars));
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("TEMP"), t);
@@ -1568,7 +1568,7 @@ Result<JobOutcome> packAndFinish(PackJob& j)
                                     "path-length limit)."));
         if (sdkTmpTool.size() > kPublisherTempMaxChars)
             log.warn(QStringLiteral("The publisher's temporary path is %1 characters long (the SDK may fail above %2). "
-                                    "Choose a shorter temporary folder in Settings > Storage if the build fails.")
+                                    "Choose a shorter temporary folder in Settings › Storage if the build fails.")
                          .arg(sdkTmpTool.size()).arg(kPublisherTempMaxChars));
     }
     const QString gp5Tool = j.aliases->toToolPath(j.gp5);
@@ -1935,9 +1935,9 @@ Result<QString> extractBaseForMerge(const QString& basePackage, const QString& o
         Error e = st.takeError();
         e.message += hasUserTempFolder(s)
             ? QStringLiteral(" The base package is extracted to the temporary folder first: give the original game "
-                             "folder to skip this, or choose a temporary folder with more room in Settings > Storage.")
+                             "folder to skip this, or choose a temporary folder with more room in Settings › Storage.")
             : QStringLiteral(" The base package is extracted next to the output first: give the original game folder "
-                             "to skip this, or set a temporary folder on another drive in Settings > Storage.");
+                             "to skip this, or set a temporary folder on another drive in Settings › Storage.");
         return e;
     }
     FW_TRY(mapDir(aliases, QFileInfo(basePackage).absolutePath(), QStringLiteral("ref")));
@@ -2879,7 +2879,7 @@ QString sdkVersionZeroWarning()
     // Toolkits before sdk-fpkg279-fix15 write 0 whatever param.json says.
     return QStringLiteral("The package carries SDK version 0 in its param.json. Publishing Tools toolkits older than "
                           "sdk-fpkg279-fix15 write 0 whatever the game needs, and a game can crash or misbehave when the "
-                          "console starts it that way. Build with the fix15 toolkit (Settings > Tools).");
+                          "console starts it that way. Build with the fix15 toolkit (Settings › Tools).");
 }
 
 Result<PublisherVerifyReport> verifyPublisherPackage(const QString& package, const PubToolchain& tc, const FpkgSettings& s,

@@ -1,6 +1,6 @@
 #pragma once
 
-// Library scan (legacy Library > Source Dumps, exfat_builder.py _lib_scan).
+// Library scan (legacy Library › Source Dumps, exfat_builder.py _lib_scan).
 //
 // For every library folder, every immediate sub-folder is a candidate
 // ("wrapper"); OS folders ($sysreset, found.000, lost+found, $windows.~bt,

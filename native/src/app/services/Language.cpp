@@ -46,7 +46,7 @@ QString readmeText()
         "shown in English and named in the log.\n"
         "\n"
         "Save the file as UTF-8, restart the app and choose the language in\n"
-        "Settings > General > Language.\n");
+        "Settings › General › Language.\n");
 }
 
 Result<QString> prepareUserFolder(const QString& folder)

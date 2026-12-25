@@ -3,7 +3,7 @@
 //  * what the system reports about a thread inside a scope, and after it;
 //  * that a thread in Low impact really gets less of a contended CPU core;
 //  * that the queue runs a job, and the threads the job starts, in the mode
-//    of its settings (Settings > Performance, or the Build page's choice);
+//    of its settings (Settings › Performance, or the Build page's choice);
 //  * that the image builds do their work in the mode: every thread an engine
 //    starts enters it.
 // The disk side is asserted as the priority the system reports, not as a
@@ -363,7 +363,7 @@ private slots:
         g_jobThread = nullptr;
         checkMode(next, kWorkLoadMaximum, m_normal);
 
-        // And from Settings > Performance, for every job.
+        // And from Settings › Performance, for every job.
         QVERIFY(store.setValue(general::keys::kPerformanceMode, name).ok());
         Seen fromSettings;
         g_jobThread = &fromSettings;

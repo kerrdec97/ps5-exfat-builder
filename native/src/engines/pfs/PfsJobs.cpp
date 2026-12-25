@@ -103,7 +103,7 @@ QString archiveStreamProblem(OutputFormat format, const BuildOptions& options, b
         return QStringLiteral("an .ffpfsc is compressed block by block, front to back, as it is written, so it needs the "
                               "game's files in the image's order, and a 7z or RAR archive gives them only in its own");
     if (format == OutputFormat::FolderImage && options.files.compress)
-        return QStringLiteral("with per-file compression (Settings > PFS) a file's place in the image depends on how the "
+        return QStringLiteral("with per-file compression (Settings › PFS) a file's place in the image depends on how the "
                               "files before it compressed, so the files are needed in the image's order, not the archive's");
     return {};
 }
@@ -433,7 +433,7 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
     }
     if (!depth) {
         outcome.verification = Verification::Skipped;
-        outcome.verificationDetail = QStringLiteral("Checking PFS images is off in Settings > Verification.");
+        outcome.verificationDetail = QStringLiteral("Checking PFS images is off in Settings › Verification.");
         outcome.warnings << outcome.verificationDetail;
     } else {
         auto vr = [&]() -> Result<VerifyReport> {

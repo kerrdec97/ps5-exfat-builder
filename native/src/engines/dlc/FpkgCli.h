@@ -4,7 +4,7 @@
 // engine. The DLC page builds PS5 DLC packages with it (the ppr-pkg
 // Companion's DLC Converter used the same engine inside ppr-pkg).
 //
-// Where it is looked for, in order: the configured path (Settings > Tools;
+// Where it is looked for, in order: the configured path (Settings › Tools;
 // the exe or its folder), the FW_FPKG_CLI environment variable, and
 // <app>\tools\fpkg-cli (a private build's own copy, make-release.ps1
 // -PrivateDlcEngine). Nothing is searched for elsewhere and nothing is

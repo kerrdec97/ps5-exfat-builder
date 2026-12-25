@@ -438,7 +438,7 @@ private:
     void reportTestResult(const QString& key);
     // `ask`: first what the ZIP will hold, and it is written only on Yes.
     // fpkg-cli for game packages: the Backport settings' own, else the one
-    // chosen in Settings > Tools for DLC, or the one a private build carries.
+    // chosen in Settings › Tools for DLC, or the one a private build carries.
     QString fpkgCliToUse(const QString& own) const;
     void exportLogs(const QString& note, bool showSheet, bool ask = false);
     void writeSupportZip(const bp::SupportRequest& req, bool showSheet);

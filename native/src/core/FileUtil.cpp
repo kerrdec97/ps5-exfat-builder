@@ -740,7 +740,7 @@ Status ensureFreeSpace(const QString& path, qint64 requiredBytes, qint64 marginB
 Status ensureFreeTempSpace(const QString& path, qint64 requiredBytes, qint64 marginBytes)
 {
     return ensureFreeSpaceOr(path, requiredBytes, marginBytes,
-                             QStringLiteral("choose another temporary folder in Settings > Storage"));
+                             QStringLiteral("choose another temporary folder in Settings › Storage"));
 }
 
 namespace {

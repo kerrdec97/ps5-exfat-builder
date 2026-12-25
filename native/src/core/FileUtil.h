@@ -139,7 +139,7 @@ public:
     void keep() { m_keep = true; }
 
     // Every TempDir holds a small marker file with this name. A folder left
-    // behind in a place the user chose (Settings > Storage > Temporary folder)
+    // behind in a place the user chose (Settings › Storage › Temporary folder)
     // is only ever deleted when the marker proves the app created it. While
     // the TempDir exists the marker also names its process; a kept folder's
     // marker no longer does once the TempDir is gone.

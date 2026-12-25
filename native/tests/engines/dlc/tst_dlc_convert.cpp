@@ -366,7 +366,7 @@ private slots:
         QCOMPARE(info.componentLines.size(), 1);
     }
 
-    // The DLC engine row (Settings > Tools, the DLC page) shows why fpkg-cli
+    // The DLC engine row (Settings › Tools, the DLC page) shows why fpkg-cli
     // cannot be used in the interface language; the DLC jobs keep the English
     // texts (their errors are English like every engine message).
     void cliRowIsInTheInterfaceLanguage()
@@ -375,11 +375,11 @@ private slots:
         const QJsonObject strings{
             {QStringLiteral("Expected %1, but %2 was chosen."), QStringLiteral("Erwartet: %1, gewählt: %2.")},
             {QStringLiteral("%1 is too small to be the self-contained fpkg-cli program."), QStringLiteral("%1 ist zu klein.")},
-            {QStringLiteral("%1 was not found at %2 (%3). Choose your own copy in Settings > Tools."),
+            {QStringLiteral("%1 was not found at %2 (%3). Choose your own copy in Settings › Tools."),
              QStringLiteral("%1 fehlt in %2 (%3).")},
-            {QStringLiteral("The DLC engine (fpkg-cli) is not set. Choose your own %1 in Settings > Tools."),
+            {QStringLiteral("The DLC engine (fpkg-cli) is not set. Choose your own %1 in Settings › Tools."),
              QStringLiteral("Die DLC-Engine ist nicht gewählt (%1).")},
-            {QStringLiteral("Settings > Tools"), QStringLiteral("Einstellungen > Tools")}};
+            {QStringLiteral("Settings › Tools"), QStringLiteral("Einstellungen > Tools")}};
         QVERIFY(fwtest::writeTextFile(QDir(res).filePath(QStringLiteral("de.json")),
                                       QJsonDocument(QJsonObject{{QStringLiteral("code"), QStringLiteral("de")},
                                                                 {QStringLiteral("name"), QStringLiteral("Deutsch")},
@@ -396,11 +396,11 @@ private slots:
         const QString tools = dir(QStringLiteral("cli-tools"));
         const QString nowhere = QDir(tools).filePath(QStringLiteral("nowhere"));
         const QString nowhereShown = QDir::toNativeSeparators(nowhere);
-        // Not found where Settings > Tools points: the place in the interface language too.
+        // Not found where Settings › Tools points: the place in the interface language too.
         const FpkgCli notThere = locateFpkgCli(nowhere, QString());
         QVERIFY(!notThere.ok());
-        QCOMPARE(notThere.problems, QStringList{cliText(QStringLiteral("fpkg-cli.exe was not found at %1 (Settings > Tools). Choose your own copy in "
-                                                                "Settings > Tools."))
+        QCOMPARE(notThere.problems, QStringList{cliText(QStringLiteral("fpkg-cli.exe was not found at %1 (Settings › Tools). Choose your own copy in "
+                                                                "Settings › Tools."))
                                                      .arg(nowhereShown)});
         QCOMPARE(notThere.shownProblems, QStringList{cliText(QStringLiteral("fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).")).arg(nowhereShown)});
         // The environment variable is a name, spelt as it is in every language.
@@ -435,7 +435,7 @@ private slots:
         // Nothing chosen and none next to the app.
         if (!QFileInfo::exists(QDir(bundledFpkgCliDir()).filePath(kFpkgCliExeName))) {
             const FpkgCli unset = locateFpkgCli(QString(), QString());
-            QCOMPARE(unset.problems, QStringList{cliText(QStringLiteral("The DLC engine (fpkg-cli) is not set. Choose your own fpkg-cli.exe in Settings > Tools."))});
+            QCOMPARE(unset.problems, QStringList{cliText(QStringLiteral("The DLC engine (fpkg-cli) is not set. Choose your own fpkg-cli.exe in Settings › Tools."))});
             QCOMPARE(unset.shownProblems, QStringList{cliText(QStringLiteral("Die DLC-Engine ist nicht gewählt (fpkg-cli.exe)."))});
         }
 

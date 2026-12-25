@@ -2154,7 +2154,7 @@ private slots:
         QVERIFY(!missing.howToFix.isEmpty());
     }
 
-    // The Settings > Tools row shows the toolkit's problems and warnings in
+    // The Settings › Tools row shows the toolkit's problems and warnings in
     // the interface language; the build jobs keep the English texts (their
     // errors are English like every engine message). Whether the VC++ runtime
     // is missing is a flag, not a word in the text.
@@ -2165,10 +2165,10 @@ private slots:
             {QStringLiteral("Expected %1, but %2 was chosen."), QStringLiteral("Erwartet: %1, gewählt: %2.")},
             {QStringLiteral("libScePubTools.dll was not found next to %1; the tool may not start."),
              QStringLiteral("libScePubTools.dll fehlt neben %1.")},
-            {QStringLiteral("%1 was not found at %2 (%3). Choose your own copy in Settings > Tools."),
+            {QStringLiteral("%1 was not found at %2 (%3). Choose your own copy in Settings › Tools."),
              QStringLiteral("%1 fehlt in %2 (%3).")},
-            {QStringLiteral("Settings > Tools"), QStringLiteral("Einstellungen > Tools")},
-            {QStringLiteral("Choose your own prospero-pub-cmd.exe in Settings > Tools. The app does not include or download Sony "
+            {QStringLiteral("Settings › Tools"), QStringLiteral("Einstellungen > Tools")},
+            {QStringLiteral("Choose your own prospero-pub-cmd.exe in Settings › Tools. The app does not include or download Sony "
                             "software."),
              QStringLiteral("Wähle deine eigene prospero-pub-cmd.exe in Einstellungen > Tools.")}};
         QVERIFY(put(res, QStringLiteral("de.json"),
@@ -2215,8 +2215,8 @@ private slots:
         QCOMPARE(missing.detail, QStringLiteral("prospero-pub-cmd.exe fehlt in %1 (Einstellungen > Tools).").arg(nowhereShown));
         const PubToolchain notThere = locatePubTools(nowhere, QString());
         QCOMPARE(notThere.problems,
-                 QStringList{QStringLiteral("prospero-pub-cmd.exe was not found at %1 (Settings > Tools). Choose your own copy "
-                                            "in Settings > Tools.")
+                 QStringList{QStringLiteral("prospero-pub-cmd.exe was not found at %1 (Settings › Tools). Choose your own copy "
+                                            "in Settings › Tools.")
                                  .arg(nowhereShown)});
         // The environment variable is a name, spelt as it is in every language.
         const PubToolchain fromEnv = locatePubTools(QString(), nowhere);

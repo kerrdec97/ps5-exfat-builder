@@ -19,7 +19,7 @@ namespace fw {
 
 void registerAllModules(ModuleContext& ctx)
 {
-    // Order matters only for the order of dependency rows in Settings > Tools.
+    // Order matters only for the order of dependency rows in Settings › Tools.
     general::registerModule(ctx);
     gameinfo::registerModule(ctx);
     exfat::registerModule(ctx);

@@ -40,7 +40,7 @@ namespace {
 
 // `text` (an FW_TR_NOOP literal) filled in with `args`, in English to `english`
 // (a build job's error is English like every engine message) and in the
-// interface language to `shown` (the Settings > Tools row).
+// interface language to `shown` (the Settings › Tools row).
 template <typename... Args>
 void note(QStringList& english, QStringList& shown, const QString& text, const Args&... args)
 {
@@ -158,13 +158,13 @@ PubToolchain locatePubTools(const QString& configured, const QString& envValue)
             if (QFileInfo(cand).isFile())
                 return validate(cand);
         PubToolchain t;
-        const QString text = FW_TR_NOOP("%1 was not found at %2 (%3). Choose your own copy in Settings > Tools.");
+        const QString text = FW_TR_NOOP("%1 was not found at %2 (%3). Choose your own copy in Settings › Tools.");
         const QString path = QDir::toNativeSeparators(base.trimmed());
         t.problems << text.arg(kPubCmdExeName, path, where);
         t.shownProblems << i18n::translate(text).arg(kPubCmdExeName, path, shownWhere);
         return t;
     };
-    const QString settingsPage = FW_TR_NOOP("Settings > Tools");
+    const QString settingsPage = FW_TR_NOOP("Settings › Tools");
     if (auto t = tryBase(configured, settingsPage, i18n::translate(settingsPage)))
         return *t;
     if (auto t = tryBase(envValue, kPubToolsEnvVar, kPubToolsEnvVar))
@@ -175,7 +175,7 @@ PubToolchain locatePubTools(const QString& configured, const QString& envValue)
         if (QFileInfo(cand).isFile())
             return validate(cand);
     PubToolchain t;
-    note(t.problems, t.shownProblems, FW_TR_NOOP("The Sony Publishing Tools are not set. Choose your own %1 in Settings > Tools."),
+    note(t.problems, t.shownProblems, FW_TR_NOOP("The Sony Publishing Tools are not set. Choose your own %1 in Settings › Tools."),
          kPubCmdExeName);
     return t;
 }
@@ -323,7 +323,7 @@ SdkFixStatus checkSdkFixToolchain(const PubToolchain& tools)
     if (tools.exe.isEmpty() || !QFileInfo(tools.exe).isFile()) {
         st.state = SdkFixStatus::State::Missing;
         st.text = QStringLiteral("SDK Fix toolchain not found. Choose the extracted sdk-fpkg279-fix15 folder (its "
-                                 "prospero-pub-cmd.exe) in Settings > Tools.");
+                                 "prospero-pub-cmd.exe) in Settings › Tools.");
         return st;
     }
     const QDir bin(tools.binDir);
@@ -413,7 +413,7 @@ void offerWineDownload(DependencyInfo& info)
     info.fixJob = kWineDownloadJob;
     info.fixJobLabel = FW_TR("Download Wine (about %1 MB)").arg(mb);
     info.howToFix = FW_TR("Download Wine once (about %1 MB) from this project's GitHub release: the app checks the file "
-                          "before it uses it. Or choose your own wine program in Settings > Tools.")
+                          "before it uses it. Or choose your own wine program in Settings › Tools.")
                         .arg(mb);
 }
 
@@ -443,13 +443,13 @@ DependencyInfo probePubCmd(const SettingsValues& settings)
     info.status = t.exe.isEmpty() ? DependencyStatus::Missing : DependencyStatus::Error;
     info.detail = t.shownProblems.join(u' ');
     info.howToFix = t.runtimeMissing ? FW_TR("Install the Microsoft Visual C++ 2015-2022 Redistributable (x64), then check again.")
-                            : FW_TR("Choose your own prospero-pub-cmd.exe in Settings > Tools. The app does not "
+                            : FW_TR("Choose your own prospero-pub-cmd.exe in Settings › Tools. The app does not "
                                     "include or download Sony software.");
     if (t.viaWine && !t.wine.ok()) {
         info.howToFix = t.wine.rosettaMissing
             ? FW_TR("Install Rosetta 2 (in Terminal: softwareupdate --install-rosetta), then check again.")
             : FW_TR("Install Wine (Linux: your distribution's wine package; macOS: Wine Stable from WineHQ or "
-                    "Homebrew), or choose the wine program in Settings > Tools.");
+                    "Homebrew), or choose the wine program in Settings › Tools.");
         if (t.wine.downloadOffered)
             offerWineDownload(info);
     }
@@ -477,7 +477,7 @@ DependencyInfo probeWine(const SettingsValues& settings)
         info.howToFix = h.rosettaMissing
             ? FW_TR("Install Rosetta 2 (in Terminal: softwareupdate --install-rosetta), then check again.")
             : FW_TR("Install Wine (Linux: your distribution's wine package; macOS: Wine Stable from WineHQ or "
-                    "Homebrew), or choose the wine program in Settings > Tools.");
+                    "Homebrew), or choose the wine program in Settings › Tools.");
         if (h.downloadOffered)
             offerWineDownload(info);
         return info;
@@ -493,7 +493,7 @@ DependencyInfo probeWine(const SettingsValues& settings)
         info.status = DependencyStatus::Error;
         info.detail = FW_TR("%1 did not start: %2")
                           .arg(h.wine, r.ok() ? r->output.trimmed().left(300) : r.error().message);
-        info.howToFix = FW_TR("Reinstall Wine, or choose another wine program in Settings > Tools.");
+        info.howToFix = FW_TR("Reinstall Wine, or choose another wine program in Settings › Tools.");
         return info;
     }
     info.version = r->output.trimmed().section(u'\n', 0, 0);
@@ -523,7 +523,7 @@ DependencyInfo probeDds2png(const SettingsValues& settings)
     info.status = DependencyStatus::Missing;
     info.detail = FW_TR("Not found in the toolkit folder or at the configured path. Packages still build; "
                         "only images that need rebuilding stop a build.");
-    info.howToFix = FW_TR("Put prospero-dds2png.exe in your toolkit folder or choose it in Settings > Tools.");
+    info.howToFix = FW_TR("Put prospero-dds2png.exe in your toolkit folder or choose it in Settings › Tools.");
     return info;
 }
 

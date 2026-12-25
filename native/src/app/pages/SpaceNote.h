@@ -19,7 +19,7 @@ public:
     explicit SpaceNote(QWidget* parent = nullptr);
 
     // `needed` bytes will be written below `folder`, `reserve` stay free
-    // (Settings > Storage). 0 = not known: only the free space is said.
+    // (Settings › Storage). 0 = not known: only the free space is said.
     // `atMost`: the result can be smaller (compressed, languages removed).
     void check(const QString& folder, qint64 needed, qint64 reserve, bool atMost = false);
     // Made-up figures for a screenshot.

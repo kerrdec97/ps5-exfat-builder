@@ -561,7 +561,7 @@ void ImageToolsPage::buildExtractPanel()
     uh->addWidget(m_unpackPacks, 0, Qt::AlignTop);
     m_unpackRow->setVisible(false);
     card->body()->addWidget(m_unpackRow);
-    // This job's verification, up front: it starts at Settings > Verification.
+    // This job's verification, up front: it starts at Settings › Verification.
     m_extractVerify = new Switch(card);
     m_extractVerifyRow = switchRow(FW_TR("Verify after extracting"),
                                    FW_TR("Reads every extracted file back and compares it with the image. Off: the files are "

@@ -1,6 +1,6 @@
 #pragma once
 
-// Dependency detection ("Components & plugins" in the Settings > Tools page).
+// Dependency detection ("Components & plugins" in the Settings › Tools page).
 //
 // Every external tool or runtime the app can use registers a probe. Probes run
 // off the UI thread and report what was found, where, which version, and what

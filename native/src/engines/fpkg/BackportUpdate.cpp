@@ -1121,7 +1121,7 @@ Result<JobOutcome> runBackportUpdates(const BackportUpdateRequest& req, const Fp
             if (e.code == ErrorCode::InsufficientSpace)
                 e.message += QStringLiteral(" The base package is extracted there first: give the game folder the base "
                                             "was built from to skip this, or set a temporary folder on another drive in "
-                                            "Settings > Storage.");
+                                            "Settings › Storage.");
             return e;
         }
         baseTree = ex.value();

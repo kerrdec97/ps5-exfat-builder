@@ -250,7 +250,7 @@ WineHost locateWine(const WineSearch& search, const QString& prefix)
     };
     // A configured place that has no Wine is an error, as for the other tools:
     // the search does not go on behind the user's back.
-    const QString settingsPage = FW_TR_NOOP("Settings > Tools");
+    const QString settingsPage = FW_TR_NOOP("Settings › Tools");
     for (const auto& [base, by, where, shownWhere] :
          {std::tuple{search.configured, QStringLiteral("setting"), settingsPage, i18n::translate(settingsPage)},
           std::tuple{search.envValue, kWineEnvVar, kWineEnvVar, kWineEnvVar}}) {
@@ -298,7 +298,7 @@ WineHost locateWine(const WineSearch& search, const QString& prefix)
         h.downloadOffered = true;
         note(h.problems, h.shownProblems,
              FW_TR_NOOP("Wine is not downloaded yet. Sony's Publishing Tools are Windows programs: download Wine once "
-                        "(about %1 MB) in Settings > Tools, or choose your own wine program there."),
+                        "(about %1 MB) in Settings › Tools, or choose your own wine program there."),
              wineDownloadMegabytes());
         return h;
     }
@@ -306,7 +306,7 @@ WineHost locateWine(const WineSearch& search, const QString& prefix)
         note(h.problems, h.shownProblems,
              FW_TR_NOOP("Wine was not found. Sony's Publishing Tools are Windows programs: install Wine (Linux: "
                         "your distribution's wine package; macOS: Wine Stable from WineHQ or Homebrew) or choose "
-                        "the wine program in Settings > Tools."));
+                        "the wine program in Settings › Tools."));
         return h;
     }
     h.wineserver = findWineServer(h.wine);

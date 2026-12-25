@@ -339,8 +339,8 @@ private slots:
         QVERIFY(QDir().mkpath(res) && QDir().mkpath(user));
         const QJsonObject strings{
             {QStringLiteral("%1 could not be read: %2"), QStringLiteral("%1 konnte nicht gelesen werden: %2")},
-            {QStringLiteral("%1 was not found at %2 (%3). Choose your own copy in Settings > Tools."), QStringLiteral("%1 fehlt in %2 (%3).")},
-            {QStringLiteral("Settings > Tools"), QStringLiteral("Einstellungen > Tools")}};
+            {QStringLiteral("%1 was not found at %2 (%3). Choose your own copy in Settings › Tools."), QStringLiteral("%1 fehlt in %2 (%3).")},
+            {QStringLiteral("Settings › Tools"), QStringLiteral("Einstellungen > Tools")}};
         const QJsonObject catalogue{{QStringLiteral("code"), QStringLiteral("de")}, {QStringLiteral("name"), QStringLiteral("Deutsch")},
                                     {QStringLiteral("englishName"), QStringLiteral("German")}, {QStringLiteral("strings"), strings}};
         QVERIFY(fwtest::writeTextFile(res + QStringLiteral("/de.json"), QJsonDocument(catalogue).toJson()));
@@ -375,8 +375,8 @@ private slots:
         QCOMPARE(line->text(),
                  cliText(QStringLiteral("Extra content.pkg konnte nicht gelesen werden: fpkg-cli.exe fehlt in %1 (Einstellungen > Tools).")).arg(where));
         QCOMPARE(m_page->rowCount(), 0);
-        const QString logLine = cliText(QStringLiteral("LOAD FAILED: %1 — fpkg-cli.exe was not found at %2 (Settings > Tools). Choose your own "
-                                               "copy in Settings > Tools."))
+        const QString logLine = cliText(QStringLiteral("LOAD FAILED: %1 — fpkg-cli.exe was not found at %2 (Settings › Tools). Choose your own "
+                                               "copy in Settings › Tools."))
                                     .arg(QDir::toNativeSeparators(pkg), where);
         bool logged = false;
         for (auto* log : m_page->findChildren<QPlainTextEdit*>())

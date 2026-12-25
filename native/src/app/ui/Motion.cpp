@@ -17,7 +17,7 @@ namespace {
 
 int g_override = -1; // -1: the rules below; 0 / 1: forced by a test
 
-// Windows: Settings > Accessibility > Visual effects > Animation effects.
+// Windows: Settings › Accessibility › Visual effects > Animation effects.
 // Asked again every few seconds: the user can change it while the app runs.
 bool systemAnimations()
 {

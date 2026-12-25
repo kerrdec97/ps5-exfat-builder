@@ -3,7 +3,7 @@
 // The user's Sony Publishing Tools: where prospero-pub-cmd.exe is, whether its
 // folder looks complete, the optional prospero-dds2png.exe, the VC++ x64
 // runtime it needs on Windows, and the dependency probes shown in
-// Settings > Tools. Nothing is searched for beyond the configured path, the
+// Settings › Tools. Nothing is searched for beyond the configured path, the
 // SCE_PROSPERO_PUBTOOLS environment variable and <app>\tools\fpkg-toolkit (a
 // private build's own copy), and nothing is downloaded.
 
@@ -28,7 +28,7 @@ struct PubToolchain {
     QString profile;      // patch-manifest.json "profile", if any
     QStringList problems; // the tool cannot be used (English: also the build jobs' error text)
     QStringList warnings; // it may not work (English)
-    // The same texts in the interface language, for the Settings > Tools row.
+    // The same texts in the interface language, for the Settings › Tools row.
     QStringList shownProblems;
     QStringList shownWarnings;
     bool runtimeMissing = false; // the VC++ x64 runtime is missing (one of `problems`)

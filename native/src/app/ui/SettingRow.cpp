@@ -194,7 +194,7 @@ void SettingEditor::build(QWidget* parent)
         pf->setFilter(i18n::translate(m_def.fileFilter));
         pf->setDialogTitle(shownLabel(m_def));
         pf->setFixedWidth(360);
-        pf->setPlaceholder(m_def.type == SettingType::DirPath ? FW_TR("Default") : FW_TR("Not set"));
+        pf->setPlaceholder(m_def.emptyMeans.isEmpty() ? FW_TR("Not set") : i18n::translate(m_def.emptyMeans));
         pf->edit()->setAccessibleName(shownLabel(m_def));
         connect(pf, &PathField::pathChanged, this, [this](const QString& p) {
             if (!m_updating)

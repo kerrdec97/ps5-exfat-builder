@@ -386,6 +386,16 @@ private slots:
         QVERIFY(!mode->editor()->widget()->isEnabled());
         QVERIFY(m_ctx->settings().setValue(general::keys::kVerifyAfterBuild, true).ok());
         QVERIFY(mode->editor()->widget()->isEnabled());
+        // An empty folder setting names the folder that is used.
+        page->showSection(QStringLiteral("Storage"));
+        const auto shown = [&](const QString& folder) {
+            ui::SettingRow* r = page->row(folder);
+            auto* field = r ? r->editor()->widget()->findChild<QLineEdit*>() : nullptr;
+            // Cut in the middle where it does not fit; the whole text is then the description.
+            return !field ? QString() : field->accessibleDescription().isEmpty() ? field->placeholderText() : field->accessibleDescription();
+        };
+        QCOMPARE(shown(general::keys::kTempFolder), QDir::toNativeSeparators(Paths::tempRoot()));
+        QCOMPARE(shown(general::keys::kDefaultOutputDir), QStringLiteral("Next to the source folder"));
     }
 
     void overrideBadgeInJobOptions()
@@ -1551,7 +1561,7 @@ private slots:
         QVERIFY2(!shown.contains(QStringLiteral("Checking")), qPrintable(shown));
     }
 
-    // Settings > Storage > Temporary files measures and clears the temporary
+    // Settings › Storage › Temporary files measures and clears the temporary
     // folder chosen there as well, and in it only the job folders the app made.
     void temporaryFilesCoverTheChosenFolder()
     {

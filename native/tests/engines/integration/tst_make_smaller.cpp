@@ -323,7 +323,7 @@ private slots:
     }
 
     // The promise of the restore ZIP: the smaller image, extracted, with the
-    // ZIP put back through Library > Languages > Restore, is the game the
+    // ZIP put back through Library › Languages › Restore, is the game the
     // source image holds: the same files, byte for byte, and nothing more.
     void theZipPutsBackExactlyWhatWasRemoved_data() { eachFormatComesBackSmaller_data(); }
 

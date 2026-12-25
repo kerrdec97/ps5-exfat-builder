@@ -7,6 +7,7 @@
 #include "core/DriveKind.h"
 #include "core/FileUtil.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Tr.h"
 
 #include <algorithm>
@@ -397,6 +398,7 @@ void registerModule(ModuleContext& ctx)
         d.label = QStringLiteral("Default output folder");
         d.description = QStringLiteral("Where new images and packages go when a job does not name a folder. Empty: next to the source folder.");
         d.type = SettingType::DirPath;
+        d.emptyMeans = QStringLiteral("Next to the source folder");
         d.defaultValue = QString();
         d.validator = dirMustExistIfSet;
         d.perJob = true;
@@ -411,6 +413,7 @@ void registerModule(ModuleContext& ctx)
         d.label = QStringLiteral("Temporary folder");
         d.description = QStringLiteral("Where jobs keep intermediate files. Empty: the app's own folder in your local app data. Choose a fast drive with free space.");
         d.type = SettingType::DirPath;
+        d.emptyMeans = QDir::toNativeSeparators(Paths::tempRoot());
         d.defaultValue = QString();
         d.validator = dirMustExistIfSet;
         d.order = order++;
@@ -566,6 +569,7 @@ void registerModule(ModuleContext& ctx)
         d.label = QStringLiteral("Log folder");
         d.description = QStringLiteral("Where log files are written. Empty: the app's own folder in your local app data.");
         d.type = SettingType::DirPath;
+        d.emptyMeans = QDir::toNativeSeparators(Paths::logsDir());
         d.defaultValue = QString();
         d.validator = dirMustExistIfSet;
         d.restartRequired = true;

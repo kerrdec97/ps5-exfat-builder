@@ -1,6 +1,6 @@
 #pragma once
 
-// How hard a job's threads may use the computer (Settings > Performance >
+// How hard a job's threads may use the computer (Settings › Performance >
 // Performance mode): 0 = Low impact, 1 = Balanced, 2 = Maximum.
 //
 // A mode is a property of each thread that works for the job. The queue puts

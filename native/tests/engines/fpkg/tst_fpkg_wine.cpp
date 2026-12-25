@@ -447,7 +447,7 @@ private slots:
         s.system = {system};
         h = locateWine(s, prefix);
         QVERIFY(h.wine.isEmpty());
-        QCOMPARE(h.problems, QStringList{QStringLiteral("Wine was not found at %1 (Settings > Tools). Choose the wine program, "
+        QCOMPARE(h.problems, QStringList{QStringLiteral("Wine was not found at %1 (Settings › Tools). Choose the wine program, "
                                                         "or leave the setting empty to search for it.")
                                              .arg(s.configured)});
         // The wineserver beside wine.
@@ -458,7 +458,7 @@ private slots:
 #endif
     }
 
-    // Settings > Tools: the Wine setting and row exist off Windows only; the
+    // Settings › Tools: the Wine setting and row exist off Windows only; the
     // publisher row reports a Wine that cannot be used.
     void settingsAndProbes()
     {

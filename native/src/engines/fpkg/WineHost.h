@@ -86,7 +86,7 @@ struct WineHost {
     QString prefix;     // WINEPREFIX
     QString foundBy;    // "setting" | "FW_WINE" | "bundled" | "downloaded" | "system" | "PATH"
     QStringList problems;      // English (a job's error text)
-    QStringList shownProblems; // the interface language (Settings > Tools)
+    QStringList shownProblems; // the interface language (Settings › Tools)
     bool rosettaMissing = false;
     // None was found and this system downloads one (tools.wine.download).
     bool downloadOffered = false;
