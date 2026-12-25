@@ -1,6 +1,6 @@
-# exFAT Image Builder 5.4.0 · release notes
+# exFAT Image Builder 5.5.0 · release notes
 
-5.4.0 runs on **Windows, Linux and macOS**. Pick the download for your
+5.5.0 runs on **Windows, Linux and macOS**. Pick the download for your
 system and check it against `SHA256SUMS.txt`.
 
 **Windows 10 / 11:** download `exFAT Image Builder.exe` (GitHub lists it as
@@ -9,7 +9,7 @@ no administrator rights, no OSFMount, no .NET, no Python, no VC++
 Redistributable. The first start unpacks the program once to
 `%LOCALAPPDATA%\kerrdec97\exFAT Image Builder\runtime` (with `portable.txt`
 next to the exe: beside the exe instead). Antivirus removes the exe? Download
-the **folder edition** (`exFAT-Image-Builder-5.4.0-win64-folder.zip`) instead:
+the **folder edition** (`exFAT-Image-Builder-5.5.0-win64-folder.zip`) instead:
 the same program, already unpacked. Extract it anywhere and run the exe
 inside.
 
@@ -30,6 +30,47 @@ not signed by Apple: if macOS still refuses it, or says it is damaged, open
 Terminal in that folder and run `xattr -cr "exFAT Image Builder.app"`. FPKG
 builds use Wine, which the app downloads once when you first need it. On
 Apple Silicon, they need Rosetta 2 (macOS offers to install it).
+
+## What's new in 5.5.0
+
+Most of the waiting is gone, Verify notices more, and the queue keeps jobs out
+of each other's way. Your images don't change: the same game gives the same
+image, byte for byte, as before.
+
+* **Much less waiting.** On our test PC, the first build of a freshly copied 2 GB
+  game went from 20 to 5 seconds as exFAT and from 29 to 6 seconds as FFPFSC.
+  Converting FFPKG to exFAT went from 31 to 4 seconds, extracting an FFPKG from
+  26 to 3. The default FFPFSC compression now needs a third of the processor
+  time, and the files come out identical.
+* **Converting needs no spare room any more.** The game goes straight from one
+  image into the other. It used to be unpacked to a temporary folder first,
+  which took the space of the whole game and most of the time.
+* **Verify notices more.** An image that was cut off while copying, a folder
+  that lost its list, a damaged zstd pack inside a packed game: all of those
+  passed before and are found now. The page also says honestly what each format
+  can prove on its own. Only a comparison with the game folder, or the `.sha256`
+  file, proves every byte.
+* **USB drives are really read back.** Right after a build, the image is still in
+  your PC's memory, so a check says little about the stick. On external drives
+  the app now makes Windows forget it first and reads the drive. A build to a USB
+  drive takes a bit longer because of that. You can turn it off, or on for every
+  drive, under Settings › Verification.
+* **One Shot tells you right away if the drive is too full**, not after half an
+  hour of backporting. If a folder holds several games, you pick the one you
+  want.
+* **A calmer queue.** Two jobs can't save to the same file, two jobs don't fight
+  over one hard disk, and a job waits when there isn't room for both. The row
+  tells you what it is waiting for. New: Retry all that failed, Run next, Move
+  to the end, and the time left for the whole queue.
+* **Send to PS5…** sits on every finished image and in the Library.
+* **Clearer pages.** Free space where you need it, a plain answer to "what
+  happens to my files if I cancel?", and settings that show the folder they
+  really use.
+
+Two things behave differently. A cut-off `.ffpfs` or `.ffpfsc` now fails Verify
+and can't be converted (you can still extract what's left of it). And with
+several jobs at a time, only one works on a hard disk; Settings › Performance
+has the switch.
 
 ## What's new in 5.4.0
 

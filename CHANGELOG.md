@@ -2,6 +2,124 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
+## [5.5.0] - unreleased
+
+Speed, checks that notice more, a queue whose jobs do not get in each other's
+way, and clearer pages. **The bytes of every image the app builds are the same
+as before** (the golden images of every format are unchanged), with one
+exception: a Windows shortcut (`.lnk`) inside a game folder is now packed as
+the file it is in PFS images and packed folders, as exFAT and FFPKG always did.
+Contains everything of 5.4.0, which was not released on its own.
+
+### Faster
+
+Whole jobs, checks included, on one PC (Ryzen 7 7800X3D, NVMe SSD, Windows 11
+with Defender; 2 GiB synthetic game in 6,000 files; default settings):
+
+| Job | 5.4.0 | 5.5.0 |
+|---|---|---|
+| Build exFAT, game just copied to the drive | 20.5 s | 4.5 s |
+| Build FFPFSC (level 9, the default), game just copied | 29.2 s | 5.9 s |
+| Build FFPFSC again, files read before | 10.5 s | 3.2 s |
+| Build exFAT with its `.sha256` file | 16.4 s | 3.6 s |
+| Convert FFPKG to exFAT | 31.4 s | 4.4 s |
+| Convert exFAT to FFPFSC | 8.7 s | 3.3 s |
+| Extract FFPKG | 25.6 s | 3.3 s |
+| Extract FFPFSC | 6.4 s | 2.8 s |
+| Build exFAT from a ZIP | 7.1 s | 3.9 s |
+
+Not faster: a plain exFAT build of files the PC has read before (1.8 s, the SSD
+is the limit), extracting exFAT, packing zstd and reading 7z. On a USB hard disk
+comparing takes less than half the time and extracting about two thirds, while
+a **build takes longer than before** (43 s instead of 31 s for 768 MiB): the
+image is now really read back from the disk (see Checks below). All numbers:
+`native/docs/PERFORMANCE.md`.
+
+* Source files are opened ahead of the writer, several at a time, on SSDs
+  (`core/FileReadAhead`): the virus scanner's 3 to 4 ms per new file are no
+  longer waited for one after the other. A hard disk, a network folder or a
+  drive that does not say what it is still gets one reader, in image order.
+* FFPFSC: a compressor of our own for the one block size the format has
+  (`BlockDeflate`), an altered version of zlib's own code that writes the same
+  bytes as zlib at every level. Blocks are decoded by several threads.
+* exFAT: small files are written in 4 MiB blocks and read together with their
+  neighbours.
+* Conversions no longer unpack the game to a temporary folder: the files go
+  from one image into the other, and both are then compared. No temporary
+  space is needed and the game is written once.
+* FFPKG and PFS images are checked and extracted several files at a time on
+  SSDs; "Extract several files at the same time" is now Automatic, Always or
+  Never (a stored choice is kept). ZIP entries are unpacked ahead on up to four
+  threads. SHA-256 uses the processor's own instructions.
+* `tst_pipeline_bench` measures whole jobs, so two builds can be compared.
+
+### Checks
+
+* **A cut-off `.ffpfs` or `.ffpfsc` fails Verify** and is no source for a
+  conversion or a package; before, the missing part was read as zeros with a
+  warning. A plain extraction still saves what is there and says so.
+* **An exFAT folder whose list was wiped is noticed**: entries behind the end of
+  a list, and clusters in use that belong to no file, fail a check on its own.
+* A damaged exFAT image, or one with an interrupted edit, is refused as the
+  source of a conversion, a smaller image or a package. Before, the files that
+  could not be read were left out.
+* **Verify unpacks the zstd and LZ4 packs of a packed game**, so damage inside
+  them is found.
+* "Verified" says what it means: exFAT, FFPKG and plain `.ffpfs` hold no
+  checksums of file contents, and Image tools says so and what proves the rest.
+* **Read back from the drive itself** (Settings › Verification): a new image is
+  dropped from the computer's memory before it is read back, on USB and other
+  external drives by default. A stick that stores rubbish is now noticed.
+* A ZIP that holds more files than its header counts is read whole or refused,
+  never silently shortened; links in a ZIP are left out and counted.
+* A full drive is reported as a full drive by every format and is not retried.
+* An edit that changes files behind an `ampr_emu.index` says the index is old.
+* The undo journal of an interrupted edit is never thrown away because another
+  program held the image.
+* "Make smaller" can no longer be pointed at its own source by a name that
+  differs only in upper and lower case.
+
+### Queue
+
+* Two jobs that would save to the same file: the second is refused with the
+  reason. Two copies of one game from the Library get two names. Before, the
+  second image replaced the first.
+* With several jobs at a time, one job per hard disk (new setting "Jobs on the
+  same hard disk"), and a job that fits only once another has finished waits for
+  it instead of filling the drive. The row says what it waits for.
+* Retry all that failed, Run next, Move to the end, Remove all waiting jobs, and
+  the time left for the whole queue.
+* A job that runs is saved as running, so a crash brings it back as interrupted.
+  A saved queue that cannot be opened is not overwritten. A crashed job's
+  temporary folder is removed at the next start instead of a day later.
+* What already changed something on the console (a payload, an install) is not
+  repeated by itself. Closing with a timed start or a retry pending asks first.
+  The computer stays awake for both. Update checks take no place from builds.
+
+### Pages
+
+* One Shot, Extract and Convert say what is free on the drive and what the
+  result needs. **One Shot refuses at once what cannot fit**, not after the
+  backport. A folder that holds several games offers them to choose from.
+* "Send to PS5…" on a finished image and in the Library; a file of the same name
+  on the console is asked about first.
+* Cancel says what happens to the unfinished file. Folder settings show the
+  folder that is used. Whole first sentences instead of cut ones. Buttons wrap
+  instead of being cut off. DLC says above the list that fpkg-cli is missing.
+* All new texts in 42 languages. In Arabic, Persian, Hebrew and Urdu, a sign stays
+  at its Latin name: "ShadowMount+" and ".zstd", no longer "+ShadowMount" and
+  "zstd.".
+
+### Linux and macOS
+
+* The request to keep the computer awake no longer holds up the window: each
+  change of the queue started a helper program and waited up to 0.3 s for its
+  answer. A system that refuses is asked again after ten minutes.
+
+Tests: `tst_queue_rules`, `tst_fast_io`, `tst_convert_stream`, `tst_pfs_deflate`
+and `tst_pipeline_bench` are new. Nothing here has been tried on a console by
+the tests (HARDWARE REQUIRED), and the macOS build has not been compiled yet.
+
 ## [5.4.0] - unreleased
 
 The Backport tab is brought level with PS5 Backport GUI 0.3.6-test9. No
