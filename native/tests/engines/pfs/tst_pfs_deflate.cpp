@@ -42,6 +42,25 @@ QByteArray zlibBlock(const QByteArray& in, int level)
 
 using Rng = std::mt19937_64;
 
+// Random bytes in which no three in a row come twice: the compressor finds no
+// repeat in them, so what is copied into them is all it finds.
+QByteArray noiseWithoutRepeats(Rng& rng)
+{
+    std::vector<bool> seen(size_t(1) << 24);
+    QByteArray b(kBlock, '\0');
+    quint32 last = 0;
+    for (int i = 0; i < kBlock; ++i) {
+        quint32 c = quint32(rng() & 0xFF), tries = 0;
+        while (i >= 2 && seen[((last << 8) | c) & 0xFFFFFF] && ++tries < 256)
+            c = (c + 1) & 0xFF;
+        last = ((last << 8) | c) & 0xFFFFFF;
+        if (i >= 2)
+            seen[last] = true;
+        b[i] = char(c);
+    }
+    return b;
+}
+
 // Blocks that reach every corner: runs, short and long repeats at every
 // distance, skewed alphabets (code lengths over the limit), incompressible
 // parts, matches up to the last byte.
@@ -135,12 +154,33 @@ QByteArray makeBlock(int kind, quint64 seed)
                 b[at] = b[at - dist];
         }
         break;
+    case 15: { // the symbol that fills zlib's buffer is the block's last, or one next to it
+        b = noiseWithoutRepeats(rng);
+        const int length = 3 + int(seed % 6); // one repeat: 65536 - length + 1 symbols, and 4 * 16383 = 65532 (length 5)
+        const int at = seed % 12 < 6 ? kBlock - length : 100 + int(below(kBlock - 200));
+        for (int i = at; i < at + length; ++i)
+            b[i] = b[i - 50];
+        break;
+    }
+    case 16: { // repeats exactly at the farthest distances the format's rules allow, and one past them
+        b = noiseWithoutRepeats(rng);
+        constexpr int distances[] = {4095, 4096, 4097, 32505, 32506, 32507};
+        int n = int(seed);
+        for (int at = 4200; at + 10 < kBlock; at += 60 + int(below(40)), ++n) {
+            const int dist = distances[n % 6], length = 3 + (n / 6) % 3;
+            if (dist > at)
+                continue;
+            for (int i = at; i < at + length; ++i)
+                b[i] = b[i - dist];
+        }
+        break;
+    }
     default:
         break;
     }
     return b;
 }
-constexpr int kKinds = 15;
+constexpr int kKinds = 17;
 
 struct Wrong {
     std::mutex mutex;
