@@ -493,6 +493,9 @@ void BuildImagePage::buildSourceCard()
     // Several games below the chosen folder: one row per game to choose from.
     m_rootsBox = new GameRootsBox(source);
     m_rootsBox->onChosen = [this](const QString& root) { setSource(root); };
+    m_rootsBox->onAllOfThem = [this](const QString& folder) {
+        emit navigateRequested({QStringLiteral("library"), {{QStringLiteral("tab"), QStringLiteral("games")}, {QStringLiteral("gamesFolder"), folder}}});
+    };
     source->body()->addWidget(m_rootsBox);
     form()->addWidget(source);
 }
@@ -515,7 +518,7 @@ void BuildImagePage::buildFormatCard()
                    QStringLiteral("drive"), jobs::kFormatExfat, FW_TR("Popular"));
     tiles->addTile(QStringLiteral("FFPKG"), FW_TR("ShadowMount+ and Kraken Mount. UFS2 image (.ffpkg)."),
                    QStringLiteral("package"), jobs::kFormatFfpkg);
-    tiles->addTile(QStringLiteral("PFS"), FW_TR("ShadowMount+ and Kraken Mount. Compressed (.ffpfsc) or plain."),
+    tiles->addTile(QStringLiteral("PFS"), FW_TR("ShadowMount+ and Kraken Mount. Compressed or plain."),
                    QStringLiteral("compress"), jobs::kFormatFfpfsc);
     tiles->addTile(QStringLiteral("FPKG"), FW_TR("Installs like an app. Needs your own Sony Publishing Tools."),
                    QStringLiteral("package_check"), kFormatFpkg);

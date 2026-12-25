@@ -1,7 +1,8 @@
 #pragma once
 
 // The games found below a chosen folder ("D:\Games"), one row each with "Use
-// this game": Build image and One Shot show it instead of an error.
+// this game": Build image and One Shot show it instead of an error. Build
+// image also leads to the Library, which builds many games in one go.
 
 #include <QWidget>
 
@@ -21,6 +22,7 @@ public:
     // The first eight of s.gameRoots, and how many more there are.
     void setGames(const ui::GameSummary& s);
     std::function<void(const QString& root)> onChosen;
+    std::function<void(const QString& folder)> onAllOfThem; // set: a link offers it, for the whole folder
 
 private:
     QVBoxLayout* m_list;

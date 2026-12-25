@@ -357,6 +357,24 @@ private slots:
 
     // Library › Games: "Check dump…" for the selection starts the job now; its
     // result is a toast with "Show details", and stays for "Show last check".
+    // Build image's list of several games leads here with the whole folder.
+    void aFolderOfGamesFromAnotherPageIsListed()
+    {
+        const QString folder = m_root.filePath(QStringLiteral("several"));
+        for (const char* id : {"PPSA00081", "PPSA00082"}) {
+            const QByteArray param = QByteArray("{\"titleId\":\"") + id + "\",\"contentVersion\":\"01.000.000\"}";
+            QVERIFY(fwtest::writeTextFile(folder + u'/' + QLatin1String(id) + QStringLiteral("/sce_sys/param.json"), param));
+            QVERIFY(fwtest::writeTextFile(folder + u'/' + QLatin1String(id) + QStringLiteral("/eboot.bin"), id));
+        }
+        m_window->navigate(QStringLiteral("library"), {{QStringLiteral("tab"), QStringLiteral("games")}, {QStringLiteral("gamesFolder"), folder}});
+        QTRY_COMPARE_WITH_TIMEOUT([&] {
+            int found = 0;
+            for (const auto& item : library()->gamesView()->items())
+                found += QFileInfo(item.key).fileName().startsWith(QStringLiteral("PPSA0008"));
+            return found;
+        }(), 2, 20000);
+    }
+
     void checkDumpFromTheGamesTab()
     {
         pages::LibraryPage* lib = library();

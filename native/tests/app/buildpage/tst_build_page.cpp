@@ -678,6 +678,24 @@ private slots:
                      qPrintable(QStringLiteral("%1 of %2").arg(rows.first()->width()).arg(m_page->sourceCard()->width())));
         QCOMPARE(rows.first()->width(), rows.last()->width());
         QVERIFY(rows.first()->height() >= 40);
+        // The Library builds them all in one go: the list says so and leads there.
+        {
+            QString target;
+            QVariantMap args;
+            const auto c = connect(m_page, &pages::Page::navigateRequested, this, [&](const auto& to) {
+                target = to.page;
+                args = to.args;
+            });
+            ui::Link* all = nullptr;
+            for (ui::Link* l : m_page->findChildren<ui::Link*>())
+                if (l->accessibleName() == QStringLiteral("Build several at once in the Library") && l->isVisibleTo(m_page))
+                    all = l;
+            QVERIFY(all);
+            QTest::keyClick(all, Qt::Key_Return);
+            QTRY_COMPARE(target, QStringLiteral("library"));
+            QCOMPARE(clean(args.value(QStringLiteral("gamesFolder")).toString()), clean(two));
+            disconnect(c);
+        }
         QAbstractButton* second = nullptr;
         for (QAbstractButton* b : rows)
             if (b->accessibleName() == QStringLiteral("Use PPSA00002-app"))

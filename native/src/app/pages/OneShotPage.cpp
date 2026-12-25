@@ -230,7 +230,7 @@ void OneShotPage::buildFormatCard()
                      QStringLiteral("drive"), jobs::kFormatExfat, FW_TR("Popular"));
     m_tiles->addTile(QStringLiteral("FFPKG"), FW_TR("ShadowMount+ and Kraken Mount. UFS2 image (.ffpkg)."),
                      QStringLiteral("package"), jobs::kFormatFfpkg);
-    m_tiles->addTile(QStringLiteral("PFS"), FW_TR("ShadowMount+ and Kraken Mount. Compressed (.ffpfsc) or plain."), QStringLiteral("compress"), kFormatPfsTile);
+    m_tiles->addTile(QStringLiteral("PFS"), FW_TR("ShadowMount+ and Kraken Mount. Compressed or plain."), QStringLiteral("compress"), kFormatPfsTile);
     m_tiles->addTile(QStringLiteral("FPKG"), FW_TR("Installs like an app. Needs your own Sony Publishing Tools."),
                      QStringLiteral("package_check"), kFormatFpkg);
     m_tiles->addTile(FW_TR("Packed folder"), FW_TR("A smaller game folder (zstd packs) for USB or FTP."),

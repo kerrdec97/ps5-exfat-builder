@@ -2178,6 +2178,11 @@ void LibraryPage::navigateWith(const QVariantMap& args)
         const int i = t.toInt(&isInt);
         m_tabs->setCurrentIndex(isInt ? i : std::max(0, int(names.indexOf(t))));
     }
+    // A folder of games chosen on another page: listed here, as "Add folder…" does.
+    if (args.contains(QStringLiteral("gamesFolder"))) {
+        setTab(GamesTab);
+        addFolder(args.value(QStringLiteral("gamesFolder")).toString());
+    }
     if (args.contains(QStringLiteral("dlcFolder"))) {
         setTab(DlcTab);
         m_dlc->openFolder(args.value(QStringLiteral("dlcFolder")).toString());

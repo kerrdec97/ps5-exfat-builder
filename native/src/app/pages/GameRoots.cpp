@@ -138,6 +138,11 @@ void GameRootsBox::setGames(const GameSummary& s)
         rest << FW_TR("The search stopped after 4,000 folders.");
     if (!rest.isEmpty())
         m_list->addWidget(caption(rest.join(u' '), this));
+    if (onAllOfThem && shown > 1) {
+        auto* all = new Link(FW_TR("Build several at once in the Library"), this);
+        connect(all, &Link::activated, this, [this, folder = s.folder] { onAllOfThem(folder); }, Qt::QueuedConnection);
+        m_list->addWidget(all, 0, Qt::AlignLeft);
+    }
     setVisible(shown > 0);
 }
 
