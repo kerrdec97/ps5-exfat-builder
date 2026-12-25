@@ -277,6 +277,7 @@ public:
         ampr::PackGameOptions o;
         o.level = ps.level;
         o.threads = ps.threads;
+        o.readAhead = general::readersAtOnce(ctx.settings, {src});
         o.strategy = ps.strategy;
         o.verify = ps.verify;
         if (!fromArchive)

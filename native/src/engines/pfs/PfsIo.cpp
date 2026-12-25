@@ -160,7 +160,18 @@ std::unique_ptr<SeqSource> openPlanFile(const SourceFile& f, const SourcePlan& p
 
 // ---- FolderImageSource ----------------------------------------------------------------
 
-FolderImageSource::FolderImageSource(const FolderLayout& L, const SourcePlan& plan) : m_plan(plan)
+std::vector<FileReadAhead::Item> readAheadList(const SourcePlan& plan)
+{
+    std::vector<FileReadAhead::Item> items;
+    items.reserve(plan.files.size());
+    for (const SourceFile& f : plan.files)
+        items.push_back({f.generated ? QString() : f.absPath, f.size});
+    return items;
+}
+
+FolderImageSource::FolderImageSource(const FolderLayout& L, const SourcePlan& plan, int readAhead)
+    : m_plan(plan)
+    , m_ahead(readAhead > 1 ? std::make_unique<FileReadAhead>(readAheadList(plan), readAhead) : nullptr)
 {
     const qint64 bs = L.options.blockSize;
     auto add = [&](qint64 block, qint64 blocks, QByteArray mem, int file) {
@@ -231,6 +242,8 @@ Result<qint64> FolderImageSource::read(char* dst, qint64 n)
             const qint64 fromFile = std::min(take, dataAvail);
             if (fromFile > 0) {
                 if (!m_open) {
+                    if (m_ahead)
+                        m_ahead->reached(size_t(s.file));
                     m_open = openPlanFile(f, m_plan);
                     m_openRead = 0;
                 }

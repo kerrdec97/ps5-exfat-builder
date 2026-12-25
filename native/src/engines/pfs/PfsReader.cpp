@@ -5,6 +5,7 @@
 
 #include "core/FileUtil.h"
 #include "engines/pfs/PfscCodec.h"
+#include "engines/pfs/PfscSource.h"
 
 #include <QFileInfo>
 
@@ -61,78 +62,76 @@ private:
     const PfsImage* m_img;
 };
 
-class PfscByteSource final : public ByteSource {
-public:
-    PfscByteSource(std::unique_ptr<PfscReader> r, QString name) : m_reader(std::move(r)), m_name(std::move(name)) {}
-    qint64 size() const override { return m_reader->logicalSize(); }
-    Status readAt(qint64 offset, char* dst, qint64 len) override
-    {
-        if (offset < 0 || len < 0 || offset + len > size())
-            return Error(ErrorCode::CorruptData, QStringLiteral("Read past the end of %1.").arg(m_name));
-        while (len > 0) {
-            const qint64 blk = offset / kPfscBlock;
-            if (blk != m_cached) {
-                m_cache.resize(qsizetype(kPfscBlock));
-                FW_TRY(m_reader->decodeBlock(blk, m_cache.data()));
-                m_cached = blk;
-            }
-            const qint64 within = offset - blk * kPfscBlock;
-            const qint64 take = std::min(len, kPfscBlock - within);
-            std::memcpy(dst, m_cache.constData() + within, size_t(take));
-            dst += take;
-            offset += take;
-            len -= take;
-        }
-        return success();
-    }
-    QString describe() const override { return m_name; }
-
-private:
-    std::unique_ptr<PfscReader> m_reader;
-    QString m_name;
-    QByteArray m_cache;
-    qint64 m_cached = -1;
-};
-
 } // namespace
 
 // ---- FileByteSource -------------------------------------------------------------------
 
-FileByteSource::FileByteSource(QString path) : m_path(std::move(path)), m_file(toLongPath(m_path)) {}
+FileByteSource::FileByteSource(QString path) : m_path(std::move(path)) {}
 
 Status FileByteSource::open()
 {
-    if (!m_file.open(QIODevice::ReadOnly))
+    auto f = std::make_unique<QFile>(toLongPath(m_path));
+    if (!f->open(QIODevice::ReadOnly | QIODevice::Unbuffered))
         return Error(QFileInfo::exists(m_path) ? ErrorCode::IoError : ErrorCode::NotFound,
-                     QStringLiteral("Could not open %1.").arg(QFileInfo(m_path).fileName()), m_file.errorString());
-    m_size = m_file.size();
+                     QStringLiteral("Could not open %1.").arg(QFileInfo(m_path).fileName()), f->errorString());
+    m_size = f->size();
+    m_free.push_back(std::move(f));
+    m_handles = 1;
     return success();
+}
+
+std::unique_ptr<QFile> FileByteSource::takeHandle()
+{
+    constexpr int kMaxHandles = 16;
+    std::unique_lock lock(m_mutex);
+    if (m_free.empty() && m_handles > 0 && m_handles < kMaxHandles) {
+        ++m_handles;
+        lock.unlock();
+        auto f = std::make_unique<QFile>(toLongPath(m_path));
+        // The same file still, not one that took its place meanwhile.
+        if (f->open(QIODevice::ReadOnly | QIODevice::Unbuffered) && f->size() == m_size)
+            return f;
+        lock.lock();
+        --m_handles; // no further handle: share those there are
+    }
+    if (m_handles == 0)
+        return nullptr; // not open
+    m_freed.wait(lock, [this] { return !m_free.empty(); });
+    auto f = std::move(m_free.back());
+    m_free.pop_back();
+    return f;
 }
 
 Status FileByteSource::readAt(qint64 offset, char* dst, qint64 len)
 {
-    std::lock_guard<std::mutex> lock(m_mutex);
     if (offset < 0 || len < 0 || offset + len > m_size)
         return Error(ErrorCode::CorruptData, QStringLiteral("Read past the end of %1.").arg(QFileInfo(m_path).fileName()));
-    if (!m_file.seek(offset))
+    auto f = takeHandle();
+    const auto failed = [&] {
         return Error(ErrorCode::IoError, QStringLiteral("Could not read %1.").arg(QFileInfo(m_path).fileName()),
-                     m_file.errorString());
-    qint64 got = 0;
-    while (got < len) {
-        const qint64 r = m_file.read(dst + got, len - got);
+                     f ? f->errorString() : QStringLiteral("the file is not open"));
+    };
+    if (!f)
+        return failed();
+    Status st = success();
+    if (!f->seek(offset))
+        st = failed();
+    for (qint64 got = 0; st.ok() && got < len;) {
+        const qint64 r = f->read(dst + got, len - got);
         if (r <= 0)
-            return Error(ErrorCode::IoError, QStringLiteral("Could not read %1.").arg(QFileInfo(m_path).fileName()),
-                         m_file.errorString());
-        got += r;
+            st = failed();
+        else
+            got += r;
     }
-    return success();
+    {
+        std::lock_guard lock(m_mutex);
+        m_free.push_back(std::move(f));
+    }
+    m_freed.notify_one();
+    return st;
 }
 
 // ---- PfscReader ----------------------------------------------------------------------
-
-struct PfscReader::InflaterHolder {
-    Inflater inflater;
-};
 
 Result<std::unique_ptr<PfscReader>> PfscReader::open(std::shared_ptr<ByteSource> source, qint64 base, qint64 stored,
                                                      qint64 logical)
@@ -189,29 +188,76 @@ Result<std::unique_ptr<PfscReader>> PfscReader::open(std::shared_ptr<ByteSource>
     r->m_base = base;
     r->m_logical = logical;
     r->m_blockCount = h.blockCount;
-    r->m_inflater = std::make_shared<InflaterHolder>();
     return r;
 }
 
-Status PfscReader::decodeBlock(qint64 index, char* out)
+std::vector<std::pair<int, Error>> PfscReader::decodeBlocks(qint64 first, int count, char* out, PfscScratch& scratch) const
 {
-    if (index < 0 || index >= m_blockCount)
-        return damaged(QStringLiteral("PFSC block %1 is out of range").arg(index), m_source->describe());
-    const qint64 start = m_offsets[size_t(index)];
-    const qint64 len = m_offsets[size_t(index + 1)] - start;
-    if (len > kPfscBlock)
-        return damaged(QStringLiteral("PFSC block %1 is larger than 64 KiB").arg(index), m_source->describe());
-    if (len == kPfscBlock)
-        return m_source->readAt(m_base + start, out, len);
-    m_stored.resize(qsizetype(std::max<qint64>(len, 1)));
-    FW_TRY(m_source->readAt(m_base + start, m_stored.data(), len));
-    const QString why = m_inflater->inflater.inflateBlock(m_stored.constData(), len, out);
-    if (!why.isEmpty())
-        return damaged(QStringLiteral("PFSC block %1: %2").arg(index).arg(why), m_source->describe());
-    return success();
+    std::vector<std::pair<int, Error>> bad;
+    if (first < 0 || count < 0 || first + count > m_blockCount) {
+        bad.emplace_back(0, damaged(QStringLiteral("PFSC block %1 is out of range").arg(first), m_source->describe()));
+        return bad;
+    }
+    // The stored blocks lie one after another: one read for the run. (They
+    // are in order and inside the image, open() has checked that; a block
+    // stored larger than it may be is not read.)
+    const qint64 base = m_offsets[size_t(first)];
+    const qint64 all = m_offsets[size_t(first + count)] - base;
+    bool whole = all <= qint64(count) * kPfscBlock;
+    if (whole) {
+        if (scratch.stored.size() < all)
+            scratch.stored.resize(qsizetype(all));
+        whole = m_source->readAt(m_base + base, scratch.stored.data(), all).ok();
+    }
+    for (int i = 0; i < count; ++i) {
+        const qint64 index = first + i;
+        const qint64 start = m_offsets[size_t(index)];
+        const qint64 len = m_offsets[size_t(index + 1)] - start;
+        char* const to = out + qint64(i) * kPfscBlock;
+        if (len > kPfscBlock) {
+            bad.emplace_back(i, damaged(QStringLiteral("PFSC block %1 is larger than 64 KiB").arg(index), m_source->describe()));
+            continue;
+        }
+        const char* stored = scratch.stored.constData() + (start - base);
+        if (!whole) {
+            // The run could not be read: each block on its own, so only the
+            // ones that really cannot be read fail.
+            if (scratch.stored.size() < kPfscBlock)
+                scratch.stored.resize(qsizetype(kPfscBlock));
+            if (Status st = m_source->readAt(m_base + start, scratch.stored.data(), len); !st.ok()) {
+                bad.emplace_back(i, st.takeError());
+                continue;
+            }
+            stored = scratch.stored.constData();
+        }
+        if (len == kPfscBlock) {
+            std::memcpy(to, stored, size_t(len));
+            continue;
+        }
+        const QString why = scratch.inflater.inflateBlock(stored, len, to);
+        if (!why.isEmpty())
+            bad.emplace_back(i, damaged(QStringLiteral("PFSC block %1: %2").arg(index).arg(why), m_source->describe()));
+    }
+    return bad;
 }
 
 // ---- PfsImage -------------------------------------------------------------------------
+
+PfsImage::~PfsImage()
+{
+    // What still decodes reads from this image.
+    if (m_pool)
+        m_pool->stop();
+}
+
+qint64 PfsImage::piecesDecodedAhead() const { return m_pool ? m_pool->finished() : 0; }
+
+void PfsImage::setDecodeThreads(int threads, int readers)
+{
+    if (m_pool)
+        m_pool->stop();
+    m_pool = threads > 1 ? std::make_shared<PfscDecodePool>(threads, readers) : nullptr;
+}
 
 const PfsEntry* PfsImage::findFile(const QByteArray& path) const
 {
@@ -665,24 +711,16 @@ Status PfsImage::readFile(const Inode& ino, const Sink& sink, const Cancellation
     if (stored > qint64(ino.blocks) * bs)
         return damaged(QStringLiteral("inode %1 is larger than its blocks").arg(ino.number), describe());
     FW_TRY_ASSIGN(auto reader, PfscReader::open(std::make_shared<ImageView>(this), base, stored, logical));
-    const qint64 batch = 64;
-    QByteArray out(qsizetype(batch * kPfscBlock), Qt::Uninitialized);
-    qint64 emitted = 0;
-    for (qint64 b = 0; b < reader->blockCount() && emitted < logical;) {
+    if (reader->blockCount() * kPfscBlock < logical)
+        return damaged(QStringLiteral("a compressed file decoded to the wrong size"), describe());
+    PfscByteSource content(std::move(reader), describe(), m_pool, true);
+    for (qint64 off = 0; off < logical;) {
         if (!token.checkpoint())
             return Error::cancelled();
-        qint64 n = 0;
-        while (n < batch && b + n < reader->blockCount() && emitted + n * kPfscBlock < logical) {
-            FW_TRY(reader->decodeBlock(b + n, out.data() + n * kPfscBlock));
-            ++n;
-        }
-        const qint64 take = std::min(n * kPfscBlock, logical - emitted);
-        FW_TRY(sink(out.constData(), take));
-        emitted += take;
-        b += n;
+        const qint64 take = std::min(kStreamChunk, logical - off);
+        FW_TRY(content.readPieces(off, take, sink));
+        off += take;
     }
-    if (emitted != logical)
-        return damaged(QStringLiteral("a compressed file decoded to the wrong size"), describe());
     return success();
 }
 
@@ -699,7 +737,7 @@ Result<std::shared_ptr<ByteSource>> PfsImage::openFile(const Inode& ino) const
     if (!ino.isCompressed())
         return std::shared_ptr<ByteSource>(std::make_shared<SubSource>(view, ino.db[0] * bs, logical, name));
     FW_TRY_ASSIGN(auto reader, PfscReader::open(view, ino.db[0] * bs, ino.storedSize(), logical));
-    return std::shared_ptr<ByteSource>(std::make_shared<PfscByteSource>(std::move(reader), name));
+    return std::shared_ptr<ByteSource>(std::make_shared<PfscByteSource>(std::move(reader), name, m_pool));
 }
 
 } // namespace fw::pfs

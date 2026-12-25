@@ -1,5 +1,6 @@
 #include "engines/ampr/ZstdPack.h"
 
+#include "core/FileReadAhead.h"
 #include "core/FileUtil.h"
 #include "core/WorkLoad.h"
 
@@ -687,6 +688,12 @@ Result<ZstdPackResult> writeZstdPack(std::vector<PackInput> files, const ZstdPac
 
     CompressPool pool(threads, o.level, o.roundTripCheck);
 
+    std::vector<FileReadAhead::Item> toRead;
+    if (o.readAhead > 1)
+        for (const PackInput& f : files)
+            toRead.push_back({f.localPath, f.size});
+    FileReadAhead ahead(std::move(toRead), o.readAhead);
+
     // Reading state: the file being read and how far.
     size_t readFile = 0;
     qint64 readPos = 0;
@@ -704,6 +711,7 @@ Result<ZstdPackResult> writeZstdPack(std::vector<PackInput> files, const ZstdPac
             if (!reader) {
                 if (!files[readFile].open)
                     return Error(ErrorCode::Internal, QStringLiteral("No reader for %1.").arg(QString::fromUtf8(files[readFile].path)));
+                ahead.reached(readFile);
                 auto r = files[readFile].open();
                 if (!r.ok())
                     return r.takeError();

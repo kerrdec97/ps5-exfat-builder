@@ -9,6 +9,7 @@
 
 #include "engines/ufs2/Ufs2Writer.h"
 
+#include "core/FileReadAhead.h"
 #include "core/FileUtil.h"
 #include "core/WorkLoad.h"
 
@@ -1171,6 +1172,17 @@ Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToke
     OutputPipe pipe(out, bufBytes, m_opt.ioBuffers);
     MetadataSource metadata(p);
 
+    // The files in the order their data is written.
+    std::vector<FileReadAhead::Item> toRead;
+    if (m_opt.readAhead > 1)
+        for (const Segment& s : segs)
+            if (s.kind == SegKind::FileData && s.sub == 0) {
+                const TreeNode& n = m_tree.nodes[size_t(s.ref)];
+                toRead.push_back({m_opt.leaveArchiveData && n.archiveItem >= 0 ? QString() : n.localPath, n.size});
+            }
+    FileReadAhead ahead(std::move(toRead), m_opt.readAhead);
+    size_t fileNumber = 0;
+
     std::unique_ptr<ContentStream> stream;
     int streamNode = -1;
     qint64 streamDone = 0;
@@ -1198,6 +1210,8 @@ Result<WriteStats> Ufs2Writer::write(const QString& path, const CancellationToke
         }
         case SegKind::FileData: {
             const TreeNode& n = m_tree.nodes[size_t(s.ref)];
+            if (s.sub == 0)
+                ahead.reached(fileNumber++);
             if (m_opt.leaveArchiveData && n.archiveItem >= 0)
                 break; // the archive pass writes it (and counts it)
             if (streamNode != s.ref) {

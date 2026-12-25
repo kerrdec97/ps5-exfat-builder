@@ -31,8 +31,6 @@ struct ExfatSettings {
     bool fullVerify = true;  // verification.mode == full
     int threads = 1;         // performance.workerThreads
     qint64 marginBytes = 0;  // storage.freeSpaceMarginMiB
-    bool extractParallel = false;
-    int extractThreads = 1;
     EditStrategy editStrategy = EditStrategy::Auto;
 };
 ExfatSettings readSettings(const SettingsValues& s);

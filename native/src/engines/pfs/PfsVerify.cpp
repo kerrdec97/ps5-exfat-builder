@@ -6,6 +6,7 @@
 
 #include "core/ArchiveStream.h"
 #include "core/FileUtil.h"
+#include "core/ParallelWork.h"
 #include "core/PathSafety.h"
 #include "engines/pfs/AmprIndex.h"
 #include "engines/pfs/PfsIo.h"
@@ -17,6 +18,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <set>
 
@@ -36,11 +38,20 @@ struct Opened {
     const PfsImage& target() const { return inner ? *inner : *outer; }
 };
 
-Result<std::unique_ptr<PfsImage>> openPath(const QString& path, std::shared_ptr<FileByteSource>& keep)
+// A container holds one file: its only reader gets all of the read-ahead.
+void setThreads(PfsImage& image, const ReadThreads& threads)
+{
+    image.setDecodeThreads(threads.decode, int(std::min<size_t>(size_t(std::max(1, threads.files)), image.files().size())));
+}
+
+Result<std::unique_ptr<PfsImage>> openPath(const QString& path, std::shared_ptr<FileByteSource>& keep, const ReadThreads& threads = {})
 {
     keep = std::make_shared<FileByteSource>(path);
     FW_TRY(keep->open());
-    return PfsImage::open(keep);
+    auto image = PfsImage::open(keep);
+    if (image.ok())
+        setThreads(*image.value(), threads);
+    return image;
 }
 
 // A container holding one nested PFS image.
@@ -63,11 +74,12 @@ bool looksNested(const PfsImage& outer, bool probeContent)
     return getI64(head + 8) == kPfsMagic;
 }
 
-Status openNested(Opened& o)
+Status openNested(Opened& o, const ReadThreads& threads = {})
 {
     o.nestedEntry = &o.outer->files().front();
     FW_TRY_ASSIGN(auto src, o.outer->openFile(o.outer->inodes()[o.nestedEntry->inode]));
     FW_TRY_ASSIGN(o.inner, PfsImage::open(src));
+    setThreads(*o.inner, threads); // for files compressed inside it, too
     return success();
 }
 
@@ -209,8 +221,22 @@ Status compareFile(const PfsImage& img, const PfsEntry& e, const SourceFile& src
     return success();
 }
 
+// Adds what was found about one file.
+void addTo(VerifyReport& rep, const VerifyReport& part)
+{
+    rep.passed = rep.passed && part.passed;
+    for (const QString& p : part.problems)
+        if (rep.problems.size() < kMaxListed)
+            rep.problems << p;
+    rep.problemCount += part.problemCount;
+    rep.filesChecked += part.filesChecked;
+    rep.bytesChecked += part.bytesChecked;
+    rep.paddedFiles += part.paddedFiles;
+    rep.warnings << part.warnings;
+}
+
 Status compareTree(const PfsImage& img, const SourcePlan& plan, bool content, VerifyReport& rep,
-                   const CancellationToken& token, const ProgressHooks& hooks)
+                   const CancellationToken& token, const ProgressHooks& hooks, int threads)
 {
     std::set<QByteArray> planned;
     std::set<QByteArray> plannedDirs;
@@ -222,9 +248,9 @@ Status compareTree(const PfsImage& img, const SourcePlan& plan, bool content, Ve
             plannedDirs.insert(p);
         }
     }
-    for (const SourceFile& f : plan.files) {
-        if (!token.checkpoint())
-            return Error::cancelled();
+    std::vector<const PfsEntry*> entries(plan.files.size(), nullptr);
+    for (size_t i = 0; i < plan.files.size(); ++i) {
+        const SourceFile& f = plan.files[i];
         const PfsEntry* e = img.findFile(f.relPath);
         // The dump's own index is planned under the name the runtime opens; an
         // image made before that has the folder's spelling (AMPR_EMU.INDEX).
@@ -233,12 +259,22 @@ Status compareTree(const PfsImage& img, const SourcePlan& plan, bool content, Ve
             if (own != f.relPath && (e = img.findFile(own)))
                 planned.insert(own);
         }
-        if (!e) {
-            rep.fail(QStringLiteral("Missing from the image: %1").arg(rel(f.relPath)));
-            continue;
-        }
-        FW_TRY(compareFile(img, *e, f, plan, content, rep, token, hooks));
+        entries[i] = e;
     }
+    // Each file has a report of its own; together they read as if the files
+    // had been compared one after another.
+    std::vector<VerifyReport> parts(plan.files.size());
+    Status compared = forEachParallel(plan.files.size(), content ? threads : 1, token, [&](size_t i, int) -> Status {
+        const SourceFile& f = plan.files[i];
+        if (!entries[i]) {
+            parts[i].fail(QStringLiteral("Missing from the image: %1").arg(rel(f.relPath)));
+            return success();
+        }
+        return compareFile(img, *entries[i], f, plan, content, parts[i], token, hooks);
+    });
+    for (const VerifyReport& part : parts)
+        addTo(rep, part);
+    FW_TRY(compared);
     for (const PfsEntry& e : img.files())
         if (!planned.count(e.path))
             rep.fail(QStringLiteral("Not in the source: %1").arg(rel(e.path)));
@@ -248,27 +284,28 @@ Status compareTree(const PfsImage& img, const SourcePlan& plan, bool content, Ve
     return success();
 }
 
-Status decodeAll(const PfsImage& img, VerifyReport& rep, const CancellationToken& token, const ProgressHooks& hooks)
+Status decodeAll(const PfsImage& img, VerifyReport& rep, const CancellationToken& token, const ProgressHooks& hooks, int threads)
 {
-    for (const PfsEntry& e : img.files()) {
+    std::atomic<qint64> bytes{0};
+    const Status st = forEachParallel(img.files().size(), threads, token, [&](size_t i, int) -> Status {
+        const PfsEntry& e = img.files()[i];
         if (hooks.item)
             hooks.item(rel(e.path));
-        qint64 n = 0;
-        FW_TRY(img.readFile(img.inodes()[e.inode], [&](const char*, qint64 len) {
-            n += len;
+        return img.readFile(img.inodes()[e.inode], [&](const char*, qint64 len) {
+            bytes += len;
             if (hooks.advance)
                 hooks.advance(len);
             return success();
-        }, token));
-        rep.bytesChecked += n;
-    }
-    return success();
+        }, token);
+    });
+    rep.bytesChecked += bytes;
+    return st;
 }
 
-Result<Opened> openForVerify(const QString& image, const VerifyExpectation& expect, VerifyReport& rep)
+Result<Opened> openForVerify(const QString& image, const VerifyExpectation& expect, VerifyReport& rep, const ReadThreads& threads)
 {
     Opened o;
-    FW_TRY_ASSIGN(o.outer, openPath(image, o.file));
+    FW_TRY_ASSIGN(o.outer, openPath(image, o.file, threads));
     rep.warnings << o.outer->warnings();
     const bool wantNested = expect.kind == VerifyExpectation::Kind::Folder && expect.format == OutputFormat::Container;
     if (wantNested) {
@@ -277,9 +314,9 @@ Result<Opened> openForVerify(const QString& image, const VerifyExpectation& expe
             rep.fail(QStringLiteral("The container does not hold exactly one %1.").arg(rel(kNestedImageName)));
             return o;
         }
-        FW_TRY(openNested(o));
+        FW_TRY(openNested(o, threads));
     } else if (expect.kind == VerifyExpectation::Kind::None && looksNested(*o.outer, true)) {
-        FW_TRY(openNested(o));
+        FW_TRY(openNested(o, threads));
     }
     if (o.inner) {
         rep.nested = true;
@@ -360,10 +397,10 @@ Result<qint64> verifyWorkBytes(const QString& image, const VerifyExpectation& ex
 }
 
 Result<VerifyReport> verifyImage(const QString& image, const VerifyExpectation& expect, VerifyDepth depth,
-                                 const CancellationToken& token, const ProgressHooks& hooks)
+                                 const CancellationToken& token, const ProgressHooks& hooks, const ReadThreads& threads)
 {
     VerifyReport rep;
-    FW_TRY_ASSIGN(Opened o, openForVerify(image, expect, rep));
+    FW_TRY_ASSIGN(Opened o, openForVerify(image, expect, rep, threads));
     if (!rep.passed) {
         rep.summary = summaryFor(rep, depth);
         return rep;
@@ -378,10 +415,10 @@ Result<VerifyReport> verifyImage(const QString& image, const VerifyExpectation& 
         if (!expect.plan)
             return Error(ErrorCode::InvalidArgument, QStringLiteral("No source to compare with."));
         if (!full)
-            FW_TRY(decodeAll(*o.outer, rep, token, hooks));
+            FW_TRY(decodeAll(*o.outer, rep, token, hooks, threads.files));
         {
             VerifyReport tree;
-            const Status compared = compareTree(o.target(), *expect.plan, full, tree, token, full ? hooks : ProgressHooks{});
+            const Status compared = compareTree(o.target(), *expect.plan, full, tree, token, full ? hooks : ProgressHooks{}, threads.files);
             if (stopped(compared, tree))
                 return compared.error();
             rep.cancelled = !compared.ok();
@@ -407,7 +444,7 @@ Result<VerifyReport> verifyImage(const QString& image, const VerifyExpectation& 
         src.absPath = expect.file;
         src.size = QFileInfo(expect.file).size();
         if (!full)
-            FW_TRY(decodeAll(*o.outer, rep, token, hooks));
+            FW_TRY(decodeAll(*o.outer, rep, token, hooks, threads.files));
         const qint64 bytesBefore = rep.bytesChecked;
         const Status compared = compareFile(*o.outer, o.outer->files().front(), src, SourcePlan(), full, rep, token,
                                             full ? hooks : ProgressHooks{});
@@ -420,7 +457,7 @@ Result<VerifyReport> verifyImage(const QString& image, const VerifyExpectation& 
         break;
     }
     case VerifyExpectation::Kind::None:
-        FW_TRY(decodeAll(*o.outer, rep, token, hooks));
+        FW_TRY(decodeAll(*o.outer, rep, token, hooks, threads.files));
         rep.filesChecked = qint64(o.target().files().size());
         break;
     }
@@ -435,10 +472,10 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
 {
     ExtractReport rep;
     Opened o;
-    FW_TRY_ASSIGN(o.outer, openPath(image, o.file));
+    FW_TRY_ASSIGN(o.outer, openPath(image, o.file, options.threads));
     rep.warnings << o.outer->warnings();
     if (options.deep && looksNested(*o.outer, true)) {
-        FW_TRY(openNested(o));
+        FW_TRY(openNested(o, options.threads));
         rep.nested = true;
         rep.warnings << o.inner->warnings();
     } else if (options.deep && o.outer->files().size() == 1 && o.outer->dirs().empty()) {
@@ -551,40 +588,52 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
             ++rep.dirs;
         }
     }
-    for (const PfsEntry& e : img.files()) {
-        if (!token.checkpoint())
-            return Error::cancelled();
-        FW_TRY_ASSIGN(const QString fileRel, hostPath(e.path, true));
-        FW_TRY_ASSIGN(const QString target, childPathInside(root, fileRel));
-        if (QFileInfo(target).isDir())
-            return Error(ErrorCode::AlreadyExists,
-                         QStringLiteral("%1 is a folder; the image has a file there.").arg(QDir::toNativeSeparators(target)));
+    // Every name first (a name can depend on the ones before it), then the
+    // files, several at the same time.
+    std::vector<QString> targets(img.files().size());
+    for (size_t i = 0; i < targets.size(); ++i) {
+        FW_TRY_ASSIGN(const QString fileRel, hostPath(img.files()[i].path, true));
+        FW_TRY_ASSIGN(targets[i], childPathInside(root, fileRel));
+    }
+    std::atomic<qint64> bytes{0};
+    FW_TRY(forEachParallel(targets.size(), options.threads.files, token, [&](size_t i, int) -> Status {
+        const PfsEntry& e = img.files()[i];
+        const QString& target = targets[i];
+        const QString shown = QDir::toNativeSeparators(target);
         if (hooks.item)
             hooks.item(rel(e.path));
-        PartFile part(target);
-        QFile f(toLongPath(part.partPath()));
-        if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-            return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(QDir::toNativeSeparators(target)),
-                         f.errorString());
-        FW_TRY(img.readFile(img.inodes()[e.inode], [&](const char* d, qint64 len) -> Status {
-            if (f.write(d, len) != len)
-                return Error(ErrorCode::IoError,
-                             QStringLiteral("Could not write %1. The drive may be full.").arg(QDir::toNativeSeparators(target)),
+        const auto write = [&](const QString& path) -> Status {
+            QFile f(toLongPath(path));
+            if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly))
+                return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(shown), f.errorString());
+            FW_TRY(img.readFile(img.inodes()[e.inode], [&](const char* d, qint64 len) -> Status {
+                if (f.write(d, len) != len)
+                    return Error(ErrorCode::IoError, QStringLiteral("Could not write %1. The drive may be full.").arg(shown),
+                                 f.errorString());
+                bytes += len;
+                if (hooks.advance)
+                    hooks.advance(len);
+                return success();
+            }, token));
+            // The last piece may still sit in Qt's buffer: a full drive shows here.
+            if (!f.flush())
+                return Error(ErrorCode::IoError, QStringLiteral("Could not write %1. The drive may be full.").arg(shown),
                              f.errorString());
-            rep.bytes += len;
-            if (hooks.advance)
-                hooks.advance(len);
+            f.close();
             return success();
-        }, token));
-        // The last piece may still sit in Qt's buffer: a full drive shows here.
-        if (!f.flush())
-            return Error(ErrorCode::IoError,
-                         QStringLiteral("Could not write %1. The drive may be full.").arg(QDir::toNativeSeparators(target)),
-                         f.errorString());
-        f.close();
-        FW_TRY(part.commit(options.overwrite));
-        ++rep.files;
-    }
+        };
+        // In a staged folder nothing has its final name yet: a file needs no
+        // working name of its own there.
+        if (staged)
+            return write(target);
+        if (QFileInfo(target).isDir())
+            return Error(ErrorCode::AlreadyExists, QStringLiteral("%1 is a folder; the image has a file there.").arg(shown));
+        PartFile part(target);
+        FW_TRY(write(part.partPath()));
+        return part.commit(options.overwrite);
+    }));
+    rep.files = qint64(targets.size());
+    rep.bytes = bytes;
     if (staged) {
         // What is at the final name now: files may have been put into the
         // empty folder, or a file of that name created, while this ran.

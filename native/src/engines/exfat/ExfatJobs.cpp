@@ -55,8 +55,6 @@ ExfatSettings readSettings(const SettingsValues& s)
     x.fullVerify = s.string(general::keys::kVerifyMode) != u"structure";
     x.threads = general::workerThreads(s);
     x.marginBytes = std::max<qint64>(0, s.integer(general::keys::kFreeSpaceMarginMiB)) * kMiB;
-    x.extractParallel = s.boolean(keys::kExtractParallel);
-    x.extractThreads = int(s.integer(keys::kExtractThreads));
     x.editStrategy = s.string(keys::kEditStrategy) == u"rebuild" ? EditStrategy::Rebuild : EditStrategy::Auto;
     return x;
 }
@@ -340,6 +338,7 @@ public:
 
         // Plan.
         WriterOptions w = x.writer;
+        w.readAhead = general::readersAtOnce(ctx.settings, {m_source});
         w.label = volumeLabel(x, game ? &*game : nullptr, ctx.token);
         FW_TRY_ASSIGN(ImagePlan plan, planImage(tree, w));
         const qint64 volume = plan.geo.volumeBytes();
@@ -711,8 +710,8 @@ public:
 
         ctx.progress->beginPhase(1, tree.totalBytes, tree.fileCount);
         ExtractOptions eo;
-        eo.parallel = x.extractParallel;
-        eo.threads = x.extractThreads;
+        eo.threads = general::filesAtOnce(ctx.settings, m_image, parent);
+        eo.parallel = eo.threads > 1;
         eo.bufferBytes = x.writer.bufferBytes;
         FW_TRY_ASSIGN(ExtractStats st, extractTree(*reader, tree, stage, eo, ctx.token, ctx.progress));
         ctx.log.info(QStringLiteral("Extracted %1, %2 in %3 ms (%4)")

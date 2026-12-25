@@ -1,5 +1,6 @@
 #include "engines/exfat/ExfatWriter.h"
 
+#include "core/FileReadAhead.h"
 #include "core/FileUtil.h"
 #include "core/WorkLoad.h"
 #include "engines/exfat/Pipeline.h"
@@ -542,6 +543,15 @@ Result<WriteStats> writeImage(const SourceTree& tree, const ImagePlan& plan, con
                        .arg(o.bufferCount)
                        .arg(formatBytes(o.bufferBytes)));
     ChunkPipeline pipe(o.bufferCount, o.bufferBytes);
+    std::vector<FileReadAhead::Item> toRead;
+    if (o.readAhead > 1 && !o.opener) {
+        toRead.reserve(plan.fileOrder.size());
+        for (const int node : plan.fileOrder) {
+            const SourceNode& n = tree.nodes[size_t(node)];
+            toRead.push_back({o.leaveArchiveData && n.archiveItem >= 0 ? QString() : n.absolutePath, n.size});
+        }
+    }
+    FileReadAhead ahead(std::move(toRead), o.readAhead);
     ScopedThread reader(std::thread([&, load = currentWorkLoad()] {
         WorkLoadScope scope(load);
         for (int k = 0; k < int(plan.fileOrder.size()); ++k) {
@@ -551,6 +561,7 @@ Result<WriteStats> writeImage(const SourceTree& tree, const ImagePlan& plan, con
                     break;
                 continue;
             }
+            ahead.reached(size_t(k));
             auto opened = o.opener ? o.opener(n, token) : openLocalNode(n, o, token);
             if (!opened.ok()) {
                 pipe.setProducerError(opened.takeError());

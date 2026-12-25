@@ -9,6 +9,7 @@
 #include "engines/pfs/PfsVerify.h"
 
 #include "core/FileUtil.h"
+#include "core/ParallelWork.h"
 #include "engines/pfs/PfsDirentBlocks.h"
 #include "engines/pfs/PfsTestUtil.h"
 #include "support/TestSupport.h"
@@ -16,6 +17,9 @@
 #include <QJsonArray>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <atomic>
+#include <cstring>
 
 using namespace fw;
 using namespace fw::pfs;
@@ -571,6 +575,172 @@ private slots:
             for (auto it = names.cbegin(); it != names.cend(); ++it)
                 QVERIFY2(it.value() == 1, it.key().constData());
             QVERIFY(img->inodes()[bigDir->inode].blocks > 1);
+        }
+    }
+
+    // Reading does not depend on the number of threads either: the same bytes,
+    // the same differences found, the same damage reported.
+    void readingWithManyThreads()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString src = tmp.filePath(QStringLiteral("src"));
+        QVERIFY(pfstest::makeTree(src, tree("game"), 1600000000));
+        QVERIFY(pfstest::writeFile(src + QStringLiteral("/big/blob.bin"),
+                                   pfstest::genContent(QStringLiteral("mixed"), 24 * 1024 * 1024 + 12345, 77), -1));
+        for (int i = 0; i < 40; ++i)
+            QVERIFY(pfstest::writeFile(src + QStringLiteral("/many/f%1.txt").arg(i),
+                                       pfstest::genContent(QStringLiteral("text"), 100000 + i * 777, i), -1));
+        BuildInput in;
+        in.plan = plan(src);
+        BuildOptions o = options(4, 6);
+        o.files.compress = true;
+        o.files.minCompressMiB = 0.0;
+        const QString folder = tmp.filePath(QStringLiteral("game.ffpfs")), container = tmp.filePath(QStringLiteral("game.ffpfsc"));
+        QVERIFY(writeImage(in, OutputFormat::FolderImage, o, folder, CancellationToken()).ok());
+        QVERIFY(writeImage(in, OutputFormat::Container, o, container, CancellationToken()).ok());
+
+        const ReadThreads sets[] = {{1, 1}, {4, 1}, {8, 8}, {2, 16}};
+        const auto expectation = [](const SourcePlan& p) {
+            VerifyExpectation ex;
+            ex.kind = VerifyExpectation::Kind::Folder;
+            ex.plan = &p;
+            return ex;
+        };
+        const auto summary = [](const Result<VerifyReport>& r) {
+            return r.ok() ? QStringLiteral("%1|%2|%3|%4").arg(r->passed).arg(r->filesChecked).arg(r->bytesChecked).arg(r->problems.join(u'|'))
+                          : r.error().toLogString();
+        };
+        const auto everyWay = [&](const QString& image, VerifyExpectation ex) {
+            ex.format = image == container ? OutputFormat::Container : OutputFormat::FolderImage;
+            QStringList seen;
+            for (const ReadThreads& t : sets)
+                seen << summary(verifyImage(image, ex, VerifyDepth::Full, CancellationToken(), {}, t));
+            seen.removeDuplicates();
+            return seen;
+        };
+        const VerifyExpectation ex = expectation(in.plan);
+        for (const QString& image : {folder, container}) {
+            const QStringList seen = everyWay(image, ex);
+            QCOMPARE(seen.size(), 1);
+            QVERIFY2(seen.front().startsWith(u"1|"), qPrintable(seen.front()));
+            QVERIFY(seen.front().endsWith(u'|')); // no failures
+            for (const ReadThreads& t : sets) {
+                ExtractOptions eo;
+                eo.threads = t;
+                const QString out = tmp.filePath(QStringLiteral("x"));
+                auto r = extractImage(image, out, eo, CancellationToken());
+                QVERIFY2(r.ok(), r.ok() ? "" : qPrintable(errText(r.error())));
+                QCOMPARE(r->files, qint64(in.plan.files.size()));
+                for (const SourceFile& f : in.plan.files) {
+                    if (f.generated)
+                        continue;
+                    const QByteArray got = pfstest::readAll(out + u'/' + QString::fromLatin1(f.relPath)), want = pfstest::readAll(f.absPath);
+                    // A file compressed inside a folder image has its size rounded up
+                    // to whole 64 KiB blocks (Lazy_MkPFS's format): zeros follow.
+                    if (image == folder && got.size() > want.size() && got.size() % 0x10000 == 0 && got.startsWith(want)
+                        && got.mid(want.size()) == QByteArray(got.size() - want.size(), '\0'))
+                        continue;
+                    const qint64 same = std::mismatch(got.begin(), got.begin() + std::min(got.size(), want.size()), want.begin()).first - got.begin();
+                    QVERIFY2(got == want, qPrintable(QStringLiteral("%1 of %2 with %3+%4 threads: %5 bytes, expected %6, the same up to %7")
+                                                         .arg(QString::fromLatin1(f.relPath), image).arg(t.decode).arg(t.files)
+                                                         .arg(got.size()).arg(want.size()).arg(same)));
+                }
+                QVERIFY(QDir(out).removeRecursively());
+            }
+        }
+
+        // The decode threads work ahead of a file read from start to end, also
+        // while another reader of the image has a file open and does nothing.
+        {
+            std::shared_ptr<FileByteSource> keep;
+            auto img = openImage(container, keep);
+            QVERIFY(img);
+            img->setDecodeThreads(4);
+            const Inode& ino = img->inodes()[img->files().front().inode];
+            auto idle = img->openFile(ino);
+            QVERIFY(idle.ok());
+            char c = 0;
+            QVERIFY(idle.value()->readAt(0, &c, 1).ok());
+            const qint64 before = img->piecesDecodedAhead();
+            qint64 pieces = 0;
+            QVERIFY(img->readFile(ino, [&](const char*, qint64) {
+                ++pieces;
+                QTest::qSleep(2); // a reader slower than the decoding
+                return success();
+            }, CancellationToken()).ok());
+            QVERIFY(pieces >= 24);
+            QVERIFY2(img->piecesDecodedAhead() - before >= pieces / 2, qPrintable(QString::number(img->piecesDecodedAhead() - before)));
+        }
+
+        // Several threads reading one open file at random get its bytes.
+        {
+            std::shared_ptr<FileByteSource> keep;
+            auto img = openImage(folder, keep);
+            QVERIFY(img);
+            img->setDecodeThreads(4, 4);
+            const PfsEntry* blob = nullptr;
+            for (const PfsEntry& e : img->files())
+                if (e.path.endsWith("blob.bin"))
+                    blob = &e;
+            QVERIFY(blob);
+            QByteArray want = pfstest::readAll(src + QStringLiteral("/big/blob.bin"));
+            want.append(QByteArray(0x10000 - want.size() % 0x10000, '\0')); // the size the format keeps
+            auto open = img->openFile(img->inodes()[blob->inode]);
+            QVERIFY(open.ok());
+            QCOMPARE(open.value()->size(), qint64(want.size()));
+            std::atomic<int> wrong{0};
+            const Status st = forEachParallel(400, 8, CancellationToken(), [&](size_t i, int) -> Status {
+                const qint64 at = qint64((i * 2654435761ULL) % quint64(want.size()));
+                const qint64 n = std::min<qint64>(want.size() - at, 1 + qint64(i * 7919 % 2500000));
+                QByteArray got(n, '\0');
+                FW_TRY(open.value()->readAt(at, got.data(), n));
+                if (std::memcmp(got.constData(), want.constData() + at, size_t(n)) != 0)
+                    ++wrong;
+                return success();
+            });
+            QVERIFY2(st.ok(), st.ok() ? "" : qPrintable(errText(st.error())));
+            QCOMPARE(wrong.load(), 0);
+        }
+
+        // Changed files: the same list, in the same order.
+        const QString changed = tmp.filePath(QStringLiteral("changed"));
+        for (const SourceFile& f : in.plan.files)
+            if (!f.generated)
+                QVERIFY(pfstest::writeFile(changed + u'/' + QString::fromLatin1(f.relPath), pfstest::readAll(f.absPath), -1));
+        flipByte(changed + QStringLiteral("/big/blob.bin"), 17 * 1024 * 1024);
+        flipByte(changed + QStringLiteral("/many/f7.txt"), 5);
+        flipByte(changed + QStringLiteral("/many/f31.txt"), 99999);
+        const SourcePlan changedPlan = plan(changed);
+        const QStringList differ = everyWay(container, expectation(changedPlan));
+        QCOMPARE(differ.size(), 1);
+        QVERIFY2(differ.front().startsWith(u"0|") && differ.front().contains(u"blob.bin") && differ.front().contains(u"f7.txt")
+                     && differ.front().contains(u"f31.txt"),
+                 qPrintable(differ.front()));
+
+        // A damaged block: found whatever the threads, nothing else is.
+        {
+            std::shared_ptr<FileByteSource> keep;
+            auto img = openImage(folder, keep);
+            QVERIFY(img);
+            qint64 at = -1;
+            for (const PfsEntry& e : img->files())
+                if (e.path.endsWith("blob.bin"))
+                    at = qint64(img->inodes()[e.inode].db[0]) * 0x10000;
+            QVERIFY(at > 0);
+            const qint64 block9 = qint64(pfs::getU64(pfstest::readAll(folder).constData() + at + 0x400 + 9 * 8));
+            img.reset();
+            keep.reset();
+            flipByte(folder, at + block9 + 40);
+        }
+        VerifyExpectation raw = ex;
+        raw.format = OutputFormat::FolderImage;
+        for (const ReadThreads& t : sets) {
+            const auto r = verifyImage(folder, raw, VerifyDepth::Full, CancellationToken(), {}, t);
+            const QString said = summary(r);
+            QVERIFY2(!r.ok() || !r->passed, qPrintable(said));
+            QVERIFY2(said.contains(u"blob.bin"), qPrintable(said));
+            QVERIFY2(!said.contains(u"many/"), qPrintable(said));
         }
     }
 

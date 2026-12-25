@@ -139,11 +139,13 @@ struct PackInput {
     QByteArray path; // relative path stored in the index
     qint64 size = 0;
     std::function<Result<std::unique_ptr<SequentialReader>>()> open;
+    QString localPath; // the file `open` reads, when it is one on disk (read-ahead only)
 };
 
 struct ZstdPackOptions {
     int level = kZstdDefaultLevel; // 1..22
     int threads = 0;               // 0 = every core (at most 64)
+    int readAhead = 1;             // threads that open source files ahead (core/FileReadAhead.h)
     // Compress-time check: every zstd frame is decoded again and compared with
     // its input before it is written.
     bool roundTripCheck = true;

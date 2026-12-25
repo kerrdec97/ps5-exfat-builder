@@ -5,6 +5,7 @@
 #include "ExfatJobEnv.h"
 #include "ExfatTestUtil.h"
 
+#include "core/DriveKind.h"
 #include "core/PathSafety.h"
 #include "core/Paths.h"
 #include "core/Zip.h"
@@ -44,6 +45,8 @@ private:
             QTest::qFail("the sample tree could not be created", __FILE__, __LINE__);
         return src;
     }
+
+    QString src0() const { return m_tmp.path(); }
 
     static QJsonObject buildParams(const QString& src, const QString& out)
     {
@@ -116,8 +119,8 @@ private slots:
         QCOMPARE(x.writer.openRetries, 7);
         QCOMPARE(x.writer.retryWaitMs, 9000);
         QCOMPARE(x.editStrategy, EditStrategy::Rebuild);
-        QCOMPARE(x.extractParallel, true);
-        QCOMPARE(x.extractThreads, 5);
+        // A plain true is what the setting stored while it was an on/off switch.
+        QCOMPARE(general::filesAtOnce(m_env.settings(o), src0(), src0()), 5);
         QCOMPARE(x.deleteSource, true);
         QCOMPARE(x.fullVerify, false);
         QCOMPARE(x.verify, false);
@@ -125,6 +128,33 @@ private slots:
         QCOMPARE(x.marginBytes, 123 * kMiB);
         QCOMPARE(x.threads, 1);
         QVERIFY(!m_env.schema->normalize(keys::kLabel, QStringLiteral("WAY TOO LONG LABEL")).ok());
+    }
+
+    // Several files at once where the drives are SSDs, one by one where one of
+    // them is not or does not say; the user's own choice wins everywhere.
+    void filesAtOnceFollowTheDrives()
+    {
+        const auto n = [&](const QVariantMap& o) { return general::filesAtOnce(m_env.settings(o), src0(), src0()); };
+        const QVariantMap one{{general::keys::kWorkerThreads, 1}};
+        const struct Restore {
+            ~Restore() { clearDriveKindOverride(); }
+        } restore;
+        overrideDriveKindForTests(DriveKind::SolidState);
+        QCOMPARE(n({}), std::clamp(general::workerThreads(m_env.settings({})), 1, 16));
+        QCOMPARE(n(one), 1);
+        QCOMPARE(n({{keys::kExtractParallel, QStringLiteral("false")}}), 1);
+        for (const DriveKind slow : {DriveKind::HardDisk, DriveKind::Unknown}) {
+            overrideDriveKindForTests(slow);
+            QCOMPARE(n({}), 1);
+            QCOMPARE(n({{keys::kExtractParallel, QStringLiteral("true")}, {keys::kExtractThreads, 9}}), 9);
+        }
+        // What older versions stored for this setting still reads as it was meant.
+        const QString file = path(QStringLiteral("old/settings.json"));
+        QVERIFY(writeBytes(file, R"({"schemaVersion": 1, "values": {"exfat.extractParallel": true, "exfat.extractThreads": 12}})"));
+        SettingsStore store(m_env.schema, file);
+        QVERIFY(store.load().ok());
+        QVERIFY2(store.loadWarnings().isEmpty(), qPrintable(store.loadWarnings().join(u'\n')));
+        QCOMPARE(general::filesAtOnce(store.snapshot(), src0(), src0()), 12);
     }
 
     void legacySettingsImport()
@@ -146,7 +176,7 @@ private slots:
         QCOMPARE(store.value(keys::kExcludeHidden).toBool(), true);
         QCOMPARE(store.value(keys::kOpenRetries).toInt(), 5);
         QCOMPARE(store.value(keys::kRetryWaitSeconds).toInt(), 2);
-        QCOMPARE(store.value(keys::kExtractParallel).toBool(), true);
+        QCOMPARE(store.value(keys::kExtractParallel).toString(), QStringLiteral("true"));
         QCOMPARE(store.value(keys::kExtractThreads).toInt(), 16);
         QCOMPARE(store.value(general::keys::kVerifyAfterBuild).toBool(), false);
         QCOMPARE(store.value(general::keys::kVerifyMode).toString(), QStringLiteral("full"));

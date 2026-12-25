@@ -22,6 +22,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
@@ -42,6 +43,8 @@ public:
     virtual QString describe() const = 0;
 };
 
+// A file, read by as many threads as ask at the same time: each has a handle
+// of its own (at most 16), so an SSD gets several requests to work on.
 class FileByteSource final : public ByteSource {
 public:
     explicit FileByteSource(QString path);
@@ -51,10 +54,14 @@ public:
     QString describe() const override { return m_path; }
 
 private:
+    std::unique_ptr<QFile> takeHandle();
+
     QString m_path;
-    QFile m_file;
     qint64 m_size = 0;
     std::mutex m_mutex;
+    std::condition_variable m_freed;
+    std::vector<std::unique_ptr<QFile>> m_free;
+    int m_handles = 0;
 };
 
 struct PfsHeaderInfo {
@@ -79,8 +86,14 @@ struct PfsEntry {
     quint32 inode = 0;
 };
 
+class PfscDecodePool;
+
 class PfsImage {
 public:
+    ~PfsImage();
+    PfsImage(const PfsImage&) = delete;
+    PfsImage& operator=(const PfsImage&) = delete;
+
     // Parses and validates the whole structure (no file contents are read).
     static Result<std::unique_ptr<PfsImage>> open(std::shared_ptr<ByteSource> source);
 
@@ -93,12 +106,22 @@ public:
     std::shared_ptr<ByteSource> source() const { return m_source; }
     QString describe() const { return m_source->describe(); }
 
+    // Lets up to `threads` threads decode compressed files ahead of their
+    // readers (1, the default: the reading thread does it). `readers` is how
+    // many threads will call readFile() at the same time. Call it before the
+    // first readFile() or openFile() it is meant for.
+    void setDecodeThreads(int threads, int readers = 1);
+    // Pieces of files those threads have decoded so far (tests).
+    qint64 piecesDecodedAhead() const;
+
     // Streams the logical content of a file inode in chunks of at most 4 MiB.
+    // Safe to call from several threads.
     using Sink = std::function<Status(const char* data, qint64 len)>;
     Status readFile(const Inode& inode, const Sink& sink, const CancellationToken& token) const;
 
     // Random access to a file's logical bytes (used to open a nested image).
-    // The returned source refers to this image, which must outlive it.
+    // The returned source refers to this image, which must outlive it. It may
+    // be read by several threads.
     Result<std::shared_ptr<ByteSource>> openFile(const Inode& inode) const;
 
     // Reads image bytes; inside ndblock but past the end of a short image the
@@ -130,7 +153,11 @@ private:
     QStringList m_problems;
     QStringList m_warnings;
     qint64 m_missingTail = 0;
+    std::shared_ptr<PfscDecodePool> m_pool; // setDecodeThreads()
 };
+
+// What a thread that decodes PFSC blocks keeps between them.
+struct PfscScratch;
 
 // One stored PFSC payload, randomly accessible by logical offset.
 class PfscReader {
@@ -144,8 +171,11 @@ public:
                                                     qint64 logical);
     qint64 logicalSize() const { return m_logical; }
     qint64 blockCount() const { return m_blockCount; }
-    // Decodes logical block `index` (64 KiB) into `out`.
-    Status decodeBlock(qint64 index, char* out);
+    // Decodes `count` logical blocks (64 KiB each) from `first` into `out` and
+    // returns those that could not be decoded (their place in the run, and
+    // why); the others are there all the same. Safe to call from several
+    // threads, each with a scratch of its own.
+    std::vector<std::pair<int, Error>> decodeBlocks(qint64 first, int count, char* out, PfscScratch& scratch) const;
 
 private:
     PfscReader() = default;
@@ -154,9 +184,6 @@ private:
     qint64 m_logical = 0;
     qint64 m_blockCount = 0;
     std::vector<qint64> m_offsets;
-    QByteArray m_stored;
-    struct InflaterHolder;
-    std::shared_ptr<InflaterHolder> m_inflater;
 };
 
 } // namespace fw::pfs

@@ -4,12 +4,12 @@
 #include "core/Paths.h"
 #include "core/ProcessRunner.h"
 #include "core/Settings.h"
+#include "core/Sha256.h"
 #include "core/Tr.h"
 #include "engines/fpkg/FpkgSettings.h"
 #include "engines/fpkg/WineDownload.h"
 
 #include <QCoreApplication>
-#include <QCryptographicHash>
 #include <QDateTime>
 #include <QHash>
 #include <QMutex>
@@ -299,9 +299,16 @@ QString cachedSha256(const QString& path)
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
         return {};
-    QCryptographicHash h(QCryptographicHash::Sha256);
-    if (!h.addData(&f))
-        return {};
+    Sha256 h;
+    QByteArray buf(1 << 20, Qt::Uninitialized);
+    for (;;) {
+        const qint64 got = f.read(buf.data(), buf.size());
+        if (got < 0)
+            return {};
+        if (got == 0)
+            break;
+        h.addData(QByteArrayView(buf.constData(), qsizetype(got)));
+    }
     const QString hex = QString::fromLatin1(h.result().toHex()).toUpper();
     QMutexLocker lock(&mutex);
     cache.insert(stamp, hex);

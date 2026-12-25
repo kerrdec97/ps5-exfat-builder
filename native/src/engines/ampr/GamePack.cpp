@@ -571,11 +571,13 @@ Result<PackGameReport> packGame(std::shared_ptr<GameFiles> source, const QString
         in.path = it.path.toUtf8();
         in.size = it.size;
         in.open = [logical, i]() -> Result<std::unique_ptr<SequentialReader>> { return itemReader(logical, i); };
+        in.localPath = logical->localPath(i);
         inputs.push_back(std::move(in));
     }
     ZstdPackOptions zo;
     zo.level = o.level;
     zo.threads = o.threads;
+    zo.readAhead = o.readAhead;
     zo.setProgressTotal = o.packPhase < 0; // the caller's phase already counts the loose files
     zo.archiveId = o.archiveId;
     FW_TRY_ASSIGN(ZstdPackResult pr, writeZstdPack(std::move(inputs), zo, outFolder, token, progress));

@@ -36,6 +36,7 @@ struct WriterOptions {
     qint64 sizeBytes = 0;
     qint64 ioBufferBytes = 4 * 1024 * 1024;
     int ioBuffers = 3;
+    int readAhead = 1; // threads that open source files ahead (core/FileReadAhead.h)
     // Builds that stream an archive (Ufs2Archive.h): the data blocks of nodes
     // with an archiveItem are left as they are (zeros), for the archive pass
     // to fill in afterwards (fileExtents() says where).

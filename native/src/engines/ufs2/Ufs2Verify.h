@@ -44,14 +44,17 @@ struct CompareReport {
 // A cancel returns Error::cancelled(), unless a difference was found before
 // it: then the partial report is returned (CompareReport::cancelled), so the
 // work is treated as not verifying. verifyExtracted() does the same.
+// `threads` files are compared at the same time (1: one after another, best
+// on a hard disk); the report does not depend on it.
 Result<CompareReport> compareImage(const Ufs2Reader& image, const SourceTree& expected, CompareDepth depth,
                                    const CancellationToken& token, ProgressReporter* progress,
-                                   qint64 bufferBytes = 4 * 1024 * 1024, const QString& fsPath = QStringLiteral("/"));
+                                   qint64 bufferBytes = 4 * 1024 * 1024, const QString& fsPath = QStringLiteral("/"),
+                                   int threads = 1);
 
 // Reads every file of the image completely (readability check, used when
 // there is no source to compare with).
 Result<qint64> readEveryFile(const Ufs2Reader& image, const SourceTree& tree, const CancellationToken& token,
-                             ProgressReporter* progress, qint64 bufferBytes = 4 * 1024 * 1024);
+                             ProgressReporter* progress, qint64 bufferBytes = 4 * 1024 * 1024, int threads = 1);
 
 struct ExtractReport {
     qint64 files = 0;
@@ -71,13 +74,14 @@ using fw::hostFileName;
 // Names that collide on the destination (after the Windows rules above, or
 // differing only in case on Windows) get a " (2)" suffix and are listed in
 // ExtractReport::renamed.
-// Progress advances by bytes written.
+// Progress advances by bytes written. `threads` files are written at the same
+// time.
 Result<ExtractReport> extractTree(const SourceTree& tree, const QString& dest, const CancellationToken& token,
-                                  ProgressReporter* progress, qint64 bufferBytes = 4 * 1024 * 1024);
+                                  ProgressReporter* progress, qint64 bufferBytes = 4 * 1024 * 1024, int threads = 1);
 
 // Re-reads what extractTree() wrote and compares it with the image.
 Result<CompareReport> verifyExtracted(const SourceTree& tree, const ExtractReport& report, CompareDepth depth,
                                       const CancellationToken& token, ProgressReporter* progress,
-                                      qint64 bufferBytes = 4 * 1024 * 1024);
+                                      qint64 bufferBytes = 4 * 1024 * 1024, int threads = 1);
 
 } // namespace fw::ufs2

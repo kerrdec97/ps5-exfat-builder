@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QThread>
 
+#include "core/DriveKind.h"
 #include "core/FileUtil.h"
 #include "core/Log.h"
 #include "core/Tr.h"
@@ -79,6 +80,24 @@ int workerThreads(const SettingsValues& settings)
         }
     }
     return int(std::clamp<qint64>(v, 1, cores));
+}
+
+int readersAtOnce(const SettingsValues& settings, const QStringList& places)
+{
+    for (const QString& p : places)
+        if (!p.isEmpty() && driveKind(p) != DriveKind::SolidState)
+            return 1;
+    return std::clamp(workerThreads(settings), 1, 16);
+}
+
+int filesAtOnce(const SettingsValues& settings, const QString& image, const QString& destination)
+{
+    const QString mode = settings.string(keys::kExtractParallel);
+    if (mode == u"false")
+        return 1;
+    if (mode == u"true")
+        return int(std::clamp<qint64>(settings.integer(keys::kExtractThreads), 1, 128));
+    return readersAtOnce(settings, {image, destination});
 }
 
 static QString dirMustExistIfSet(const QVariant& v)

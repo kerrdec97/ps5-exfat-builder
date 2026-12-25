@@ -87,6 +87,11 @@ private:
     std::unique_ptr<Impl> d;
 };
 
+struct PfscScratch {
+    QByteArray stored;
+    Inflater inflater;
+};
+
 // Version of the zlib library the engine is linked against.
 QString zlibVersionString();
 

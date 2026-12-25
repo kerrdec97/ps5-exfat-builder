@@ -36,6 +36,7 @@ public:
     const std::vector<GameItem>& items() const override { return m_items; }
     int find(const QString& path) const override { return m_index.value(path, -1); }
     QStringList warnings() const override { return m_warnings; }
+    QString localPath(int index) const override { return QDir(m_root).filePath(m_items[size_t(index)].path); }
     Result<qint64> read(int index, qint64 offset, char* dst, qint64 len) override
     {
         if (index < 0 || size_t(index) >= m_items.size() || m_items[size_t(index)].isDir)
@@ -265,6 +266,12 @@ QString parentOf(const QString& path)
 } // namespace
 
 QStringList UnpackedGame::warnings() const { return m_base->warnings(); }
+
+QString UnpackedGame::localPath(int index) const
+{
+    const Source& s = m_sources[size_t(index)];
+    return s.packed || s.index < 0 ? QString() : m_base->localPath(s.index);
+}
 
 QString UnpackedGame::describe() const
 {

@@ -322,13 +322,19 @@ void registerModule(ModuleContext& ctx)
         SettingDef d;
         d.key = keys::kExtractParallel;
         d.section = QStringLiteral("Storage");
-        d.group = QStringLiteral("Extracting exFAT images");
+        d.group = QStringLiteral("Extracting images");
         d.label = QStringLiteral("Write several files at once");
         d.description = QStringLiteral(
-            "Faster for games with many small files on SSDs. Leave off for hard disks, where reading the image "
-            "in order is faster.");
-        d.type = SettingType::Bool;
-        d.defaultValue = false;
+            "Much faster for games with many small files on an SSD, slower on a hard disk. Automatic asks the drive "
+            "what it is, and writes one file after another when it does not say.");
+        d.type = SettingType::Enum;
+        d.defaultValue = QStringLiteral("auto");
+        // "true" and "false": what this setting stored when it was an on/off switch.
+        d.choices = {
+            {QStringLiteral("auto"), QStringLiteral("Automatic"), QStringLiteral("Several at once on an SSD, one by one elsewhere.")},
+            {QStringLiteral("true"), QStringLiteral("Always"), QStringLiteral("As many as set below, on every drive.")},
+            {QStringLiteral("false"), QStringLiteral("Never"), QStringLiteral("One file after another.")},
+        };
         d.perJob = true;
         d.order = order++;
         s.add(d);
@@ -337,7 +343,7 @@ void registerModule(ModuleContext& ctx)
         SettingDef d;
         d.key = keys::kExtractThreads;
         d.section = QStringLiteral("Storage");
-        d.group = QStringLiteral("Extracting exFAT images");
+        d.group = QStringLiteral("Extracting images");
         d.label = QStringLiteral("Files at once");
         d.description = QStringLiteral(
             "How many files are written at the same time when extracting several at once. More helps on SSDs with "
@@ -348,6 +354,7 @@ void registerModule(ModuleContext& ctx)
         d.maximum = 128;
         d.unit = QStringLiteral("files");
         d.enabledWhenKey = keys::kExtractParallel;
+        d.enabledWhenValue = QStringLiteral("true");
         d.perJob = true;
         d.order = order++;
         s.add(d);
@@ -405,7 +412,11 @@ void registerModule(ModuleContext& ctx)
     s.addLegacyKey(QStringLiteral("adv_retry_wait"), keys::kRetryWaitSeconds,
                    [](const QVariant& v) { return legacyInt(v, 0, 60); });
     s.addLegacyKey(QStringLiteral("adv_delete_source"), keys::kDeleteSourceAfterVerify);
-    s.addLegacyKey(QStringLiteral("exfat_extract_robocopy_mt"), keys::kExtractParallel);
+    // Off was the old app's default, not a choice: automatic then.
+    s.addLegacyKey(QStringLiteral("exfat_extract_robocopy_mt"), keys::kExtractParallel,
+                   [](const QVariant& v) -> std::optional<QVariant> {
+                       return QVariant(v.toBool() ? QStringLiteral("true") : QStringLiteral("auto"));
+                   });
     s.addLegacyKey(QStringLiteral("exfat_extract_mt_threads"), keys::kExtractThreads,
                    [](const QVariant& v) { return legacyInt(v, 1, 128); });
 

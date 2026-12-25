@@ -209,6 +209,7 @@ public:
         PackGameOptions o;
         o.level = ps.level;
         o.threads = ps.threads;
+        o.readAhead = general::readersAtOnce(ctx.settings, {src});
         o.strategy = ps.strategy;
         o.verify = ps.verify;
         // No linkFromFolder: the packed folder is kept, so its loose files are

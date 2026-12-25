@@ -61,6 +61,7 @@ struct WriterOptions {
     quint32 serial = 0;            // 0 = derived from the current time
     bool syncToDisk = true;        // flush the image to the device before returning
     NodeOpener opener;             // empty: read SourceNode::absolutePath from disk
+    int readAhead = 1;             // threads that open source files ahead (core/FileReadAhead.h)
     // Builds that stream an archive (ExfatArchive.h): the clusters of nodes
     // with an archiveItem are left as they are (zeros), for the archive pass
     // to fill in afterwards.

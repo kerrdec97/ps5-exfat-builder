@@ -42,6 +42,7 @@ namespace fw::ampr {
 struct PackGameOptions {
     int level = kZstdDefaultLevel;
     int threads = 0;
+    int readAhead = 1; // threads that open source files ahead (core/FileReadAhead.h)
     PackStrategy strategy = PackStrategy::Everything;
     bool verify = true;
     // Files and folders the user leaves out of the build (true = leave out).

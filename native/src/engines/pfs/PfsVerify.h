@@ -32,6 +32,12 @@ namespace fw::pfs {
 
 enum class VerifyDepth { Structure, Full };
 
+// How much of the work runs at the same time. The result does not depend on it.
+struct ReadThreads {
+    int decode = 1; // threads that decompress PFSC blocks ahead of the readers
+    int files = 1;  // files read (or written) at the same time: 1 on a hard disk
+};
+
 struct VerifyExpectation {
     enum class Kind { None, Folder, File };
     Kind kind = Kind::None;
@@ -59,6 +65,7 @@ struct VerifyReport {
     void fail(const QString& what);
 };
 
+// Called from several threads when ReadThreads::files is more than 1.
 struct ProgressHooks {
     std::function<void(qint64)> advance;
     std::function<void(const QString&)> item;
@@ -69,7 +76,8 @@ struct ProgressHooks {
 // A cancel returns Error::cancelled(), unless a difference was found before
 // it: then the partial, failed report is returned (VerifyReport::cancelled).
 Result<VerifyReport> verifyImage(const QString& image, const VerifyExpectation& expect, VerifyDepth depth,
-                                 const CancellationToken& token, const ProgressHooks& hooks = {});
+                                 const CancellationToken& token, const ProgressHooks& hooks = {},
+                                 const ReadThreads& threads = {});
 
 // Quick facts about an image (opens and validates the structure only).
 struct ImageSummary {
@@ -95,6 +103,7 @@ struct ExtractOptions {
     bool deep = true;       // unpack the nested image of a container
     bool overwrite = false; // allow a non-empty output folder (files are replaced)
     qint64 freeSpaceMargin = 256LL * 1024 * 1024;
+    ReadThreads threads;
 };
 
 struct ExtractReport {

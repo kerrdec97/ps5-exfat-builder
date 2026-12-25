@@ -117,7 +117,8 @@ Result<VerifyResult> compareWithTree(Ufs2Reader& reader, const SourceTree& tree,
     VerifyResult v;
     const bool full = depth == CompareDepth::Full;
     ctx.progress->beginPhase(phase, full ? tree.totalBytes : tree.fileCount, tree.fileCount, full);
-    FW_TRY_ASSIGN(CompareReport cmp, compareImage(reader, tree, depth, ctx.token, ctx.progress, ioBufferBytes(ctx.settings)));
+    FW_TRY_ASSIGN(CompareReport cmp, compareImage(reader, tree, depth, ctx.token, ctx.progress, ioBufferBytes(ctx.settings),
+                                                  QStringLiteral("/"), general::readersAtOnce(ctx.settings, {reader.path(), tree.rootPath})));
     if (!full) // the compare counts one unit per file; this only makes sure the stage ends full
         ctx.progress->setDone(tree.fileCount);
     logProblems(ctx.log, cmp.missing, QStringLiteral("Missing"));
@@ -344,6 +345,7 @@ public:
         WriterOptions opt;
         opt.params = formatParams(ctx.settings, &notes);
         opt.ioBufferBytes = ioBufferBytes(ctx.settings);
+        opt.readAhead = general::readersAtOnce(ctx.settings, {src});
         opt.leaveArchiveData = game.has_value();
         for (const QString& n : notes) {
             ctx.log.warn(n);
@@ -524,7 +526,8 @@ public:
                 FW_TRY_ASSIGN(auto reader, Ufs2Reader::open(image()));
                 FW_TRY_ASSIGN(SourceTree tree, reader->loadTree(ctx.token));
                 ctx.progress->beginPhase(1, tree.totalBytes, tree.fileCount);
-                auto read = readEveryFile(*reader, tree, ctx.token, ctx.progress, ioBufferBytes(ctx.settings));
+                auto read = readEveryFile(*reader, tree, ctx.token, ctx.progress, ioBufferBytes(ctx.settings),
+                                          general::readersAtOnce(ctx.settings, {image()}));
                 if (!read.ok()) {
                     if (read.error().code != ErrorCode::CorruptData)
                         return read.takeError();
@@ -638,7 +641,8 @@ public:
         } cleanup{staging};
 
         ctx.progress->beginPhase(1, tree.totalBytes, tree.fileCount);
-        FW_TRY_ASSIGN(ExtractReport ex, extractTree(tree, staging, ctx.token, ctx.progress, ioBufferBytes(ctx.settings)));
+        FW_TRY_ASSIGN(ExtractReport ex, extractTree(tree, staging, ctx.token, ctx.progress, ioBufferBytes(ctx.settings),
+                                                    general::filesAtOnce(ctx.settings, image(), staging)));
         for (int i = 0; i < ex.renamed.size() && i < 20; ++i)
             outcome.warnings << QStringLiteral("Renamed for this drive: %1").arg(ex.renamed[i]);
         if (ex.renamed.size() > 20)
@@ -650,7 +654,8 @@ public:
             const CompareDepth depth = verifyDepth(ctx.settings);
             const bool full = depth == CompareDepth::Full;
             ctx.progress->beginPhase(2, full ? tree.totalBytes : tree.fileCount, tree.fileCount, full);
-            auto checked = verifyExtracted(tree, ex, depth, ctx.token, ctx.progress, ioBufferBytes(ctx.settings));
+            auto checked = verifyExtracted(tree, ex, depth, ctx.token, ctx.progress, ioBufferBytes(ctx.settings),
+                                           general::readersAtOnce(ctx.settings, {image(), staging}));
             if (checked.ok() && !full) // the compare counts one unit per file; this only makes sure the stage ends full
                 ctx.progress->setDone(tree.fileCount);
             if (!checked.ok() && ctx.token.keepFinishedWork()) {

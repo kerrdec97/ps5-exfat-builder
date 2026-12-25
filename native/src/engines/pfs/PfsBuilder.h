@@ -57,6 +57,7 @@ struct BuildOptions {
     LayoutOptions layout;
     int level = 9;
     int threads = 1;
+    int readAhead = 1; // threads that open source files ahead (core/FileReadAhead.h)
     // Container (.ffpfsc): Lazy pack_file defaults.
     PfscParams container{true, 1.0, 1, 0, false};
     // Folder image (.ffpfs) per-file compression: Lazy pack_folder defaults, off by default.

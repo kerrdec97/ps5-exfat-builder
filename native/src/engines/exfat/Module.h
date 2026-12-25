@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engines/general/Module.h"
 #include "jobs/Module.h"
 
 namespace fw::exfat {
@@ -31,8 +32,8 @@ inline const QString kAllocation = QStringLiteral("exfat.allocation");
 inline const QString kOpenRetries = QStringLiteral("exfat.openRetries");
 inline const QString kRetryWaitSeconds = QStringLiteral("exfat.retryWaitSeconds");
 inline const QString kEditStrategy = QStringLiteral("exfat.editStrategy");
-inline const QString kExtractParallel = QStringLiteral("exfat.extractParallel");
-inline const QString kExtractThreads = QStringLiteral("exfat.extractThreads");
+using general::keys::kExtractParallel;
+using general::keys::kExtractThreads;
 inline const QString kDeleteSourceAfterVerify = QStringLiteral("exfat.deleteSourceAfterVerify");
 } // namespace keys
 

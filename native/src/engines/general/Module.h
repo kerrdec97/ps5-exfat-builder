@@ -42,6 +42,11 @@ inline const QString kAutoRetryCount = QStringLiteral("general.autoRetryCount");
 inline const QString kAutoRetryDelay = QStringLiteral("general.autoRetryDelaySeconds");
 inline const QString kLogFolder = QStringLiteral("logging.folder");
 inline const QString kDeleteSource = QStringLiteral("storage.deleteSourceAfterVerifiedBuild");
+// "auto", "true" or "false", and how many files with "true". Every format's
+// extraction reads them (they were the exFAT engine's own once, as an on/off
+// switch: a stored true still means what it did).
+inline const QString kExtractParallel = QStringLiteral("exfat.extractParallel");
+inline const QString kExtractThreads = QStringLiteral("exfat.extractThreads");
 } // namespace keys
 
 // Effective worker-thread count for engines. performance.workerThreads 0 =
@@ -51,6 +56,17 @@ int workerThreads(const SettingsValues& settings);
 // performance.mode as the int applyProcessPriority() takes (0 low impact,
 // 1 balanced, 2 maximum).
 int performanceMode(const SettingsValues& settings);
+// How many files to read at the same time from the drives that hold `places`
+// (empty ones are skipped):
+// the worker threads (at most 16) when each of them reports it is an SSD, 1
+// when one does not (a hard disk, a network folder, a USB drive that does not
+// say what it is): there, going back and forth between files costs more than
+// it wins.
+int readersAtOnce(const SettingsValues& settings, const QStringList& places);
+// How many files an extraction of `image` into `destination` writes at the
+// same time (exfat.extractParallel, exfat.extractThreads). Automatic is
+// readersAtOnce() of the two.
+int filesAtOnce(const SettingsValues& settings, const QString& image, const QString& destination);
 // Read/write buffer size for streaming engines (performance.ioBufferMiB).
 qint64 ioBufferBytes(const SettingsValues& settings);
 // Free-space reserve every writer must keep (storage.freeSpaceMarginMiB);

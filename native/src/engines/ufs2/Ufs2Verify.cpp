@@ -2,6 +2,7 @@
 
 #include "core/ArchiveStream.h"
 #include "core/FileUtil.h"
+#include "core/ParallelWork.h"
 #include "core/PathSafety.h"
 #include "core/WorkLoad.h"
 
@@ -11,6 +12,7 @@
 #include <QFileInfo>
 #include <QSet>
 
+#include <atomic>
 #include <cstring>
 #include <future>
 #include <map>
@@ -87,6 +89,58 @@ QString formatList(const QStringList& items, int max = 3)
     return s;
 }
 
+// The two chunk buffers a worker keeps for all its files, made at its first one.
+struct ChunkBuffers {
+    QByteArray a, b;
+    void make(qint64 bytes)
+    {
+        if (a.size() != bytes) {
+            a.resize(qsizetype(bytes));
+            b.resize(qsizetype(bytes));
+        }
+    }
+};
+
+// Compares one file of an image with the content its tree entry stands for (a
+// file on disk, another image's file, or the digest of what was decoded from
+// an archive). Returns what is wrong, empty when nothing is.
+Result<QString> compareWithSource(const Ufs2Reader& image, const SourceTree& expected, int node, quint32 imageIno,
+                                  ChunkBuffers& buf, const CancellationToken& token, ProgressReporter* progress,
+                                  qint64* compared)
+{
+    const TreeNode& e = expected.nodes[size_t(node)];
+    const auto unreadable = [](const Error& why) { return QStringLiteral("could not be read back: %1").arg(why.message); };
+    if (e.hasDigest) {
+        // Built from an archive: no file to read, the digest of what was written.
+        auto si = image.openFile(imageIno);
+        if (!si.ok())
+            return unreadable(si.error());
+        archive::ContentDigest d;
+        for (qint64 done = 0; done < e.size;) {
+            if (!token.checkpoint())
+                return Error::cancelled();
+            auto got = si.value()->read(buf.a.data(), std::min<qint64>(buf.a.size(), e.size - done));
+            if (!got.ok())
+                return QStringLiteral("could not be read back (%1)").arg(got.error().message);
+            if (got.value() <= 0)
+                return QStringLiteral("is shorter than expected");
+            d.add(buf.a.constData(), got.value());
+            done += got.value();
+            *compared += got.value();
+            if (progress)
+                progress->advance(got.value());
+        }
+        return d.value() == e.digest ? QString() : QStringLiteral("content differs from what was decoded from the archive");
+    }
+    auto se = openContent(expected, node);
+    if (!se.ok())
+        return QStringLiteral("the source could not be read");
+    auto si = image.openFile(imageIno);
+    if (!si.ok())
+        return unreadable(si.error());
+    return compareStreams(*se.value(), *si.value(), e.size, buf.a, buf.b, token, progress, compared);
+}
+
 } // namespace
 
 CompareDepth compareDepthFromSetting(const QString& mode)
@@ -129,18 +183,19 @@ Result<CompareReport> cancelledWith(CompareReport& rep)
 
 Result<CompareReport> compareImage(const Ufs2Reader& image, const SourceTree& expected, CompareDepth depth,
                                    const CancellationToken& token, ProgressReporter* progress, qint64 bufferBytes,
-                                   const QString& fsPath)
+                                   const QString& fsPath, int threads)
 {
     CompareReport rep;
     QStringList skipped;
     FW_TRY_ASSIGN(SourceTree img, image.loadTree(token, &skipped, fsPath));
     for (const QString& s : skipped)
         rep.extra << s + QStringLiteral(" (link or special file)");
-    QByteArray ba(qsizetype(bufferBytes), '\0'), bb(qsizetype(bufferBytes), '\0');
     struct Item {
         int exp, img;
         QString rel;
     };
+    // First the two trees, then the content of the files that are in both.
+    std::vector<Item> contents;
     std::vector<Item> stack{{0, 0, QString()}};
     qint64 n = 0;
     while (!stack.empty()) {
@@ -187,72 +242,52 @@ Result<CompareReport> compareImage(const Ufs2Reader& image, const SourceTree& ex
                 }
                 continue;
             }
-            if (e.hasDigest) {
-                // Built from an archive: no file to read, the digest of what was written.
-                auto si = image.openFile(i.imageIno);
-                if (!si.ok()) {
-                    rep.changed << QStringLiteral("%1 (could not be read back: %2)").arg(rel, si.error().message);
-                    continue;
-                }
-                archive::ContentDigest d;
-                qint64 done = 0;
-                QString problem;
-                while (done < e.size) {
-                    if (!token.checkpoint())
-                        return cancelledWith(rep);
-                    auto got = si.value()->read(bb.data(), std::min<qint64>(bb.size(), e.size - done));
-                    if (!got.ok() || got.value() <= 0) {
-                        problem = got.ok() ? QStringLiteral("is shorter than expected")
-                                           : QStringLiteral("could not be read back (%1)").arg(got.error().message);
-                        break;
-                    }
-                    d.add(bb.constData(), got.value());
-                    done += got.value();
-                    rep.bytesCompared += got.value();
-                    if (progress)
-                        progress->advance(got.value());
-                }
-                if (problem.isEmpty() && d.value() != e.digest)
-                    problem = QStringLiteral("content differs from what was decoded from the archive");
-                if (!problem.isEmpty())
-                    rep.changed << QStringLiteral("%1 (%2)").arg(rel, problem);
-                if (progress)
-                    progress->advanceFiles(1);
-                continue;
-            }
-            auto se = openContent(expected, ec);
-            if (!se.ok()) {
-                rep.changed << QStringLiteral("%1 (the source could not be read)").arg(rel);
-                continue;
-            }
-            auto si = image.openFile(i.imageIno);
-            if (!si.ok()) {
-                rep.changed << QStringLiteral("%1 (could not be read back: %2)").arg(rel, si.error().message);
-                continue;
-            }
-            auto diff = compareStreams(*se.value(), *si.value(), e.size, ba, bb, token, progress, &rep.bytesCompared);
-            if (!diff.ok())
-                return diff.error().isCancelled() ? cancelledWith(rep) : Result<CompareReport>(diff.takeError());
-            if (!diff->isEmpty())
-                rep.changed << QStringLiteral("%1 (%2)").arg(rel, *diff);
-            if (progress)
-                progress->advanceFiles(1);
+            contents.push_back({ec, int(i.imageIno), rel});
         }
         for (const auto& [raw, ic] : byName)
             rep.extra << joinPath(it.rel, img.nodes[size_t(ic)].name);
     }
+
+    std::vector<QString> wrong(contents.size());
+    std::vector<ChunkBuffers> buffers(size_t(std::max(1, threads)));
+    std::atomic<qint64> bytes{0};
+    Status st = forEachParallel(contents.size(), threads, token, [&](size_t k, int worker) -> Status {
+        const Item& it = contents[k];
+        ChunkBuffers& buf = buffers[size_t(worker)];
+        buf.make(bufferBytes);
+        qint64 compared = 0;
+        auto diff = compareWithSource(image, expected, it.exp, quint32(it.img), buf, token, progress, &compared);
+        bytes += compared;
+        FW_TRY(diff);
+        if (!diff->isEmpty())
+            wrong[k] = QStringLiteral("%1 (%2)").arg(it.rel, *diff);
+        if (progress)
+            progress->advanceFiles(1);
+        return success();
+    });
+    rep.bytesCompared = bytes;
+    for (const QString& w : wrong)
+        if (!w.isEmpty())
+            rep.changed << w;
+    if (!st.ok())
+        return st.error().isCancelled() ? cancelledWith(rep) : Result<CompareReport>(st.takeError());
     return rep;
 }
 
 Result<qint64> readEveryFile(const Ufs2Reader& image, const SourceTree& tree, const CancellationToken& token,
-                             ProgressReporter* progress, qint64 bufferBytes)
+                             ProgressReporter* progress, qint64 bufferBytes, int threads)
 {
-    QByteArray buf(qsizetype(bufferBytes), '\0');
-    qint64 total = 0;
-    for (size_t idx = 0; idx < tree.nodes.size(); ++idx) {
-        const TreeNode& n = tree.nodes[idx];
-        if (n.isDir() || n.removed)
-            continue;
+    std::vector<int> files;
+    for (size_t idx = 0; idx < tree.nodes.size(); ++idx)
+        if (!tree.nodes[idx].isDir() && !tree.nodes[idx].removed)
+            files.push_back(int(idx));
+    std::vector<QByteArray> buffers(size_t(std::max(1, threads)));
+    std::atomic<qint64> total{0};
+    Status st = forEachParallel(files.size(), threads, token, [&](size_t k, int worker) -> Status {
+        const TreeNode& n = tree.nodes[size_t(files[k])];
+        QByteArray& buf = buffers[size_t(worker)];
+        if (buf.isEmpty())
+            buf.resize(qsizetype(bufferBytes));
         FW_TRY_ASSIGN(auto s, image.openFile(n.imageIno));
         qint64 done = 0;
         while (done < n.size) {
@@ -260,7 +295,7 @@ Result<qint64> readEveryFile(const Ufs2Reader& image, const SourceTree& tree, co
                 return Error::cancelled();
             FW_TRY_ASSIGN(qint64 got, s->read(buf.data(), std::min<qint64>(buf.size(), n.size - done)));
             if (got <= 0)
-                return image.corrupt(QStringLiteral("%1 is shorter than its size.").arg(tree.relativePath(int(idx))));
+                return image.corrupt(QStringLiteral("%1 is shorter than its size.").arg(tree.relativePath(files[k])));
             done += got;
             if (progress)
                 progress->advance(got);
@@ -268,8 +303,10 @@ Result<qint64> readEveryFile(const Ufs2Reader& image, const SourceTree& tree, co
         total += done;
         if (progress)
             progress->advanceFiles(1);
-    }
-    return total;
+        return success();
+    });
+    FW_TRY(st);
+    return total.load();
 }
 
 // ---- extraction ------------------------------------------------------------------------
@@ -340,26 +377,20 @@ Status writeOne(const SourceTree& tree, int node, const QString& path, QByteArra
         curLen = r.value();
         std::swap(cur, next);
     }
-    // Close first: closing flushes the last buffered bytes, which would set
-    // the modification time back to now.
-    out.close();
-    if (out.error() != QFileDevice::NoError)
-        return Error(ErrorCode::IoError, QStringLiteral("Could not write %1.").arg(QDir::toNativeSeparators(path)), out.errorString());
-    if (n.mtime > 0) {
-        QFile stamp(out.fileName());
-        if (stamp.open(QIODevice::ReadWrite | QIODevice::Append))
-            stamp.setFileTime(QDateTime::fromSecsSinceEpoch(n.mtime), QFileDevice::FileModificationTime);
-    }
-    return success();
+    // The time goes on through the handle that wrote the file. Opening it
+    // again by name for that cost more than writing a small file did: a virus
+    // scanner looks at every new file the moment it is opened.
+    return finishWrittenFile(out, QDir::toNativeSeparators(path),
+                             n.mtime > 0 ? QDateTime::fromSecsSinceEpoch(n.mtime) : QDateTime());
 }
 
 } // namespace
 
 Result<ExtractReport> extractTree(const SourceTree& tree, const QString& dest, const CancellationToken& token,
-                                  ProgressReporter* progress, qint64 bufferBytes)
+                                  ProgressReporter* progress, qint64 bufferBytes, int threads)
 {
+    // First the folders and every file's name, then the files.
     ExtractReport rep;
-    QByteArray ba(qsizetype(bufferBytes), '\0'), bb(qsizetype(bufferBytes), '\0');
     std::vector<std::pair<int, QString>> stack{{0, dest}};
     while (!stack.empty()) {
         const auto [dirNode, dirPath] = stack.back();
@@ -387,17 +418,24 @@ Result<ExtractReport> extractTree(const SourceTree& tree, const QString& dest, c
                 ++rep.dirs;
                 stack.emplace_back(c, path);
             } else {
-                if (progress)
-                    progress->setCurrentItem(tree.relativePath(c));
-                FW_TRY(writeOne(tree, c, path, ba, bb, token, progress));
                 ++rep.files;
                 rep.bytes += n.size;
                 rep.written.emplace_back(c, path);
-                if (progress)
-                    progress->advanceFiles(1);
             }
         }
     }
+    std::vector<ChunkBuffers> buffers(size_t(std::max(1, threads)));
+    FW_TRY(forEachParallel(rep.written.size(), threads, token, [&](size_t k, int worker) -> Status {
+        const auto& [node, path] = rep.written[k];
+        ChunkBuffers& buf = buffers[size_t(worker)];
+        buf.make(bufferBytes);
+        if (progress)
+            progress->setCurrentItem(tree.relativePath(node));
+        FW_TRY(writeOne(tree, node, path, buf.a, buf.b, token, progress));
+        if (progress)
+            progress->advanceFiles(1);
+        return success();
+    }));
     return rep;
 }
 
@@ -428,50 +466,65 @@ private:
 } // namespace
 
 Result<CompareReport> verifyExtracted(const SourceTree& tree, const ExtractReport& report, CompareDepth depth,
-                                      const CancellationToken& token, ProgressReporter* progress, qint64 bufferBytes)
+                                      const CancellationToken& token, ProgressReporter* progress, qint64 bufferBytes,
+                                      int threads)
 {
     CompareReport rep;
     rep.dirsCompared = report.dirs;
-    QByteArray ba(qsizetype(bufferBytes), '\0'), bb(qsizetype(bufferBytes), '\0');
-    for (const auto& [node, path] : report.written) {
-        if (!token.checkpoint())
-            return cancelledWith(rep);
+    std::vector<QString> wrong(report.written.size());
+    std::vector<char> gone(report.written.size(), 0); // not vector<bool>: several threads write it
+    std::vector<ChunkBuffers> buffers(size_t(std::max(1, threads)));
+    std::atomic<qint64> files{0}, bytes{0};
+    Status st = forEachParallel(report.written.size(), threads, token, [&](size_t k, int worker) -> Status {
+        const auto& [node, path] = report.written[k];
         const TreeNode& n = tree.nodes[size_t(node)];
         const QString rel = tree.relativePath(node);
         const QFileInfo fi(toLongPath(path));
-        ++rep.filesCompared;
+        ++files;
         if (!fi.exists()) {
-            rep.missing << rel;
-            continue;
+            wrong[k] = rel;
+            gone[k] = 1;
+            return success();
         }
         // A compare of names and sizes is counted in files: one unit each.
         if (fi.size() != n.size) {
-            rep.changed << QStringLiteral("%1 (%2 bytes, expected %3)").arg(rel).arg(fi.size()).arg(n.size);
+            wrong[k] = QStringLiteral("%1 (%2 bytes, expected %3)").arg(rel).arg(fi.size()).arg(n.size);
             if (progress && depth == CompareDepth::Structure)
                 progress->advance(1);
-            continue;
+            return success();
         }
         if (depth == CompareDepth::Structure) {
             if (progress) {
                 progress->advance(1);
                 progress->advanceFiles(1);
             }
-            continue;
+            return success();
         }
         FW_TRY_ASSIGN(auto img, openContent(tree, node));
         FileStream disk(path);
         if (!disk.open()) {
-            rep.changed << QStringLiteral("%1 (could not be read back)").arg(rel);
-            continue;
+            wrong[k] = QStringLiteral("%1 (could not be read back)").arg(rel);
+            return success();
         }
-        auto diff = compareStreams(*img, disk, n.size, ba, bb, token, progress, &rep.bytesCompared);
-        if (!diff.ok())
-            return diff.error().isCancelled() ? cancelledWith(rep) : Result<CompareReport>(diff.takeError());
+        ChunkBuffers& buf = buffers[size_t(worker)];
+        buf.make(bufferBytes);
+        qint64 compared = 0;
+        auto diff = compareStreams(*img, disk, n.size, buf.a, buf.b, token, progress, &compared);
+        bytes += compared;
+        FW_TRY(diff);
         if (!diff->isEmpty())
-            rep.changed << QStringLiteral("%1 (%2)").arg(rel, *diff);
+            wrong[k] = QStringLiteral("%1 (%2)").arg(rel, *diff);
         if (progress)
             progress->advanceFiles(1);
-    }
+        return success();
+    });
+    rep.filesCompared = files;
+    rep.bytesCompared = bytes;
+    for (size_t k = 0; k < wrong.size(); ++k)
+        if (!wrong[k].isEmpty())
+            (gone[k] ? rep.missing : rep.changed) << wrong[k];
+    if (!st.ok())
+        return st.error().isCancelled() ? cancelledWith(rep) : Result<CompareReport>(st.takeError());
     return rep;
 }
 

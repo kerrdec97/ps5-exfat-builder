@@ -189,8 +189,15 @@ private slots:
             auto tree = scanLocalFolder(src, token);
             auto report = tree.ok() ? compareImage(*r.value(), tree.value(), d, token, nullptr)
                                     : Result<CompareReport>(tree.error());
-            if (report.ok())
+            if (report.ok()) {
+                // Several files at once say exactly the same.
+                auto many = compareImage(*r.value(), tree.value(), d, token, nullptr, 64 * 1024, QStringLiteral("/"), 6);
+                if (!many.ok() || many->missing != report->missing || many->extra != report->extra
+                    || many->changed != report->changed || many->filesCompared != report->filesCompared
+                    || (report->ok() && many->bytesCompared != report->bytesCompared))
+                    QTest::qFail("comparing several files at once gives another report", __FILE__, __LINE__);
                 return std::move(report).value();
+            }
             const QString why = QStringLiteral("the comparison did not run: ") + report.error().toLogString();
             QTest::qFail(qPrintable(why), __FILE__, __LINE__);
             CompareReport failed;
@@ -451,6 +458,12 @@ private slots:
         QVERIFY(st.error().message.contains(QStringLiteral("shorter")));
     }
 
+    void extractRoundTrip_data()
+    {
+        QTest::addColumn<int>("threads");
+        QTest::newRow("one file at a time") << 1;
+        QTest::newRow("eight files at a time") << 8;
+    }
     void extractRoundTrip()
     {
         const QString img = m_tmp.filePath("extract.ffpkg");
@@ -460,18 +473,29 @@ private slots:
         CancellationToken token;
         auto tree = r.value()->loadTree(token);
         QVERIFY(tree.ok());
-        const QString dest = m_tmp.filePath("extracted");
+        QFETCH(int, threads);
+        constexpr qint64 kBuffer = 256 * 1024; // the large file takes several
+        const QString dest = m_tmp.filePath(QStringLiteral("extracted%1").arg(threads));
         QVERIFY(QDir().mkpath(dest));
-        auto ex = extractTree(tree.value(), dest, token, nullptr);
+        auto ex = extractTree(tree.value(), dest, token, nullptr, kBuffer, threads);
         QVERIFY2(ex.ok(), ex.ok() ? "" : qPrintable(ex.error().toLogString()));
         QCOMPARE(ex->files, qint64(2414));
         QCOMPARE(snapshotFolder(dest), snapshotFolder(m_src));
-        auto v = verifyExtracted(tree.value(), ex.value(), CompareDepth::Full, token, nullptr);
+        // The files carry the times of the image, not of the extraction.
+        QTest::qSleep(1100);
+        QVERIFY(QDir().mkpath(dest + QStringLiteral("-again")));
+        QVERIFY(extractTree(tree.value(), dest + QStringLiteral("-again"), token, nullptr, kBuffer, threads).ok());
+        for (const QString& d : {dest, dest + QStringLiteral("-again")})
+            QCOMPARE(QFileInfo(d + "/media/movie.bin").lastModified().toSecsSinceEpoch(), tree->nodes[1].mtime);
+        auto v = verifyExtracted(tree.value(), ex.value(), CompareDepth::Full, token, nullptr, kBuffer, threads);
         QVERIFY(v.ok() && v->ok());
+        QCOMPARE(v->filesCompared, qint64(2414));
+        QCOMPARE(readEveryFile(*r.value(), tree.value(), token, nullptr, kBuffer, threads).value(), v->bytesCompared);
         // A damaged extracted file is caught.
         QVERIFY(patch(dest + "/media/movie.bin", 4096, "XXXX"));
-        v = verifyExtracted(tree.value(), ex.value(), CompareDepth::Full, token, nullptr);
+        v = verifyExtracted(tree.value(), ex.value(), CompareDepth::Full, token, nullptr, kBuffer, threads);
         QVERIFY(v.ok() && !v->ok());
+        QCOMPARE(v->changed.size(), 1);
         // Sub-folder extraction.
         auto sub = r.value()->loadTree(token, nullptr, QStringLiteral("/sce_sys"));
         QVERIFY(sub.ok());

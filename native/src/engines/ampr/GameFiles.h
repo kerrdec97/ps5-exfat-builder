@@ -40,6 +40,8 @@ public:
     // What the listing left out or could not read properly (skipped links, a
     // damaged image); for the job's warnings.
     virtual QStringList warnings() const { return {}; }
+    // The item as a file of its own on disk; empty when it is not one.
+    virtual QString localPath(int) const { return {}; }
 };
 
 // A folder on disk: hidden and system files included; symbolic links and
@@ -93,6 +95,7 @@ public:
     int find(const QString& path) const override { return m_index.value(path, -1); }
     Result<qint64> read(int index, qint64 offset, char* dst, qint64 len) override;
     QStringList warnings() const override;
+    QString localPath(int index) const override;
 
     PackKind kind() const { return m_kind; }
     qint64 packedFiles() const { return m_packedFiles; }

@@ -13,6 +13,7 @@
 // GPL-3.0-or-later (part of the Lazy_MkPFS port).
 
 #include "core/ArchiveSource.h"
+#include "core/FileReadAhead.h"
 #include "core/Result.h"
 #include "core/Zip.h"
 #include "engines/pfs/PfsLayout.h"
@@ -90,10 +91,14 @@ std::unique_ptr<SeqSource> openPlanFile(const SourceFile& f);
 // IoError when it is read): those are read in one pass (streamGameInto).
 std::unique_ptr<SeqSource> openPlanFile(const SourceFile& f, const SourcePlan& plan);
 
+// The plan's files for a FileReadAhead (generated and archived ones have no path).
+std::vector<FileReadAhead::Item> readAheadList(const SourcePlan& plan);
+
 class FolderImageSource final : public SeqSource {
 public:
     // `layout` must have every file placed; both objects must outlive this one.
-    FolderImageSource(const FolderLayout& layout, const SourcePlan& plan);
+    // `readAhead`: threads that open the plan's files ahead of the reading.
+    FolderImageSource(const FolderLayout& layout, const SourcePlan& plan, int readAhead = 1);
     qint64 size() const override { return m_size; }
     Result<qint64> read(char* dst, qint64 n) override;
     Status rewind() override;
@@ -111,6 +116,7 @@ private:
         int file = -1;    // plan file index (data, then zero padding)
     };
     const SourcePlan& m_plan;
+    std::unique_ptr<FileReadAhead> m_ahead; // the first pass only
     std::vector<Segment> m_segments;
     QByteArray m_header;
     qint64 m_size = 0;

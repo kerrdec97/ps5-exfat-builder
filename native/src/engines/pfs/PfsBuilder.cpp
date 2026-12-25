@@ -13,12 +13,13 @@
 #include "engines/pfs/PfsBuilder.h"
 
 #include "core/ArchiveStream.h"
+#include "core/FileReadAhead.h"
 #include "core/FileUtil.h"
+#include "core/Sha256.h"
 #include "core/WorkLoad.h"
 #include "engines/pfs/PfsIo.h"
 #include "engines/pfs/PfscCodec.h"
 
-#include <QCryptographicHash>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -349,7 +350,7 @@ int effectiveThreads(int threads) { return std::max(1, std::min(threads, 256)); 
 WrittenMetadata digestOf(std::vector<std::pair<qint64, QByteArray>> pieces, qint64 end)
 {
     std::sort(pieces.begin(), pieces.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    QCryptographicHash h(QCryptographicHash::Sha256);
+    Sha256 h;
     const QByteArray zeros(0x10000, '\0');
     qint64 pos = 0;
     const auto zerosUntil = [&](qint64 to) {
@@ -475,7 +476,7 @@ Status writeRawFolder(const SourcePlan& plan, const BuildOptions& o, ImageWriter
                       const BuildHooks& hooks, BuildStats& st)
 {
     FW_TRY_ASSIGN(FolderLayout L, rawFolderLayout(plan, o.layout));
-    FolderImageSource img(L, plan);
+    FolderImageSource img(L, plan, o.readAhead);
     img.onSourceBytes = hooks.advance;
     QByteArray buf(qsizetype(kCopyChunk), Qt::Uninitialized);
     qint64 off = 0;
@@ -517,6 +518,7 @@ Status writeCompressedFolder(const SourcePlan& plan, const BuildOptions& o, Imag
         FW_TRY(put(L.inodes[size_t(d.inode)].db[0], d.blob));
 
     const qint64 minBytes = p.minCompressBytes();
+    FileReadAhead ahead(o.readAhead > 1 ? readAheadList(plan) : std::vector<FileReadAhead::Item>(), o.readAhead);
     std::vector<PipelineItem> items(plan.files.size());
     for (size_t i = 0; i < plan.files.size(); ++i) {
         const SourceFile& f = plan.files[i];
@@ -525,7 +527,10 @@ Status writeCompressedFolder(const SourcePlan& plan, const BuildOptions& o, Imag
         it.label = QString::fromLatin1(f.relPath);
         it.encode = p.compress && f.size > 0 && !(p.skipExecutables && skipExecutableCompression(f.name(), f.relPath))
             && f.size >= minBytes;
-        it.open = [&f] { return openPlanFile(f); };
+        it.open = [&f, &ahead, i] {
+            ahead.reached(i);
+            return openPlanFile(f);
+        };
     }
 
     qint64 cursor = L.firstFileBlock;
@@ -644,7 +649,7 @@ Result<BuildStats> writeImage(const BuildInput& input, OutputFormat format, cons
             FW_TRY(writeRawFolder(input.plan, options, out, token, hooks, st));
     } else if (input.isFolder) {
         FW_TRY_ASSIGN(FolderLayout L, rawFolderLayout(input.plan, options.layout));
-        FolderImageSource nested(L, input.plan);
+        FolderImageSource nested(L, input.plan, options.readAhead);
         nested.onSourceBytes = hooks.advance;
         FW_TRY(writeSingleFile(nested, kNestedImageName, options, options.container, out, token, hooks, false, st));
         st.nestedBytes = nested.size();
@@ -676,7 +681,7 @@ Result<bool> verifyWrittenMetadata(const QString& path, const WrittenMetadata& w
         return Error(ErrorCode::IoError, QStringLiteral("Could not read %1 back.").arg(QFileInfo(path).fileName()), in.errorString());
     if (in.size() < written.length)
         return false;
-    QCryptographicHash h(QCryptographicHash::Sha256);
+    Sha256 h;
     QByteArray buf(qsizetype(std::min<qint64>(kCopyChunk, written.length)), Qt::Uninitialized);
     qint64 left = written.length;
     while (left > 0) {

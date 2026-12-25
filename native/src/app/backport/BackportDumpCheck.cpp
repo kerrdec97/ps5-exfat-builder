@@ -1,8 +1,8 @@
 #include "app/backport/BackportDumpCheck.h"
 
+#include "core/Sha256.h"
 #include "core/Tr.h"
 
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -1079,7 +1079,7 @@ std::pair<QStringList, QString> knownFiles(const fs::path& root, const QStringLi
             if (!spec || state == w.states.end() || state->second.size != spec->size)
                 continue;
             Reader file(w.paths.value(rel));
-            QCryptographicHash hash(QCryptographicHash::Sha256);
+            Sha256 hash;
             for (qint64 at = 0;;) {
                 if (isCancelled(w.cancel))
                     return {};

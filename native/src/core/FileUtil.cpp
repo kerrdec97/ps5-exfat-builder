@@ -4,6 +4,7 @@
 #include "core/Log.h"
 #include "core/PathSafety.h"
 #include "core/Paths.h"
+#include "core/Sha256.h"
 #include "core/Tr.h"
 
 #include <QCoreApplication>
@@ -878,7 +879,7 @@ Result<QString> sha256File(const QString& path, const CancellationToken& token, 
     if (!f.open(QIODevice::ReadOnly))
         return Error(ErrorCode::IoError, QStringLiteral("Could not open %1.").arg(QFileInfo(path).fileName()),
                      f.errorString());
-    QCryptographicHash h(QCryptographicHash::Sha256);
+    Sha256 h;
     QByteArray buf;
     buf.resize(int(kIoChunk));
     while (true) {
@@ -899,7 +900,7 @@ Result<QString> sha256File(const QString& path, const CancellationToken& token, 
 
 QString sha256Hex(const QByteArray& data)
 {
-    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
+    return QString::fromLatin1(Sha256::hash(data).toHex());
 }
 
 Result<bool> filesEqual(const QString& a, const QString& b, const CancellationToken& token, ProgressReporter* progress)

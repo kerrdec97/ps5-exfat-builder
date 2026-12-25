@@ -15,6 +15,7 @@
 
 #include "core/FileUtil.h"
 #include "engines/general/Fingerprint.h"
+#include "engines/general/Module.h"
 #include "engines/pfs/Module.h"
 #include "engines/pfs/PfsVerify.h"
 
@@ -116,6 +117,14 @@ ProgressHooks hooksFor(ProgressReporter* p)
     return h;
 }
 
+ReadThreads readThreadsFor(const SettingsValues& s, const QStringList& places)
+{
+    ReadThreads t;
+    t.decode = threadsFrom(s);
+    t.files = general::readersAtOnce(s, places);
+    return t;
+}
+
 } // namespace
 
 // ---- image.pfs.build -------------------------------------------------------------------
@@ -215,7 +224,7 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
     const qint64 ts = m_params.value(QStringLiteral("timestamp")).toInteger(0);
     const qint64 now = ts > 0 ? ts : QDateTime::currentSecsSinceEpoch();
     const OutputFormat fmt = format();
-    const BuildOptions opts = buildOptionsFrom(ctx.settings, now);
+    BuildOptions opts = buildOptionsFrom(ctx.settings, now);
     // An archived dump (#37): an uncompressed folder image is built straight
     // from it (the layout comes from the archive's list, one pass writes the
     // files' data), and so is an .ffpfsc from a ZIP (its files are read out
@@ -311,6 +320,7 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
     if (!QDir().mkpath(outDir))
         return Error(ErrorCode::IoError, QStringLiteral("Could not create the folder %1.").arg(native(outDir)));
     FW_TRY_ASSIGN(const qint64 worstCase, estimateImageSize(in, fmt, opts));
+    opts.readAhead = general::readersAtOnce(ctx.settings, {m_source}); // the bytes do not depend on it
     // Made before the free-space check: it removes what an interrupted build
     // of this image left, whose space the check must count as free.
     PartFile part(m_output);
@@ -400,7 +410,8 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
         outcome.warnings << outcome.verificationDetail;
     } else {
         auto vr = cancelledEarly ? Result<VerifyReport>(Error::cancelled())
-                                 : verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr));
+                                 : verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr),
+                                               readThreadsFor(ctx.settings, {part.partPath(), m_source}));
         if (!vr.ok() && ctx.token.isShutdown())
             return vr.takeError(); // the app closes: the image is discarded, the job comes back as interrupted
         if (!vr.ok() && ctx.token.isCancelled()) {
@@ -531,7 +542,8 @@ Result<JobOutcome> PfsVerifyJob::run(JobContext& ctx)
         auto work = verifyWorkBytes(m_image, ex, depth);
         ctx.progress->beginPhase(0, work.ok() ? *work : 0);
     }
-    FW_TRY_ASSIGN(const VerifyReport vr, verifyImage(m_image, ex, depth, ctx.token, hooksFor(ctx.progress)));
+    FW_TRY_ASSIGN(const VerifyReport vr, verifyImage(m_image, ex, depth, ctx.token, hooksFor(ctx.progress),
+                                                         readThreadsFor(ctx.settings, {m_image, m_source})));
     JobOutcome outcome;
     for (const QString& w : vr.warnings)
         outcome.warnings << w;
@@ -581,6 +593,8 @@ Result<JobOutcome> PfsExtractJob::run(JobContext& ctx)
     o.deep = m_params.value(QStringLiteral("deep")).toBool(true);
     o.overwrite = m_params.value(QStringLiteral("overwrite")).toBool(false);
     o.freeSpaceMargin = freeSpaceMarginFrom(ctx.settings);
+    o.threads.decode = threadsFrom(ctx.settings);
+    o.threads.files = general::filesAtOnce(ctx.settings, m_image, m_output);
     if (ctx.progress) {
         auto sum = inspectImage(m_image);
         // Not deep: the nested image comes out as the one file it is.
