@@ -22,7 +22,9 @@ namespace fw::ui {
 
 Tone toneForState(JobState state);
 QString stateIcon(JobState state);           // row state glyph
-QString waitingText(const JobRecord& r, int maxAttempts); // "Retrying in 25 s · attempt 2 of 3" or ""
+// Why a waiting job does not start although it could: "Retrying in 25 s ·
+// attempt 2 of 3", "Waits for “Astro Bot”: same folder" or "".
+QString waitingText(const JobRecord& r, int maxAttempts);
 QString finishedNote(const JobRecord& r);    // "Verified · 12 min 40 s", "2 warnings"
 // The whole running job's time left, in ms; -1 when unknown or not running.
 // The reporter's smoothed estimate (ProgressSnapshot::jobEtaMs; etaMs is the
@@ -99,6 +101,8 @@ signals:
     void removeRequested(const QString& id);
     void moveUpRequested(const QString& id);
     void moveDownRequested(const QString& id);
+    void moveFirstRequested(const QString& id);
+    void moveLastRequested(const QString& id);
     void showInFolderRequested(const QString& id);
     void dragStarted(const QString& id);
 

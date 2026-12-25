@@ -951,6 +951,7 @@ void LibraryPage::buildSelected()
     int queued = 0;
     QStringList failed;
     QStringList started;
+    QSet<QString> outputs; // of this batch: two copies of one game get the same name
     for (const QString& f : folders) {
         const LibraryGame* g = game(f);
         const GameSummary info = g ? g->info : readGameSummary(f, false);
@@ -977,6 +978,14 @@ void LibraryPage::buildSelected()
         nf.folderName = QFileInfo(f).fileName();
         QString name = gameinfo::renderImageName(preset, st.value(gameinfo::keys::kNameTemplate).toString(), nf);
         Result<QString> r = Error(ErrorCode::Internal, FW_TR("Nothing to build."));
+        const auto taken = [&](const QString& n) { return outputs.contains(QDir::cleanPath(QDir(dir).filePath(n)).toCaseFolded()); };
+        if (taken(name)) { // told apart by the dump's folder, else by a number
+            const QString base = name;
+            name = base + QStringLiteral(" (%1)").arg(nf.folderName);
+            for (int n = 2; taken(name); ++n)
+                name = base + QStringLiteral(" (%1)").arg(n);
+        }
+        outputs.insert(QDir::cleanPath(QDir(dir).filePath(name)).toCaseFolded());
         if (format == pages::kFormatZstdFolder) {
             // A packed folder next to the dump under the dump's own name would be the dump itself (as on the Build page).
             if (QString::compare(QDir::cleanPath(QDir(dir).filePath(name)), QDir::cleanPath(QFileInfo(f).absoluteFilePath()), Qt::CaseInsensitive) == 0)

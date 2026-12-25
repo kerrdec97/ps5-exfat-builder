@@ -67,6 +67,9 @@ Status JobHistory::append(const JobRecord& r)
     QFile f(m_path);
     if (!f.open(QIODevice::Append))
         return Error(ErrorCode::IoError, QStringLiteral("Could not write the job history."), f.errorString());
+    // A power cut can leave half a line at the end: this one starts on its own.
+    if (QFile last(m_path); last.open(QIODevice::ReadOnly) && last.size() > 0 && last.seek(last.size() - 1) && last.read(1) != "\n")
+        f.write("\n");
     f.write(QJsonDocument(h.toJson()).toJson(QJsonDocument::Compact));
     f.write("\n");
     if (Status st = finishWrittenFile(f, QStringLiteral("the job history")); !st.ok())

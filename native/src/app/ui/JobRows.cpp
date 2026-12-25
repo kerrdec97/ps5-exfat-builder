@@ -80,11 +80,18 @@ static QColor stateColor(JobState state)
 
 QString waitingText(const JobRecord& r, int maxAttempts)
 {
-    if (r.state != JobState::Queued || !r.notBefore.isValid())
+    if (r.state != JobState::Queued)
         return {};
-    const qint64 s = QDateTime::currentDateTime().secsTo(r.notBefore);
-    if (s <= 0)
+    const qint64 s = r.notBefore.isValid() ? QDateTime::currentDateTime().secsTo(r.notBefore) : 0;
+    if (s <= 0) {
+        switch (r.waitsFor) {
+        case JobRecord::WaitsFor::SameFiles: return FW_TR("Waits for “%1”: same files or folder").arg(r.waitsForTitle);
+        case JobRecord::WaitsFor::SameDrive: return FW_TR("Waits for “%1”: same hard disk").arg(r.waitsForTitle);
+        case JobRecord::WaitsFor::Space: return FW_TR("Waits for “%1”: no room for both").arg(r.waitsForTitle);
+        case JobRecord::WaitsFor::Nothing: break;
+        }
         return {};
+    }
     return FW_TR("Retrying in %1 s · attempt %2 of %3").arg(s).arg(r.attempt).arg(std::max(maxAttempts, r.attempt));
 }
 
@@ -275,7 +282,7 @@ void JobRow::setCanMoveDown(bool on)
 
 void JobRow::setRecord(const JobRecord& r, int queuePosition, int maxAttempts, bool reorderable)
 {
-    const bool changedState = m_record.id != r.id || m_record.state != r.state;
+    const bool changedState = m_record.id != r.id || m_record.state != r.state || m_record.retried != r.retried;
     m_record = r;
     m_id = r.id;
     m_state = r.state;
@@ -361,7 +368,10 @@ void JobRow::setRecord(const JobRecord& r, int queuePosition, int maxAttempts, b
         noteColor = color::danger_hi;
         break;
     case JobState::Interrupted:
-        note = FW_TR("Interrupted when the app closed. Retry to run it again.");
+        // The reason that was recorded: it says when a .part file may be left,
+        // or why a saved job cannot run now.
+        note = !r.error || r.error->message.isEmpty() || r.error->message == u"The app closed while this job was running. Retry to run it again."
+                   ? FW_TR("Interrupted when the app closed. Retry to run it again.") : r.error->message;
         noteColor = color::warn_hi;
         break;
     case JobState::Cancelled:
@@ -447,6 +457,8 @@ void JobRow::rebuildActions()
     case JobState::Failed:
     case JobState::Interrupted:
     case JobState::Cancelled: {
+        if (m_record.retried)
+            break; // the new job has its own row; the menu still offers it
         auto* b = button(FW_TR("Retry"), ButtonVariant::Secondary, QStringLiteral("undo"), m_actions);
         setButtonSmall(b, true);
         connect(b, &QPushButton::clicked, this, [this] { emit retryRequested(m_id); });
@@ -491,8 +503,10 @@ void JobRow::showMenu(const QPoint& globalPos)
     case JobState::Cancelling:
         break;
     case JobState::Queued:
+        act(FW_TR("Run next"), &JobRow::moveFirstRequested)->setEnabled(m_canUp);
         act(FW_TR("Move up"), &JobRow::moveUpRequested)->setEnabled(m_canUp);
         act(FW_TR("Move down"), &JobRow::moveDownRequested)->setEnabled(m_canDown);
+        act(FW_TR("Move to the end"), &JobRow::moveLastRequested)->setEnabled(m_canDown);
         menu->addSeparator();
         act(FW_TR("Remove from queue"), &JobRow::removeRequested);
         break;
@@ -697,6 +711,8 @@ void JobList::wire(JobRow* row)
                 return;
             }
     });
+    connect(row, &JobRow::moveFirstRequested, this, [&q](const QString& id) { q.moveToFront(id); });
+    connect(row, &JobRow::moveLastRequested, this, [&q](const QString& id) { q.moveToEnd(id); });
     connect(row, &JobRow::removeRequested, this, [&q](const QString& id) { q.remove(id); });
     connect(row, &JobRow::retryRequested, this, [this, &q](const QString& id) {
         auto r = q.retry(id);

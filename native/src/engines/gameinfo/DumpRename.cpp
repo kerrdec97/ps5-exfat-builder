@@ -92,6 +92,24 @@ QString defaultRenameUndoDir()
     return QDir(Paths::dataDir()).filePath(QStringLiteral("rename-undo"));
 }
 
+QStringList renamedFolders(const QString& undoLogPath)
+{
+    QFile f(undoLogPath);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QStringList out;
+    const QJsonArray entries = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("entries")).toArray();
+    for (const auto& v : entries) {
+        const QJsonObject e = v.toObject();
+        if (e.value(QStringLiteral("undone")).toBool())
+            continue;
+        for (const char* k : {"from", "to"})
+            if (const QString p = e.value(QLatin1String(k)).toString(); !p.isEmpty())
+                out << QDir::cleanPath(QFileInfo(QDir::fromNativeSeparators(p)).absoluteFilePath());
+    }
+    return out;
+}
+
 Result<std::vector<RenameItem>> planDumpRenames(const QString& sourceFolder, const RenamePlanOptions& options,
                                                 const CancellationToken& token)
 {

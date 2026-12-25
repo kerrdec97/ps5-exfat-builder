@@ -117,6 +117,11 @@ public:
                                                           : m_p.value(QStringLiteral("source")).toString());
     }
     QJsonObject parameters() const override { return m_p; }
+    // An undo moves the folders its log names; the parameters name only the log.
+    QStringList busyPaths() const override
+    {
+        return mode() == u"undo" ? renamedFolders(m_p.value(QStringLiteral("undoLog")).toString()) : Job::busyPaths();
+    }
 
     Status validate(const SettingsValues& s) const override
     {

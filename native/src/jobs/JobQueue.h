@@ -41,6 +41,17 @@ struct JobRecord {
     int attempt = 1;          // automatic retries increase this (general.autoRetryCount)
     QDateTime notBefore;      // a retry waits until then (general.autoRetryDelaySeconds)
     bool runsWhileHeld = false; // Job::runsWhileHeld(): a system job (update check, problem report)
+    bool retried = false;       // retry() ran it again: there is a newer job for it
+
+    // Why a job that could start does not: another one that runs.
+    enum class WaitsFor {
+        Nothing,
+        SameFiles, // both use the same file, game or output folder
+        SameDrive, // both use the same hard disk (performance.jobsPerDrive)
+        Space,     // the drive has no room for both
+    };
+    WaitsFor waitsFor = WaitsFor::Nothing;
+    QString waitsForTitle; // the running job
 
     bool isActive() const { return fw::isActive(state); }
     bool isTerminal() const { return fw::isTerminal(state); }
@@ -66,6 +77,9 @@ public:
     // Queue-level hold: running jobs continue, no new job starts.
     void holdQueue(bool hold);
     bool isHeld() const { return m_held; }
+    // The held queue will be let go at a set time ("Start later"): the
+    // computer must be awake then (performance.keepComputerAwake).
+    void setStartExpected(bool expected);
 
     void pauseJob(const QString& id);
     void resumeJob(const QString& id);
@@ -79,8 +93,15 @@ public:
     void cancel(const QString& id);
     void cancelAll();
     Result<QString> retry(const QString& id); // new job from the same parameters
+    // Every job that failed or was interrupted and was not run again yet.
+    // `refused` (optional) gets "title: reason" of those that cannot be.
+    QStringList retryFailed(QStringList* refused = nullptr);
+    int retryableCount() const;
     bool remove(const QString& id);           // not while running
     bool move(const QString& id, int newIndex);
+    bool moveToFront(const QString& id); // of the waiting jobs: runs next (a held queue stays held)
+    bool moveToEnd(const QString& id);
+    int removeWaiting();                 // every waiting job; the number of them
     void clearFinished();
 
     std::vector<JobRecord> records() const;
@@ -139,6 +160,12 @@ private:
     std::shared_ptr<Entry> find(const QString& id) const;
     QString newId();
     bool tryAutoRetry(const std::shared_ptr<Entry>& e, const Error& error);
+    // Puts a job that ended back among the waiting ones. False when it cannot be made again.
+    bool putBack(const std::shared_ptr<Entry>& e, const QString& phase, const QDateTime& notBefore);
+    // Takes over what a queue file holds that could not be read at the start.
+    void readLateQueueFile();
+    // Awake while something runs, a retry is due or a start time is set.
+    void updateKeepAwake();
 
     SettingsStore& m_settings;
     const JobFactory& m_factory;
@@ -149,7 +176,9 @@ private:
     std::vector<std::shared_ptr<Entry>> m_entries;
     QJsonArray m_foreignJobs;     // saved jobs of another build, written back unchanged (m_mutex)
     bool m_restoring = false;     // restoreQueue() is running: saveQueue() waits for its end
+    bool m_fileUnread = false;    // restoreQueue() could not open the file: it must not be replaced unread
     bool m_held = false;
+    bool m_startExpected = false; // setStartExpected()
     bool m_shuttingDown = false;
     bool m_saveFailed = false;    // the last queue save failed (logged once per streak)
     bool m_historyFailed = false; // the same for the history file

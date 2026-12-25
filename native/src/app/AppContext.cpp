@@ -201,8 +201,10 @@ Status AppContext::initialize(Mode mode)
 
     if (snap.boolean(general::keys::kRestoreQueue)) {
         auto st = m_queue->restoreQueue();
-        if (!st.ok())
+        if (!st.ok()) {
             log.warn(st.error().toLogString());
+            m_queueProblem = st.error().message;
+        }
         if (m_queue->pendingCount() > 0)
             m_queue->holdQueue(true); // restored jobs wait for the user
     }

@@ -46,7 +46,7 @@ QString verificationName(Verification v)
 
 QStringList Job::busyPaths() const
 {
-    static const char* const keys[] = {"image", "output", "source", "game", "package", "destination", "folder", "file"};
+    static const char* const keys[] = {"image", "output", "source", "game", "gameRoot", "package", "destination", "folder", "file"};
     const QJsonObject p = parameters();
     QStringList out;
     for (const char* k : keys) {
@@ -55,6 +55,16 @@ QStringList Job::busyPaths() const
             out << QDir::cleanPath(QFileInfo(v).absoluteFilePath());
     }
     return out;
+}
+
+QString Job::outputFile() const
+{
+    static const QStringList suffixes = {QStringLiteral("exfat"), QStringLiteral("zstd"), QStringLiteral("ffpkg"), QStringLiteral("ffpfs"),
+                                         QStringLiteral("ffpfsc"), QStringLiteral("pkg"), QStringLiteral("zip")};
+    const QString out = parameters().value(QStringLiteral("output")).toString();
+    if (out.isEmpty() || !suffixes.contains(QFileInfo(out).suffix().toLower()) || QFileInfo(out).isDir())
+        return {};
+    return QDir::cleanPath(QFileInfo(out).absoluteFilePath());
 }
 
 namespace {

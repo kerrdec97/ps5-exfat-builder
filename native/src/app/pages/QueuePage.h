@@ -48,6 +48,10 @@ private:
     void updateAfterQueue(); // "When the queue finishes": the choice and the note while one is armed
     void updateStartLater(); // "Start later": the button's text and the note while a time is set
     void updateEta();   // the time-left caption (every progress tick)
+    int waitingJobs() const;
+    void retryAllFailed();
+    void removeAllWaiting(); // asks first
+    qint64 waitingTimeMs(const JobRecord& running, qint64 leftMs) const;
     void updateDetail();
     void applyFilter(int index);
     void ensureSelection();

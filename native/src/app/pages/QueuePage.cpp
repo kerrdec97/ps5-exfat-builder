@@ -171,6 +171,17 @@ QueuePage::QueuePage(AppContext& ctx, JobQueueModel& queueModel, LogModel& logMo
     }
     header()->addAction(bar);
     auto* menu = new QMenu(this);
+    auto* retryAll = menu->addAction(icon(QStringLiteral("undo"), color::fg_2), FW_TR("Retry all that failed"));
+    auto* removeWaiting = menu->addAction(icon(QStringLiteral("trash"), color::fg_2), FW_TR("Remove all waiting jobs…"));
+    menu->addSeparator();
+    connect(menu, &QMenu::aboutToShow, this, [this, retryAll, removeWaiting] {
+        const int failed = m_ctx.queue().retryableCount();
+        retryAll->setEnabled(failed > 0);
+        retryAll->setText(failed > 1 ? FW_TR("Retry all that failed (%1)").arg(failed) : FW_TR("Retry all that failed"));
+        removeWaiting->setEnabled(waitingJobs() > 0);
+    });
+    connect(retryAll, &QAction::triggered, this, &QueuePage::retryAllFailed);
+    connect(removeWaiting, &QAction::triggered, this, &QueuePage::removeAllWaiting);
     auto* exportCsv = menu->addAction(icon(QStringLiteral("download"), color::fg_2), FW_TR("Export job history…"));
     connect(more, &QToolButton::clicked, this, [more, menu] { menu->popup(menuAnchor(more, 4)); });
     connect(exportCsv, &QAction::triggered, this, [this] {
@@ -422,28 +433,84 @@ std::vector<const JobRecord*> QueuePage::listedJobs() const
     return out;
 }
 
+int QueuePage::waitingJobs() const
+{
+    int n = 0;
+    for (const JobRecord* rec : listedJobs())
+        n += rec->state == JobState::Queued ? 1 : 0;
+    return n;
+}
+
+void QueuePage::retryAllFailed()
+{
+    QStringList refused;
+    const QStringList again = m_ctx.queue().retryFailed(&refused);
+    if (!again.isEmpty())
+        m_ctx.queue().startNow(again); // like Retry on one row: a paused queue stays paused for the rest
+    if (!refused.isEmpty())
+        emit toastRequested(Tone::Err, refused.size() == 1 ? FW_TR("%1 job cannot run again").arg(refused.size()) : FW_TR("%1 jobs cannot run again").arg(refused.size()),
+                            refused.join(u'\n'));
+}
+
+void QueuePage::removeAllWaiting()
+{
+    const int n = waitingJobs();
+    if (n == 0)
+        return;
+    if (Sheet::confirm(window(), FW_TR("Remove all waiting jobs?"),
+                       n == 1 ? FW_TR("%1 job has not started yet and would leave the queue. Running and finished jobs stay, and no file is deleted.").arg(n)
+                              : FW_TR("%1 jobs have not started yet and would leave the queue. Running and finished jobs stay, and no file is deleted.").arg(n),
+                       FW_TR("Keep them"), FW_TR("Remove"), true, Sheet::Icon::Warning))
+        m_ctx.queue().removeWaiting();
+}
+
+// How long the waiting jobs will take, going by the running one: its source
+// size over its whole time. -1 unless every waiting job says how large its
+// source is and makes the same kind of output (an FFPFSC build says nothing
+// about an exFAT one).
+qint64 QueuePage::waitingTimeMs(const JobRecord& running, qint64 leftMs) const
+{
+    const auto bytesOf = [](const JobRecord& r) { return qint64(r.parameters.value(QStringLiteral("sourceBytes")).toDouble()); };
+    const qint64 bytes = bytesOf(running), soFar = running.progress.elapsedMs;
+    if (bytes <= 0 || leftMs < 0 || soFar < 10000) // too early to say
+        return -1;
+    double total = 0;
+    for (const JobRecord* rec : listedJobs())
+        if (rec->state == JobState::Queued) {
+            if (rec->kind != running.kind || bytesOf(*rec) <= 0)
+                return -1;
+            total += double(bytesOf(*rec));
+        }
+    return total > 0 ? qint64(total / double(bytes) * double(soFar + leftMs)) : -1;
+}
+
 void QueuePage::updateEta()
 {
     int running = 0, queued = 0;
-    qint64 eta = -1;
+    qint64 eta = -1, whole = -1;
     for (const JobRecord* rec : listedJobs()) {
         if (rec->isActive()) {
             ++running;
             // Jobs that run at the same time end together: the longest one, not
             // the sum; each job's whole time left, not its current stage's.
-            if (const qint64 left = jobTimeLeftMs(*rec); left >= 0)
+            if (const qint64 left = jobTimeLeftMs(*rec); left >= 0) {
                 eta = std::max<qint64>(eta, left);
+                if (const qint64 more = running == 1 ? waitingTimeMs(*rec, left) : -1; more >= 0)
+                    whole = left + more;
+            }
         } else if (rec->state == JobState::Queued) {
             ++queued;
         }
     }
+    const auto spoken = [](qint64 ms) { return i18n::currentCode() == u"en" ? formatTimeLeft(ms).toLower() : formatTimeLeft(ms); };
     if (m_ctx.queue().isHeld() && m_ctx.queueSchedule().isArmed() && running == 0)
         m_eta->setText(FW_TR("Waiting · starts at %1").arg(QLocale().toString(m_ctx.queueSchedule().time().time(), QLocale::ShortFormat)));
     else if (m_ctx.queue().isHeld())
         m_eta->setText(running == 0 && queued > 0 ? FW_TR("Waiting · press Start queue")
                                                   : FW_TR("Queue paused · running jobs continue"));
     else if (eta >= 0)
-        m_eta->setText((running > 1 ? FW_TR("Running jobs: %1") : FW_TR("Running job: %1")).arg(i18n::currentCode() == u"en" ? formatTimeLeft(eta).toLower() : formatTimeLeft(eta)));
+        m_eta->setText((running > 1 ? FW_TR("Running jobs: %1") : FW_TR("Running job: %1")).arg(spoken(eta))
+                       + (running == 1 && whole >= 0 ? QStringLiteral(" · ") + FW_TR("all %1: %2").arg(running + queued).arg(spoken(whole)) : QString()));
     else if (queued > 0 && running == 0)
         m_eta->setText(FW_TR("Waiting to start"));
     else

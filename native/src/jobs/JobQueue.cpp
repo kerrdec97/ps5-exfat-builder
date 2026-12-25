@@ -1,8 +1,10 @@
 #include "jobs/JobQueue.h"
 
+#include "core/DriveKind.h"
 #include "core/FileUtil.h"
 #include "core/Paths.h"
 #include "core/Power.h"
+#include "core/SpaceShare.h"
 #include "core/WorkLoad.h"
 #include "jobs/JobHistory.h"
 
@@ -21,6 +23,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <limits>
 
 namespace fw {
 
@@ -30,14 +33,64 @@ struct JobQueue::Entry {
     CancellationSource cancel;
     std::atomic<bool> progressPending{false};
     std::unique_ptr<ProgressReporter> reporter;
+    std::unique_ptr<SpaceShare> space; // while it runs; goes before the reporter it asks
     QStringList busy;                  // busyPaths() taken when the job starts
+    QString outputFile;                // Job::outputFile()
+    std::optional<QStringList> drives; // the hard disks it works on, once asked for
+    bool waitsForSpace = false;        // starts again when another job has ended
     bool startDespiteHold = false;     // startNow(): may start while the queue is held
-    bool retried = false;              // an Interrupted record that retry() ran again: not saved any more
     bool persistent = true;            // Job::persistent(): saved in queue.json
+    bool autoRetry = true;             // Job::autoRetry()
 };
 
 namespace {
 QJsonObject variantMapToJson(const QVariantMap& m) { return QJsonObject::fromVariantMap(m); }
+
+// The drives behind `paths` on which two jobs at a time are slower than one
+// after the other: hard disks, and drives that do not say what they are (most
+// USB enclosures). An SSD serves any number, a network folder is not known.
+QStringList slowDrives(const QStringList& paths)
+{
+    QStringList out;
+    for (const QString& p : paths) {
+        if (driveKind(p) == DriveKind::SolidState)
+            continue;
+        const QString id = physicalDriveId(p);
+        if (!id.isEmpty() && !out.contains(id))
+            out << id;
+    }
+    return out;
+}
+
+// The queue file: its bytes, the jobs in it (nothing when it is damaged), and
+// a free name to move a damaged one to ("" when it cannot be moved).
+Status readQueueFile(const QString& path, QByteArray& bytes)
+{
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly))
+        bytes = f.readAll();
+    if (!f.isOpen() || f.error() != QFileDevice::NoError)
+        return Error(ErrorCode::IoError, QStringLiteral("Could not read the saved queue."), f.errorString());
+    return success();
+}
+
+std::optional<QJsonArray> parseQueueFile(const QByteArray& bytes, QString& problem)
+{
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
+    const QJsonValue saved = doc.object().value(QStringLiteral("jobs"));
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject() || (!saved.isArray() && !saved.isUndefined())) {
+        problem = parseError.error != QJsonParseError::NoError ? parseError.errorString() : QStringLiteral("not a queue file");
+        return std::nullopt;
+    }
+    return saved.toArray();
+}
+
+QString setQueueFileAside(const QString& path)
+{
+    const QString aside = uniquePath(path + QStringLiteral(".damaged"));
+    return QFile::rename(path, aside) ? aside : QString();
+}
 } // namespace
 
 JobQueue::JobQueue(SettingsStore& settings, const JobFactory& factory, QObject* parent)
@@ -47,6 +100,11 @@ JobQueue::JobQueue(SettingsStore& settings, const JobFactory& factory, QObject* 
     qRegisterMetaType<JobState>();
     m_pool.setMaxThreadCount(16);
     m_pool.setExpiryTimeout(30000);
+    // What decides which jobs may start counts at once, not at the next event.
+    connect(&m_settings, &SettingsStore::changed, this, [this](const QString& key) {
+        if (key == u"performance.maxConcurrentJobs" || key == u"performance.jobsPerDrive" || key == u"performance.keepComputerAwake")
+            schedule();
+    });
 }
 
 JobQueue::~JobQueue()
@@ -78,6 +136,7 @@ QStringList JobQueue::activeTitles() const
 
 void JobQueue::persist()
 {
+    readLateQueueFile();
     const Status st = saveQueue();
     if (st.ok()) {
         m_saveFailed = false;
@@ -88,6 +147,47 @@ void JobQueue::persist()
     m_saveFailed = true;
     Log(QStringLiteral("queue")).warn(QStringLiteral("The queue could not be saved: %1").arg(st.error().toLogString()));
     emit persistenceFailed(st.error().toLogString());
+}
+
+void JobQueue::readLateQueueFile()
+{
+    if (!m_fileUnread)
+        return;
+    if (QFile::exists(m_persistPath)) {
+        QByteArray bytes;
+        if (!readQueueFile(m_persistPath, bytes).ok())
+            return; // still held; the next save tries again
+        QString problem;
+        const std::optional<QJsonArray> saved = parseQueueFile(bytes, problem);
+        if (!saved && setQueueFileAside(m_persistPath).isEmpty())
+            return;
+        // Not put into the running list behind the user's back: written back
+        // as they are, they are there at the next start.
+        std::lock_guard lock(m_mutex);
+        for (const auto& v : saved.value_or(QJsonArray()))
+            m_foreignJobs.append(v);
+    }
+    m_fileUnread = false;
+    Log(QStringLiteral("queue")).info(QStringLiteral("The saved queue can be read again; the jobs in it are kept for the next start."));
+}
+
+void JobQueue::updateKeepAwake()
+{
+    bool wanted = m_startExpected && m_held;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const auto& e : m_entries)
+            wanted = wanted || e->rec.isActive() || e->rec.isWaitingToRetry();
+    }
+    power::setKeepAwake(wanted && !m_shuttingDown && m_settings.snapshot().boolean(QStringLiteral("performance.keepComputerAwake")));
+}
+
+void JobQueue::setStartExpected(bool expected)
+{
+    if (m_startExpected == expected)
+        return;
+    m_startExpected = expected;
+    updateKeepAwake();
 }
 
 void JobQueue::appendHistory(const JobRecord& rec)
@@ -130,6 +230,15 @@ Result<QString> JobQueue::enqueue(std::unique_ptr<Job> job)
     FW_TRY(job->validate(m_settings.snapshot(job->settingsOverrides)));
 
     auto e = std::make_shared<Entry>();
+    e->outputFile = job->outputFile();
+    if (!e->outputFile.isEmpty()) {
+        std::lock_guard lock(m_mutex);
+        for (const auto& other : m_entries)
+            if (!isTerminal(other->rec.state) && !other->outputFile.isEmpty() && isSameOrInside(e->outputFile, other->outputFile))
+                return Error(ErrorCode::AlreadyExists,
+                             QStringLiteral("\"%1\" in the queue already saves to %2. Choose another name, or remove that job first.")
+                                 .arg(other->rec.title, QDir::toNativeSeparators(e->outputFile)));
+    }
     e->rec.id = newId();
     e->rec.kind = job->kind();
     e->rec.title = job->title();
@@ -139,6 +248,7 @@ Result<QString> JobQueue::enqueue(std::unique_ptr<Job> job)
     e->rec.overrides = job->settingsOverrides;
     e->rec.runsWhileHeld = job->runsWhileHeld();
     e->persistent = job->persistent();
+    e->autoRetry = job->autoRetry();
     e->rec.added = QDateTime::currentDateTime();
     e->rec.progress.phase = QStringLiteral("Waiting");
     e->rec.progress.indeterminate = true;
@@ -313,21 +423,45 @@ Result<QString> JobQueue::retry(const QString& id)
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Only finished jobs can be retried."));
     // An interrupted job from an earlier session is kept in queue.json until
     // it is dealt with: once retried, it is not restored again at the next
-    // start (the retry is the job now). The row stays for this session.
-    const bool interrupted = rec->state == JobState::Interrupted;
-    if (interrupted) {
+    // start (the retry is the job now). The row stays for this session, and
+    // does not offer another retry: that one has its own.
+    const auto mark = [&](bool retried) {
         std::lock_guard lock(m_mutex);
-        e->retried = true;
-    }
+        e->rec.retried = retried;
+    };
+    mark(true);
     auto again = enqueue(rec->kind, rec->parameters, rec->overrides); // saves the queue
-    if (!again.ok() && interrupted) {
-        {
-            std::lock_guard lock(m_mutex);
-            e->retried = false;
-        }
-        persist();
+    if (!again.ok()) {
+        mark(false);
+        if (rec->state == JobState::Interrupted)
+            persist();
+        return again;
     }
+    emit jobChanged(id);
     return again;
+}
+
+QStringList JobQueue::retryFailed(QStringList* refused)
+{
+    QStringList added;
+    for (const JobRecord& r : records()) {
+        if (r.retried || (r.state != JobState::Failed && r.state != JobState::Interrupted))
+            continue;
+        auto again = retry(r.id);
+        if (again.ok())
+            added << *again;
+        else if (refused)
+            *refused << QStringLiteral("%1: %2").arg(r.title, again.error().message);
+    }
+    return added;
+}
+
+int JobQueue::retryableCount() const
+{
+    std::lock_guard lock(m_mutex);
+    return int(std::count_if(m_entries.begin(), m_entries.end(), [](const auto& e) {
+        return !e->rec.retried && (e->rec.state == JobState::Failed || e->rec.state == JobState::Interrupted);
+    }));
 }
 
 bool JobQueue::remove(const QString& id)
@@ -367,6 +501,44 @@ bool JobQueue::move(const QString& id, int newIndex)
     emit orderChanged();
     persist();
     return true;
+}
+
+bool JobQueue::moveToFront(const QString& id)
+{
+    int first = -1;
+    {
+        std::lock_guard lock(m_mutex);
+        for (size_t i = 0; i < m_entries.size() && first < 0; ++i)
+            if (m_entries[i]->rec.state == JobState::Queued)
+                first = int(i);
+    }
+    return first >= 0 && move(id, first);
+}
+
+bool JobQueue::moveToEnd(const QString& id)
+{
+    return move(id, std::numeric_limits<int>::max());
+}
+
+int JobQueue::removeWaiting()
+{
+    QStringList ids;
+    {
+        std::lock_guard lock(m_mutex);
+        std::erase_if(m_entries, [&](const auto& e) {
+            if (e->rec.state != JobState::Queued || e->rec.runsWhileHeld)
+                return false;
+            ids << e->rec.id;
+            return true;
+        });
+    }
+    for (const auto& id : ids)
+        emit jobRemoved(id);
+    if (!ids.isEmpty()) {
+        persist();
+        schedule(); // the queue may have just run dry (idle())
+    }
+    return int(ids.size());
 }
 
 void JobQueue::clearFinished()
@@ -468,45 +640,99 @@ void JobQueue::schedule()
 {
     if (m_shuttingDown)
         return;
-    const int maxConcurrent = std::max<int>(1, int(m_settings.snapshot().integer(QStringLiteral("performance.maxConcurrentJobs"))));
+    const SettingsValues settings = m_settings.snapshot();
+    const int maxConcurrent = std::max<int>(1, int(settings.integer(QStringLiteral("performance.maxConcurrentJobs"))));
+    const bool onePerDrive = maxConcurrent > 1 && settings.string(QStringLiteral("performance.jobsPerDrive")) != u"any";
     std::vector<std::shared_ptr<Entry>> toStart;
+    QStringList changed; // rows that wait for something else now
+    if (onePerDrive) {
+        // Asked outside the lock (a drive can take a moment to answer), once per job.
+        std::vector<std::shared_ptr<Entry>> ask;
+        {
+            std::lock_guard lock(m_mutex);
+            for (const auto& e : m_entries)
+                if (!e->drives && (e->rec.isActive() || (e->rec.state == JobState::Queued && e->job)))
+                    ask.push_back(e);
+        }
+        for (const auto& e : ask) // entries change on this thread only
+            e->drives = slowDrives(e->rec.isActive() ? e->busy : e->job->busyPaths());
+    }
     {
         std::lock_guard lock(m_mutex);
-        int running = 0;
-        QList<QStringList> busy; // paths in use by running jobs
+        int running = 0; // system jobs (a report, an update check) take no place from the user's jobs
+        std::vector<std::shared_ptr<Entry>> active;
         for (const auto& e : m_entries)
             if (e->rec.isActive()) {
-                ++running;
-                busy << e->busy;
+                running += e->rec.runsWhileHeld ? 0 : 1;
+                active.push_back(e);
             }
         for (const auto& e : m_entries) {
-            if (running >= maxConcurrent)
-                break;
-            if (e->rec.state == JobState::Queued && e->job
-                && (!e->rec.notBefore.isValid() || e->rec.notBefore <= QDateTime::currentDateTime())) {
-                // A paused queue holds the user's jobs; system jobs and a job
-                // the user started by hand (startNow) go through.
-                if (m_held && !e->startDespiteHold && !e->job->runsWhileHeld())
-                    continue;
-                // Never two jobs on the same image or game at once (a verify
-                // must not roll back an edit that is still being applied).
-                const QStringList paths = e->job->busyPaths();
-                if (std::any_of(busy.begin(), busy.end(), [&](const QStringList& b) { return busyPathsOverlap(paths, b); }))
-                    continue;
-                e->busy = paths;
-                busy << paths;
-                e->rec.state = JobState::Running;
-                e->rec.started = QDateTime::currentDateTime();
-                e->rec.notBefore = QDateTime(); // the retry wait is over
-                toStart.push_back(e);
-                ++running;
+            if (e->rec.state != JobState::Queued || !e->job)
+                continue;
+            const auto waits = [&](JobRecord::WaitsFor why, const QString& title = {}) {
+                if (e->rec.waitsFor == why && e->rec.waitsForTitle == title)
+                    return;
+                e->rec.waitsFor = why;
+                e->rec.waitsForTitle = title;
+                changed << e->rec.id;
+            };
+            const bool system = e->rec.runsWhileHeld;
+            // A paused queue holds the user's jobs; system jobs and a job
+            // the user started by hand (startNow) go through.
+            if ((running >= maxConcurrent && !system) || (m_held && !e->startDespiteHold && !system)
+                || (e->rec.notBefore.isValid() && e->rec.notBefore > QDateTime::currentDateTime())) {
+                waits(JobRecord::WaitsFor::Nothing);
+                continue;
             }
+            // Never two jobs on the same image or game at once (a verify
+            // must not roll back an edit that is still being applied).
+            const QStringList paths = e->job->busyPaths();
+            const Entry* blocker = nullptr;
+            auto why = JobRecord::WaitsFor::Nothing;
+            for (const auto& other : active) {
+                if (busyPathsOverlap(paths, other->busy)) {
+                    blocker = other.get();
+                    why = JobRecord::WaitsFor::SameFiles;
+                    break;
+                }
+                if (blocker)
+                    continue;
+                if (e->waitsForSpace) {
+                    blocker = other.get();
+                    why = JobRecord::WaitsFor::Space;
+                } else if (onePerDrive && !system && !other->rec.runsWhileHeld && e->drives && other->drives
+                           && std::any_of(e->drives->begin(), e->drives->end(),
+                                          [&](const QString& d) { return other->drives->contains(d); })) {
+                    blocker = other.get();
+                    why = JobRecord::WaitsFor::SameDrive;
+                }
+            }
+            if (blocker) {
+                waits(why, blocker->rec.title);
+                continue;
+            }
+            waits(JobRecord::WaitsFor::Nothing);
+            e->waitsForSpace = false;
+            e->busy = paths;
+            e->rec.state = JobState::Running;
+            e->rec.started = QDateTime::currentDateTime();
+            e->rec.notBefore = QDateTime(); // the retry wait is over
+            toStart.push_back(e);
+            active.push_back(e);
+            running += system ? 0 : 1;
         }
     }
     for (const auto& e : toStart)
         startEntry(e);
+    // Written down before anything can go wrong: after a crash or a power cut
+    // these come back as interrupted, not as jobs that never ran.
+    if (std::any_of(toStart.begin(), toStart.end(), [](const auto& e) { return e->persistent; }))
+        persist();
+    for (const QString& id : changed)
+        if (std::none_of(toStart.begin(), toStart.end(), [&](const auto& e) { return e->rec.id == id; }))
+            emit jobChanged(id);
     const bool busy = runningCount() > 0;
-    power::setKeepAwake(busy && m_settings.snapshot().boolean(QStringLiteral("performance.keepComputerAwake")));
+    updateKeepAwake();
     if (toStart.empty() && !busy && pendingCount() == 0)
         emit idle();
     // A delayed retry is waiting: come back when it is due.
@@ -550,6 +776,8 @@ void JobQueue::startEntry(const std::shared_ptr<Entry>& e)
     std::unique_ptr<Job> job = std::move(e->job);
     CancellationToken token = e->cancel.token();
     ProgressReporter* reporter = e->reporter.get();
+    e->space = std::make_unique<SpaceShare>(e->rec.title, [reporter] { return reporter->snapshot().overallFraction; });
+    SpaceShare* space = e->space.get();
     const QString title = e->rec.title;
 
     emit jobChanged(id);
@@ -562,9 +790,10 @@ void JobQueue::startEntry(const std::shared_ptr<Entry>& e)
     if (load != kWorkLoadMaximum)
         Log(QStringLiteral("queue"), id).info(QStringLiteral("Performance mode: %1 (lower CPU and disk priority)").arg(workLoadName(load)));
 
-    auto body = [self, id, job = std::shared_ptr<Job>(std::move(job)), settings, token, reporter]() mutable {
+    auto body = [self, id, job = std::shared_ptr<Job>(std::move(job)), settings, token, reporter, space]() mutable {
         Result<JobOutcome> result = Error(ErrorCode::Internal, QStringLiteral("The job did not run."));
         {
+            const SpaceShareScope spaceScope(space);
             const QString tempParent = settings.string(QStringLiteral("storage.tempFolder")).trimmed();
             const bool useTempParent = !tempParent.isEmpty() && QFileInfo(tempParent).isDir();
             TempDir temp(QStringLiteral("job-") + id, useTempParent ? tempParent : QString());
@@ -635,7 +864,7 @@ void JobQueue::onWorkerProgress(const QString& id)
 
 bool JobQueue::tryAutoRetry(const std::shared_ptr<Entry>& e, const Error& error)
 {
-    if (m_shuttingDown)
+    if (m_shuttingDown || !e->autoRetry)
         return false;
     switch (error.code) {
     case ErrorCode::IoError:
@@ -649,28 +878,36 @@ bool JobQueue::tryAutoRetry(const std::shared_ptr<Entry>& e, const Error& error)
     const int maxRetries = int(snap.integer(QStringLiteral("general.autoRetryCount")));
     if (e->rec.attempt > maxRetries)
         return false;
-    auto job = m_factory.create(e->rec.kind, e->rec.parameters, e->rec.overrides);
-    if (!job.ok())
-        return false;
     const int delay = int(snap.integer(QStringLiteral("general.autoRetryDelaySeconds")));
+    if (!putBack(e, QStringLiteral("Waiting to retry"), QDateTime::currentDateTime().addSecs(delay)))
+        return false;
     {
         std::lock_guard lock(m_mutex);
-        e->job = std::move(job).value();
-        e->cancel = CancellationSource();
         e->rec.attempt += 1;
-        e->rec.state = JobState::Queued;
-        e->rec.error.reset();
-        e->rec.outcome.reset();
-        e->rec.started = QDateTime();
-        e->rec.finished = QDateTime();
-        e->rec.notBefore = QDateTime::currentDateTime().addSecs(delay);
-        e->rec.progress = ProgressSnapshot();
-        e->rec.progress.phase = QStringLiteral("Waiting to retry");
-        e->rec.progress.indeterminate = true;
     }
     Log(QStringLiteral("queue"), e->rec.id)
         .warn(QStringLiteral("Failed (%1); retrying in %2 s, attempt %3 of %4")
                   .arg(error.message, QString::number(delay), QString::number(e->rec.attempt), QString::number(maxRetries + 1)));
+    return true;
+}
+
+bool JobQueue::putBack(const std::shared_ptr<Entry>& e, const QString& phase, const QDateTime& notBefore)
+{
+    auto job = m_factory.create(e->rec.kind, e->rec.parameters, e->rec.overrides);
+    if (!job.ok())
+        return false;
+    std::lock_guard lock(m_mutex);
+    e->job = std::move(job).value();
+    e->cancel = CancellationSource();
+    e->rec.state = JobState::Queued;
+    e->rec.error.reset();
+    e->rec.outcome.reset();
+    e->rec.started = QDateTime();
+    e->rec.finished = QDateTime();
+    e->rec.notBefore = notBefore;
+    e->rec.progress = ProgressSnapshot();
+    e->rec.progress.phase = phase;
+    e->rec.progress.indeterminate = true;
     return true;
 }
 
@@ -679,6 +916,10 @@ void JobQueue::onWorkerFinished(const QString& id, Result<JobOutcome> result)
     auto e = find(id);
     if (!e)
         return;
+    // The room it was promised is written by now, or free again.
+    const bool noRoomBeside = e->space && e->space->blockedByOthers();
+    const QString besideTitle = noRoomBeside ? e->space->blockedByTitle() : QString();
+    e->space.reset();
     // Stop the job's clocks before the final snapshot is taken (only this
     // thread creates and resets the reporter; the reporter itself is thread-safe).
     if (e->reporter)
@@ -690,6 +931,18 @@ void JobQueue::onWorkerFinished(const QString& id, Result<JobOutcome> result)
                 e->rec.progress = e->reporter->snapshot();
             e->reporter.reset();
         }
+        // It fits, only not while the other job writes to the same drive: not a
+        // failure, it runs once that one has ended.
+        if (noRoomBeside && result.error().code == ErrorCode::InsufficientSpace && !m_shuttingDown
+            && putBack(e, QStringLiteral("Waiting"), {})) {
+            Log(QStringLiteral("queue"), id)
+                .info(QStringLiteral("Waits until \"%1\" has ended: %2").arg(besideTitle, result.error().message));
+            e->waitsForSpace = true;
+            emit jobChanged(id);
+            persist();
+            schedule();
+            return;
+        }
         if (tryAutoRetry(e, result.error())) {
             emit jobChanged(id);
             persist();
@@ -700,6 +953,7 @@ void JobQueue::onWorkerFinished(const QString& id, Result<JobOutcome> result)
     JobRecord snapshot;
     {
         std::lock_guard lock(m_mutex);
+        const bool cancelledByUser = e->rec.state == JobState::Cancelling;
         e->rec.finished = QDateTime::currentDateTime();
         if (e->reporter)
             e->rec.progress = e->reporter->snapshot();
@@ -723,8 +977,9 @@ void JobQueue::onWorkerFinished(const QString& id, Result<JobOutcome> result)
             e->rec.error = result.error();
         }
         // Ended while the app closes (shutdown() delivers it): only a job that
-        // succeeded is done; any other comes back as interrupted, to retry.
-        if (m_shuttingDown && e->rec.state != JobState::Succeeded) {
+        // succeeded, or that the user had cancelled, is done; any other comes
+        // back as interrupted, to retry.
+        if (m_shuttingDown && e->rec.state != JobState::Succeeded && !(cancelledByUser && e->rec.state == JobState::Cancelled)) {
             const QString detail = e->rec.error ? e->rec.error->toLogString() : QString();
             e->rec.state = JobState::Interrupted;
             e->rec.error = Error(ErrorCode::Internal, QStringLiteral("The app closed while this job was running. Retry to run it again."), detail);
@@ -756,12 +1011,15 @@ Status JobQueue::saveQueue() const
 {
     if (m_persistPath.isEmpty() || m_restoring)
         return success();
+    if (m_fileUnread) // it still holds the jobs of the last session
+        return Error(ErrorCode::IoError, QStringLiteral("The queue is not saved: the saved queue of the last session could not be read yet."),
+                     QDir::toNativeSeparators(m_persistPath));
     QJsonArray arr;
     {
         std::lock_guard lock(m_mutex);
         for (const auto& e : m_entries) {
             // Interrupted records stay until the user retries or removes them.
-            if (isTerminal(e->rec.state) && (e->rec.state != JobState::Interrupted || e->retried))
+            if (isTerminal(e->rec.state) && (e->rec.state != JobState::Interrupted || e->rec.retried))
                 continue;
             if (!e->persistent) // update checks and downloads: never across a restart
                 continue;
@@ -790,26 +1048,35 @@ Status JobQueue::restoreQueue()
 {
     if (m_persistPath.isEmpty() || !QFile::exists(m_persistPath))
         return success();
-    QFile f(m_persistPath);
-    if (!f.open(QIODevice::ReadOnly))
-        return Error(ErrorCode::IoError, QStringLiteral("Could not read the saved queue."), f.errorString());
-    QJsonParseError parseError{};
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &parseError);
-    f.close();
-    const QJsonValue saved = doc.object().value(QStringLiteral("jobs"));
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject() || (!saved.isArray() && !saved.isUndefined())) {
+    // Another program (an antivirus, a backup) may hold it for a moment.
+    QByteArray bytes;
+    Status readable = readQueueFile(m_persistPath, bytes);
+    for (int i = 0; i < 10 && !readable.ok(); ++i) {
+        QThread::msleep(100);
+        readable = readQueueFile(m_persistPath, bytes);
+    }
+    if (!readable.ok()) {
+        // Until it can be read it is not replaced (saveQueue()); its jobs are
+        // taken over as soon as it can (readLateQueueFile()).
+        m_fileUnread = true;
+        return Error(ErrorCode::IoError,
+                     QStringLiteral("The saved queue could not be read: another program may be using it. Its jobs are kept and appear at the next start."),
+                     readable.error().detail);
+    }
+    QString problem;
+    const std::optional<QJsonArray> savedJobs = parseQueueFile(bytes, problem);
+    if (!savedJobs) {
         // Set aside: the next save would otherwise replace it with an empty
         // queue. Under a free name: one set aside before is never replaced.
-        const QString aside = uniquePath(m_persistPath + QStringLiteral(".damaged"));
-        const bool moved = QFile::rename(m_persistPath, aside);
+        const QString aside = setQueueFileAside(m_persistPath);
+        m_fileUnread = aside.isEmpty(); // it could not be moved away: left as it is
         return Error(ErrorCode::CorruptData,
-                     moved ? QStringLiteral("The saved queue was damaged and has been set aside as %1. The queue starts empty.")
-                                 .arg(QFileInfo(aside).fileName())
-                           : QStringLiteral("The saved queue was damaged and could not be read. The queue starts empty."),
-                     parseError.error != QJsonParseError::NoError ? parseError.errorString()
-                                                                  : QStringLiteral("not a queue file"));
+                     !aside.isEmpty() ? QStringLiteral("The saved queue was damaged and has been set aside as %1. The queue starts empty.")
+                                            .arg(QFileInfo(aside).fileName())
+                                      : QStringLiteral("The saved queue was damaged and could not be read. The queue starts empty."),
+                     problem);
     }
-    const QJsonArray arr = saved.toArray();
+    const QJsonArray& arr = *savedJobs;
     const bool previousHold = m_held;
     m_held = true; // restore without starting; the user resumes
     // The file is written once, after the loop: until then it still holds

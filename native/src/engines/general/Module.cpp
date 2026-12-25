@@ -306,6 +306,21 @@ void registerModule(ModuleContext& ctx)
     }
     {
         SettingDef d;
+        d.key = keys::kJobsPerDrive;
+        d.section = QStringLiteral("Performance");
+        d.group = QStringLiteral("Queue");
+        d.label = QStringLiteral("Jobs on the same hard disk");
+        d.description = QStringLiteral("With more than one job at the same time: two jobs on one hard disk take longer than one after the other, because the disk has to move between them. SSDs are not limited.");
+        d.type = SettingType::Enum;
+        d.defaultValue = QStringLiteral("one");
+        d.choices = {{QStringLiteral("one"), QStringLiteral("One at a time"),
+                      QStringLiteral("A job waits while another one uses the same hard disk. A USB drive that does not say what it is counts as a hard disk.")},
+                     {QStringLiteral("any"), QStringLiteral("No limit"), QStringLiteral("Only \"Jobs at the same time\" counts.")}};
+        d.order = order++;
+        s.add(d);
+    }
+    {
+        SettingDef d;
         d.key = keys::kPerformanceMode;
         d.section = QStringLiteral("Performance");
         d.group = QStringLiteral("Processing");

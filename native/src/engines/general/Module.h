@@ -20,6 +20,7 @@ inline const QString kRestoreQueue = QStringLiteral("general.restoreQueueOnStart
 inline const QString kLastSourceDir = QStringLiteral("general.lastSourceFolder");
 inline const QString kDefaultOutputDir = QStringLiteral("storage.defaultOutputFolder");
 inline const QString kMaxConcurrentJobs = QStringLiteral("performance.maxConcurrentJobs");
+inline const QString kJobsPerDrive = QStringLiteral("performance.jobsPerDrive");
 inline const QString kWorkerThreads = QStringLiteral("performance.workerThreads");
 inline const QString kPerformanceMode = QStringLiteral("performance.mode");
 inline const QString kIoBufferMiB = QStringLiteral("performance.ioBufferMiB");

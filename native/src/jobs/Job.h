@@ -90,9 +90,21 @@ public:
     // the same time (an image being edited, verified or written, a game being
     // backported). The queue does not start a job whose paths overlap — equal,
     // or one inside the other — a running job's. Default: the string values of
-    // the parameters "image", "output", "source", "game", "package",
-    // "destination", "folder" and "file", made absolute.
+    // the parameters "image", "output", "source", "game", "gameRoot",
+    // "package", "destination", "folder" and "file", made absolute.
     virtual QStringList busyPaths() const;
+
+    // The file this job makes, "" when it makes none or names it itself. The
+    // queue takes no second job with the same one while the first still waits
+    // or runs: it would replace what the first has just made. Default: the
+    // parameter "output" when it names an image or an archive (a folder may
+    // take the results of many jobs).
+    virtual QString outputFile() const;
+
+    // Settings > General > "Retry failed jobs automatically" repeats a job
+    // whose error may pass by itself. Not one whose first attempt may already
+    // have changed something on the console: the user decides about that.
+    virtual bool autoRetry() const { return true; }
 
     // System jobs (update checks, problem reports) start even while the user
     // has paused the queue; everything else waits for Resume.

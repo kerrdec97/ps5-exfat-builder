@@ -268,6 +268,11 @@ MainWindow::MainWindow(AppContext& ctx, QWidget* parent) : QMainWindow(parent), 
     updateStatus();
     ctx.checkDependenciesAsync();
     QTimer::singleShot(500, this, &MainWindow::checkCrashFiles);
+    if (const QString problem = m_ctx.queueRestoreProblem(); !problem.isEmpty())
+        QTimer::singleShot(500, this, [this, problem] {
+            toast(Tone::Warn, FW_TR("The saved queue was not loaded"), problem,
+                  {ToastHost::Action{FW_TR("Open data folder"), [] { openInFileManager(Paths::dataDir()); }}});
+        });
     if (ctx.settings().value(QStringLiteral("general.checkForUpdatesOnStart")).toBool())
         QTimer::singleShot(3000, this, [this] { checkForUpdates(true); });
 }
@@ -1240,6 +1245,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
             event->ignore();
             return;
         }
+    } else if (m_ctx.settings().value(general::keys::kConfirmOnClose).toBool()) {
+        if (const QString waiting = waitingWorkLostByClosing(); !waiting.isEmpty()
+            && !Sheet::confirm(this, FW_TR("Close with jobs waiting?"), waiting, FW_TR("Keep open"), FW_TR("Close anyway"), false, Sheet::Icon::Warning)) {
+            event->ignore();
+            return;
+        }
     }
     // The questions above run nested event loops: a backport run can have
     // started meanwhile (its destination checks ended while a sheet was open).
@@ -1250,6 +1261,28 @@ void MainWindow::closeEvent(QCloseEvent* event)
     saveWindowState();
     m_closeAccepted = true;
     event->accept();
+}
+
+// Nothing runs, but something was going to: what closing the app now undoes. "" = nothing.
+QString MainWindow::waitingWorkLostByClosing() const
+{
+    int waiting = 0, retries = 0;
+    for (const JobRecord& r : m_ctx.queue().records())
+        if (r.state == JobState::Queued && !jobs::isSystemKind(r.kind)) {
+            ++waiting;
+            retries += r.isWaitingToRetry() ? 1 : 0;
+        }
+    if (waiting == 0)
+        return {};
+    if (!m_ctx.settings().value(general::keys::kRestoreQueue).toBool())
+        return waiting == 1 ? FW_TR("%1 job is waiting. The queue is not kept when the app closes (Settings › General), so it would be gone.").arg(waiting)
+                            : FW_TR("%1 jobs are waiting. The queue is not kept when the app closes (Settings › General), so they would be gone.").arg(waiting);
+    if (m_ctx.queueSchedule().isArmed())
+        return FW_TR("The waiting jobs are set to start at %1. The app must stay open for that; closed, they wait for Start queue the next time you open it.")
+            .arg(QLocale().toString(m_ctx.queueSchedule().time().time(), QLocale::ShortFormat));
+    if (retries > 0)
+        return FW_TR("A job that failed is about to be tried again. The app must stay open for that; closed, it waits for Start queue the next time you open it.");
+    return {};
 }
 
 // ---- closing: work outside the queue ---------------------------------------------------------

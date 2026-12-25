@@ -88,4 +88,8 @@ Result<RenameRunResult> undoDumpRenames(const QString& undoLogPath, const Cancel
 
 QString defaultRenameUndoDir();
 
+// The folders an undo log can move back: the old and the new path of every
+// entry that is not undone yet. Empty when the log cannot be read.
+QStringList renamedFolders(const QString& undoLogPath);
+
 } // namespace fw::gameinfo

@@ -321,6 +321,8 @@ class PayloadJob final : public Job {
 public:
     explicit PayloadJob(QJsonObject p) : m_p(std::move(p)) {}
     QString kind() const override { return jobkinds::kPayloadSend; }
+    // The console may already have acted on the first attempt: the user decides.
+    bool autoRetry() const override { return false; }
     QString title() const override
     {
         return QStringLiteral("Send %1").arg(QFileInfo(m_p.value(QStringLiteral("file")).toString()).fileName());
@@ -384,6 +386,8 @@ class DpiJob final : public Job {
 public:
     explicit DpiJob(QJsonObject p) : m_p(std::move(p)) {}
     QString kind() const override { return jobkinds::kDpiInstall; }
+    // The console may already have acted on the first attempt: the user decides.
+    bool autoRetry() const override { return false; }
     QString title() const override
     {
         return QStringLiteral("Install %1").arg(QFileInfo(m_p.value(QStringLiteral("package")).toString()).fileName());
@@ -465,6 +469,8 @@ class AutoBlockJob final : public Job {
 public:
     explicit AutoBlockJob(QJsonObject p) : m_p(std::move(p)) {}
     QString kind() const override { return jobkinds::kY2jbAutoBlock; }
+    // The console may already have acted on the first attempt: the user decides.
+    bool autoRetry() const override { return false; }
     QString title() const override { return QStringLiteral("Y2JB: block YouTube updates (%1)").arg(regionName()); }
     QJsonObject parameters() const override { return m_p; }
 
@@ -534,6 +540,8 @@ class StopJob final : public Job {
 public:
     explicit StopJob(QJsonObject p) : m_p(std::move(p)) {}
     QString kind() const override { return jobkinds::kShadowMountStop; }
+    // The console may already have acted on the first attempt: the user decides.
+    bool autoRetry() const override { return false; }
     QString title() const override { return QStringLiteral("ShadowMount+: safe to unplug"); }
     QJsonObject parameters() const override { return m_p; }
 
@@ -578,6 +586,8 @@ class EjectJob final : public Job {
 public:
     explicit EjectJob(QJsonObject p) : m_p(std::move(p)) {}
     QString kind() const override { return jobkinds::kShadowMountEject; }
+    // The console may already have acted on the first attempt: the user decides.
+    bool autoRetry() const override { return false; }
     QString title() const override
     {
         const QString path = m_p.value(QStringLiteral("path")).toString();

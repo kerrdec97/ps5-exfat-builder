@@ -55,6 +55,9 @@ public:
     // The Queue page's "Start later" timer (created on first use).
     QueueSchedule& queueSchedule();
     QString logFilePath() const;
+    // What went wrong with the saved queue at the start (damaged, in use), for
+    // the window to say; "" when all is well.
+    QString queueRestoreProblem() const { return m_queueProblem; }
 
     // Runs every dependency probe on a worker thread; emits dependenciesChecked.
     // Runs one at a time (the probes share the registry), and the destructor
@@ -114,6 +117,7 @@ private:
     bool m_savePending = false;       // a change waits for m_saveTimer
     int m_settingsSaves = 0;
     bool m_queueShutDown = false;     // shutdownQueue() ran
+    QString m_queueProblem;           // queueRestoreProblem()
 };
 
 } // namespace fw

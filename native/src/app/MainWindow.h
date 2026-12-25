@@ -104,6 +104,7 @@ private:
     bool workBlocksSessionEnd() const;
     bool stopBackportForClose();    // closeEvent(): false keeps the window open
     bool finishPs5ToolsForClose();  // the same for a busy PS5 connect tool
+    QString waitingWorkLostByClosing() const;
     bool backportBusy() const;
     bool backportRestoring() const;
     void backportCancelAndWait(int ms);

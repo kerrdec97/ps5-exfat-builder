@@ -274,7 +274,9 @@ int sweepStaleTempIn(const QString& folder, int maxAgeHours)
     for (const QFileInfo& fi : subfolders(folder)) {
         if (!isSweepable(fi, ownRoot))
             continue;
-        if (fi.lastModified() > cutoff)
+        // The age protects a folder nobody can vouch for. One whose process
+        // has ended goes at once: the space may be what the retry needs.
+        if (fi.lastModified() > cutoff && !TempDir::isOrphaned(fi.absoluteFilePath()))
             continue;
         if (removeTreeNoFollow(fi.absoluteFilePath())) // a crashed job may have left a junction inside
             ++removed;
