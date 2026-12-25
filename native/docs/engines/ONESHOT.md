@@ -81,6 +81,13 @@ Where it goes (the first that works; a probe link is made and removed to find ou
 3. otherwise a **full copy** in the temporary folder, after `ensureFreeTempSpace`; the log, the
    job's warnings and the page's space note say so.
 
+**Room is checked before the backport starts (5.5.0).** The engine run can take
+many minutes, so `oneshot.run` adds up what the whole run will need (the
+backport ZIP if it is kept, the staging tree, the image; excluded files left
+out) and refuses at once when a drive has less, naming the drive and both
+sizes. The part file a crashed run of the same output left behind is removed
+first, so its room counts as free.
+
 On Windows a read-only file is copied rather than linked: removing a link to it would need its
 read-only attribute cleared, which is the original's (`removeTreeNoFollow` clears it when a remove
 fails). A game with a symbolic link or junction inside is refused. Everything the tree holds is a
@@ -157,7 +164,7 @@ ZIP (on); **Remove languages (beta)**, off at every start, with the beta note "B
 languages is still being tested … please report problems on GitHub." and the game's languages,
 English kept by default). An information bar at the top says what will happen for the chosen
 format (FPKG: a clean base package and a small backport package; install the base, then the
-backport that fits the firmware). The primary button **One Shot** queues the job and shows the job
+backport that fits the firmware). The primary button **Backport and build** queues the job and shows the job
 monitor. Demo states for `--screenshot-pages`: `ready` (exFAT), `fpkg-beta` (FPKG, both packages,
 languages on).
 

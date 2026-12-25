@@ -286,7 +286,7 @@ overridden for a single job.
 | `exfat.openRetries` (advanced) | Build | 3 | | `adv_retries` (robocopy `/R`) |
 | `exfat.retryWaitSeconds` (advanced) | Build | 3 | | `adv_retry_wait` (robocopy `/W`) |
 | `exfat.editStrategy` | Build | `auto` | yes | |
-| `exfat.extractParallel` | Storage | off | yes | `exfat_extract_robocopy_mt` |
+| `exfat.extractParallel` (Automatic: on when both drives say they are SSDs; Always; Never) | Storage | automatic | yes | `exfat_extract_robocopy_mt` |
 | `exfat.extractThreads` | Storage | 32 | yes | `exfat_extract_mt_threads` |
 | `exfat.deleteSourceAfterVerify` (advanced) | Verification | off | yes | `adv_delete_source` |
 
@@ -348,13 +348,25 @@ setting off for their own builds: the tree they hand over goes in as it is.
   buffers while the job thread writes them, so reading and writing overlap and
   memory stays bounded whatever the image size. File contents are never held
   in memory as a whole.
+* Small files are read and written in blocks: files that end up next to each
+  other in the image are gathered into 4 MiB writes, and the reader fetches the
+  neighbours of a small file with it (1 MiB). The image's bytes do not change
+  (`tst_exfat_roundtrip`); a hard disk gets a few long transfers instead of one
+  short one per file.
+* On SSDs several threads read the source ahead of the writer
+  (`general::readersAtOnce`); a hard disk, a network folder or a drive that
+  does not say what it is gets one, in image order.
 * Zero runs of 1 MiB or more inside file data, and the free space at the end,
   are left as holes (resize + seek): sparse on ext4/btrfs/NTFS-sparse, lazily
   zeroed (valid data length) on NTFS/exFAT. Smaller gaps are written as zeros.
 * The image is flushed to the device (`FlushFileBuffers`/`fsync`) before it is
   verified and renamed.
-* Full verification compares several files at once; extraction can write
-  several files at once (helps Windows with many small files and Defender).
+* Full verification compares several files at once on SSDs and reads in image
+  order on hard disks; a check without the folder reads in image order too.
+  Extraction writes several files at once on SSDs (`exfat.extractParallel`).
+* Before a verification reads the image back from an external drive, the
+  system's memory of it is dropped (`verification.readFromDrive`,
+  `ARCHITECTURE.md` "Reading back from the drive").
 * The source scan (build and verification) takes a folder of ordinary files
   and folders from one `FindFirstFileExW` listing (no short names, large
   fetches): attributes, size and times come with it, so no file is opened or

@@ -81,7 +81,8 @@ does not depend on the thread count.
   works the same way (marker `<output>.part.extracting`); a cancel during its
   verification keeps the extracted files, reported as not verified.
 * The source folder is scanned like the plain image builds scan it: symbolic
-  links and junctions are followed. A link that leads back into its own
+  links and junctions are followed; a Windows shortcut (`.lnk`) is the small
+  file it is, not what it points to. A link that leads back into its own
   folders, or whose target is missing, is left out and listed as a warning.
   A folder that cannot be listed fails the job.
 * Names from a pack index or an image are untrusted. A path with `..`, an

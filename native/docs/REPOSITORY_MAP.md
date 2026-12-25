@@ -46,7 +46,7 @@ globbed. `src/registration/Registration.cpp` calls each module's
 |---|---|---|---|---|
 | `core/` | `fw_core` | `Result`, `Cancellation`, `Progress`, `Log`, `Settings` (schema and store), `Paths`, `FileUtil` (`PartFile`, free space, renames), `PathSafety`, `FsLinks`, `FolderAccess`, `ProcessRunner`, `Dependencies`, `Zip`, `ArchiveReader`/`ArchiveSource` (7z/RAR/ZIP sources), `OrderedJson`, `RandomSource`, `Power`, `CrashHandler`, `Tr` (i18n), `BuildInfo.h.in` | Qt Core, Concurrent, zlib, libarchive (private) | ARCHITECTURE.md, I18N.md |
 | `jobs/` | `fw_jobs` | `Job`, `JobFactory`, `JobQueue`, `JobHistory`, `QueueCompletionWatcher`, `Module.h` (`ModuleContext`) | core | ARCHITECTURE.md, UI.md section 6 |
-| `engines/general/` | `fw_engine_general` | App-wide settings: General, Performance, Storage, Verification, Logging, Advanced | — | — |
+| `engines/general/` | `fw_engine_general` | App-wide settings: General, Performance, Storage, Verification, Logging, Advanced; how many files to read at once (`readersAtOnce`), reading back from the drive (`ReadBack`), fingerprints, checks of zstd packs inside an image (`PackedGames`) | — | — |
 | `engines/gameinfo/` | `fw_engine_gameinfo` | Dump detection, `param.json` / `param.sfo`, versions, naming, covers, library scan, dump rename | Qt Gui (QImage) | engines/GAMEINFO.md |
 | `engines/exfat/` | `fw_engine_exfat` | exFAT format, source scan, writer, reader, verify, extract, edit, jobs | gameinfo, general, pfs (AMPR index) | engines/EXFAT.md |
 | `engines/ufs2/` | `fw_engine_ufs2` | FFPKG (UFS2) format, tree, writer, reader, check, verify, edit, jobs | gameinfo, general, pfs | engines/UFS2.md |

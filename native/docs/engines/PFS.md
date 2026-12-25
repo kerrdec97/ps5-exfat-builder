@@ -422,7 +422,9 @@ failed verification instead of saving it unverified.
   image and of a nested image, decompresses every block (zlib's Adler-32
   catches damaged compressed blocks), and compares names and sizes with the
   plan. Raw blocks have no checksum in PFS, so a changed byte in an
-  uncompressed block is only found by full verification.
+  uncompressed block is only found by full verification. With a conversion or
+  an unwrapped container the source is an image, not a folder; it is read a
+  second time for the comparison.
 
 **Read-back of what was written (5.3.1).** PFS readers use little of an
 inode: of the twelve block pointers only the first (files are contiguous),
@@ -580,9 +582,19 @@ part of the tests):
 
 ## Performance
 
+**The compressor** (`BlockDeflate.*`, from 5.5.0). Every PFSC block is 64 KiB
+and compressed on its own, so a general stream compressor does work nobody
+needs. `BlockDeflate` is zlib's own algorithm with every decision left as it
+is (an altered version of parts of zlib 1.4, zlib licence), so its bytes are
+zlib's at levels 1 to 9. It is faster because the block is known whole (no
+window to fill or slide), matches are compared eight bytes at a time, and
+codes are written through a 64-bit buffer. `tst_pfs_deflate` compares it with
+zlib over 17 kinds of block at every level, including the exact limits (a full
+symbol buffer, the longest distances), and `tst_pfs_golden` compares whole
+images with Lazy_MkPFS's.
+
 Pipeline: the source is read in 1 MiB chunks (16 PFSC blocks) in image order
-and submitted to a bounded pool of `pfs.threads` deflate workers (each keeps
-one `z_stream` and uses `deflateReset`); the job thread consumes results
+and submitted to a bounded pool of `pfs.threads` deflate workers; the job thread consumes results
 strictly in submission order and writes them through an 8 MiB write buffer.
 With two or more workers a reader thread of its own reads and submits the
 chunks, so reading no longer waits for writing (it was the limit at levels

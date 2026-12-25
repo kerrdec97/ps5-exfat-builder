@@ -158,6 +158,79 @@ Each module exposes `void fw::<name>::registerModule(fw::ModuleContext&)` in
   `IoError`, `ExternalToolFailed` and `Timeout` (`general.autoRetryCount`),
   which would only do the work again into another copy.
 * Use `ctx.tempDir` (private, removed by the queue) for intermediate files.
+* A job that writes one file or folder names it in `Job::outputFile()`: the
+  queue refuses a second job for the same output while one waits or runs.
+  `Job::autoRetry()` says no for a job that must not run again by itself.
+* `VerificationFailed` is never a cancel: a job that finds damage and is
+  cancelled in the same moment fails.
+
+### Which job starts (`JobQueue::schedule`)
+
+`performance.maxConcurrentJobs` (default one) is the number of jobs at the
+same time. With more than one, a waiting job is passed over, and says why
+(`JobRecord::waitsFor`, shown in the Queue), while a running one
+
+* uses the same file, game or output folder (`SameFiles`, `busyPaths()`);
+* uses the same hard disk (`SameDrive`, `performance.jobsPerDrive`, default one
+  per hard disk). Two jobs on one hard disk take longer than one after the
+  other, because the heads go back and forth. SSDs are not limited. An external
+  drive that does not say what it is counts as a hard disk. A paused job does
+  not hold its disk;
+* needs room the drive does not have for both (`Space`): what the running job
+  has yet to write is subtracted before a job starts, so a job waits instead of
+  failing with a full drive hours later. It waits only when it would fit once
+  that job has ended.
+
+What kind a drive is, is asked on a worker thread (a sleeping USB disk takes
+seconds to answer); the queue goes on without it and looks again when the
+answer is there. Later jobs may overtake a waiting one.
+
+Also: `retryFailed()` runs every failed or interrupted job again,
+`moveToFront()` / `moveToEnd()` / `removeWaiting()` sort the queue, and
+`performance.keepComputerAwake` covers a set start time and a retry that is
+due. A `queue.json` that cannot be opened at the start is not replaced: it is
+read later and its jobs are added. The history file survives a torn last line.
+A temporary folder left by a crash is removed at the next start when its marker
+names a process of this computer and user that no longer runs; one from
+another computer (a shared folder) is left alone.
+
+### Converting without a temporary copy
+
+`image.convert` hands the source image's files to the builder one after the
+other (`integration/ImageFeed`, `archive::GameFeed`, build parameter
+`"fromImage": true`), the way a ZIP is streamed. The game is not unpacked to
+the drive first: a conversion needs no temporary space and writes the game
+once. The new image is then compared with the source, which is read a second
+time (`archive::SecondReading`) so that a mistake in the first reading is
+noticed. Images it cannot hand over that way are unpacked first as before, and
+the log says why (`imageFeedProblem()`): names that differ only in case, names
+Windows cannot store, and `.ffpfs` with per-file compression. A damaged image
+is refused as a source.
+
+### Reading back from the drive
+
+A file that was just written is still in the system's memory, so reading it
+back proves what was written and not what the drive stored.
+`general::readBackFromDrive()` makes the system forget the image first
+(`core/FileCache`: an unbuffered open on Windows, `posix_fadvise` on Linux,
+`msync` with `MS_INVALIDATE` on macOS), by the setting `verification.readFromDrive`:
+on USB and other external drives (default), always, or never. On Windows it
+works only while nobody else has the file open, so a conversion closes its
+source before it reads it again (`readSourceFromDrive()`).
+
+### What a check proves
+
+| Image | Without the game folder | With it |
+|---|---|---|
+| exFAT, FFPKG, plain `.ffpfs`, `.zstd` image | the structure, and that every file can be read. These formats hold no checksums of file contents, and the app says so | every byte |
+| `.ffpfsc` | the same, and every compressed block is decoded (zlib checksum) | every byte |
+| a packed game inside (zstd packs) | its packs are unpacked too (`general/PackedGames`); compressed chunks carry a checksum, raw ones do not | every byte |
+| any image with its `.sha256` | that the file is the one that was built | — |
+
+An image that is shorter than its own tables say is a failed check, and no
+source for a conversion. Clusters that belong to no file fail a check of an
+exFAT image without its folder (the folder that listed them may be gone); for
+an image just unwrapped from a container that was verified they are a warning.
 
 ### Image fingerprint
 

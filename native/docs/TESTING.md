@@ -65,15 +65,15 @@ Test programs find the bundled ampr-emu-ng runtime next to themselves
 
 | Area | Programs | Links |
 |---|---|---|
-| Core, queue, settings | `tst_core`, `tst_core_extra`, `tst_settings_jobs`, `tst_legacy_import`, `tst_paths_launcher` | all modules |
+| Core, queue, settings | `tst_core`, `tst_core_extra`, `tst_settings_jobs`, `tst_queue_rules` (which job starts, waits or is refused; retry, order, crash and restore), `tst_fast_io` (hardware SHA-256, reading several files at once, drive kinds, reading past the system's memory), `tst_legacy_import`, `tst_paths_launcher` | all modules |
 | Archives as sources | `tst_zip`, `tst_archive_source` (7z made with libarchive's writer, RAR samples from libarchive's sources) | all modules |
 | Languages | `tst_i18n` (mechanism), `tst_i18n_source` (the source list and every catalogue) | all modules |
 | exFAT | `tst_exfat_format`, `tst_exfat_scan`, `tst_exfat_roundtrip` (heavy), `tst_exfat_edit`, `tst_exfat_jobs`, `tst_exfat_hostile`, `tst_exfat_ampr`, `tst_exfat_bench` (heavy), `tst_exfat_windows` (opt-in) | `fw_engine_exfat` |
 | FFPKG (UFS2) | `tst_ufs2_format`, `tst_ufs2_roundtrip` (heavy), `tst_ufs2_jobs`, `tst_ufs2_hostile`, `tst_ufs2_ampr`, `tst_ufs2_reference`, `tst_ufs2_compat` (opt-in tools) | `fw_engine_ufs2` |
-| PFS / FFPFSC | `tst_pfs_golden`, `tst_pfs_roundtrip`, `tst_pfs_pipeline`, `tst_pfs_jobs`, `tst_pfs_hostile`, `tst_pfs_ampr_index`, `tst_pfs_benchmark` (heavy) | `fw_engine_pfs` |
+| PFS / FFPFSC | `tst_pfs_golden`, `tst_pfs_roundtrip`, `tst_pfs_pipeline`, `tst_pfs_jobs`, `tst_pfs_hostile`, `tst_pfs_ampr_index`, `tst_pfs_deflate` (the block compressor against zlib, byte for byte), `tst_pfs_benchmark` (heavy) | `fw_engine_pfs` |
 | FPKG | `tst_fpkg_rules` (GP5, scenario and `param.json` goldens), `tst_fpkg_build` (end to end with the fake publisher), `tst_backport_update` | `fw_engine_fpkg` + `fw_fake_pubcmd` |
 | zstd / LZ4 packs | `tst_ampr` | `fw_engine_ampr` |
-| Cross-engine | `tst_integration`, `tst_integration_safety`, `tst_image_compare`, `tst_zip_source`, `tst_ampr_ftp`, `tst_zstd_games`, `tst_writer_edges` (every image format at its edges: sizes on each cluster and block boundary and one byte either side, the UFS2 double-indirect boundary, 255-unit and Unicode names, deep and long paths, 3,000 entries in one folder, a ZIP source, the damage sweeps: one byte changed at a time must fail verification, and on Linux a build whose writes fail behind a file size, as on a drive that fills up, which must end as an error with nothing left behind), `tst_image_fingerprint` (the `.sha256` beside an image: its text and the forms of other tools, written only with the setting on, compared by every Verify job, a byte changed in an exFAT image's file data that only the fingerprint catches, kept true by edits, a file of the user's never replaced, cancel) | `fw_engine_integration` |
+| Cross-engine | `tst_convert_stream` (conversions without a temporary copy, the second reading of the source), `tst_integration`, `tst_integration_safety`, `tst_image_compare`, `tst_zip_source`, `tst_ampr_ftp`, `tst_zstd_games`, `tst_writer_edges` (every image format at its edges: sizes on each cluster and block boundary and one byte either side, the UFS2 double-indirect boundary, 255-unit and Unicode names, deep and long paths, 3,000 entries in one folder, a ZIP source, the damage sweeps: one byte changed at a time must fail verification, and on Linux a build whose writes fail behind a file size, as on a drive that fills up, which must end as an error with nothing left behind), `tst_image_fingerprint` (the `.sha256` beside an image: its text and the forms of other tools, written only with the setting on, compared by every Verify job, a byte changed in an exFAT image's file data that only the fingerprint catches, kept true by edits, a file of the user's never replaced, cancel) | `fw_engine_integration` |
 | DLC | `tst_dlc_ini`, `tst_dlc_convert`, `tst_dlc_lookup` | `fw_engine_dlc` |
 | Game metadata | `tst_gameinfo` | `fw_engine_gameinfo` |
 | Backport readers | `tst_backport_self` | `fw_engine_backport` |
@@ -126,6 +126,14 @@ as the app resolves them (`tests/engines/BenchSettings.h`):
 | `FW_EXFAT_BENCH_MIB` | Data size of `tst_exfat_bench` |
 | `FW_UFS2_BENCH_MIB` | Data size of `tst_ufs2_roundtrip benchmark` |
 | `FW_PFS_BENCH_MIB`, `FW_PFS_BENCH_LEVEL`, `FW_PFS_BENCH_REPEAT`, `FW_PFS_BENCH_SINGLE=0` | Size, zlib level, best of N, leave the one-thread build out (`tst_pfs_benchmark`; set `QTEST_FUNCTION_TIMEOUT` for large sizes) |
+
+`tst_pipeline_bench` (`tests/bench/`) measures whole jobs as a user waits for
+them: build, verify, extract, convert, compare, packs and archives as sources.
+It writes one JSON line per run with the time, the CPU time, the peak memory,
+the bytes read and written and the time of every phase, so two builds of the
+app can be compared. In CTest it makes one quick pass over a small game; the
+`FW_PIPE_*` variables at the top of the file set the size, the cases, the
+repeats, a cold file cache and any setting.
 
 Commands and the measured numbers: `docs/PERFORMANCE.md`. Use a Release
 build and the isolation variables above.

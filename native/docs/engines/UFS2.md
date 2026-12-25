@@ -192,8 +192,11 @@ again after a cancelled verification. A difference is a failed verification:
 table of cylinder group 0 reads back different … (byte N of the image)", and
 nothing is saved. File data is covered by the full comparison as before.
 
-The standalone `image.ffpkg.verify` has no writer to compare with and stays
-as it was: structure check plus comparison. Test:
+The standalone `image.ffpkg.verify` has no writer to compare with: structure
+check plus comparison. Without a folder every file is read back in full mode,
+and an image that is shorter than its superblock says is reported as cut off.
+A game's zstd packs are unpacked too (`ARCHITECTURE.md` "What a check
+proves"). Test:
 `tst_writer_edges::damagedWhileBuildingIsNeverSaved` (the image is damaged
 between its last write and the verification, at 250 non-zero and 80 zero
 places outside file data and in every file: no damaged image may be saved),
