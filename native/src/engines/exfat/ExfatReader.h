@@ -159,6 +159,8 @@ public:
     Result<qint64> read(const ImageEntry& e, qint64 offset, char* buf, qint64 len);
 
 private:
+    static constexpr qint64 kBlock = 1024 * 1024;
+
     QIODevice* io() { return m_dev ? static_cast<QIODevice*>(m_dev.get()) : &m_file; }
 
     QString m_path;
@@ -166,6 +168,10 @@ private:
     QFile m_file;
     std::shared_ptr<RandomSource> m_source;
     std::unique_ptr<SourceDevice> m_dev;
+    qint64 m_next = 0; // where the last read ended
+    std::vector<char> m_block; // what was read ahead, from m_blockAt
+    qint64 m_blockAt = 0;
+    qint64 m_blockLen = 0;
 };
 
 } // namespace fw::exfat

@@ -663,6 +663,23 @@ Result<qint64> ImageFileStream::read(const ImageEntry& e, qint64 offset, char* b
         const qint64 runLeft = (start + ext->count - clusterIndex) * cb - within;
         const qint64 n = std::min({len - done, runLeft, e.validSize - pos});
         const qint64 at = m_geo.clusterOffset(quint32(ext->cluster + (clusterIndex - start))) + within;
+        // Small files that lie next to each other are read together: a hard
+        // disk is several times faster that way than with a read for each. A
+        // block that cannot be read is left out, and the read below reports it.
+        if (!m_dev && n < kBlock) {
+            const auto held = [&] { return at >= m_blockAt && at + n <= m_blockAt + m_blockLen; };
+            if (!held() && m_next > 0 && at >= m_next && at - m_next < cb) {
+                m_block.resize(size_t(kBlock));
+                m_blockAt = at;
+                m_blockLen = m_file.seek(at) ? std::max<qint64>(0, m_file.read(m_block.data(), kBlock)) : 0;
+            }
+            if (held()) {
+                std::memcpy(buf + done, m_block.data() + (at - m_blockAt), size_t(n));
+                m_next = at + n;
+                done += n;
+                continue;
+            }
+        }
         if (!io()->seek(at))
             return Error(ErrorCode::IoError, QStringLiteral("Could not read the image."), io()->errorString());
         qint64 got = 0;
@@ -674,6 +691,7 @@ Result<qint64> ImageFileStream::read(const ImageEntry& e, qint64 offset, char* b
                 return corruptImage(QStringLiteral("the file is shorter than its contents"));
             got += r;
         }
+        m_next = at + n;
         done += n;
     }
     return done;

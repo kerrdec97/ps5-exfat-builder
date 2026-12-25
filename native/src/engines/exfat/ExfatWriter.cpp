@@ -371,13 +371,41 @@ public:
     Status writeOrSkip(const char* p, qint64 n) { return isAllZero(p, n) ? (skip(n), success()) : write(p, n); }
     Status finish(qint64 totalSize)
     {
+        FW_TRY(flush());
         if (!m_f.resize(totalSize))
             return fileError(QStringLiteral("Could not set the image size."), m_f);
         return success();
     }
 
 private:
+    // Small files go to the drive together: one write for each of thousands of
+    // them makes a hard disk ten times slower than writing the same bytes in
+    // large blocks.
+    static constexpr qint64 kBlock = 4 * kMiB;
+    static constexpr qint64 kDirect = kMiB;
+
     Status raw(const char* p, qint64 n)
+    {
+        if (n >= kDirect) {
+            FW_TRY(flush());
+            return toFile(p, n);
+        }
+        if (qint64(m_block.size()) + n > kBlock)
+            FW_TRY(flush());
+        if (m_block.capacity() == 0)
+            m_block.reserve(size_t(kBlock));
+        m_block.insert(m_block.end(), p, p + n);
+        return success();
+    }
+    Status flush()
+    {
+        if (m_block.empty())
+            return success();
+        FW_TRY(toFile(m_block.data(), qint64(m_block.size())));
+        m_block.clear();
+        return success();
+    }
+    Status toFile(const char* p, qint64 n)
     {
         qint64 done = 0;
         while (done < n) {
@@ -394,6 +422,7 @@ private:
         if (gap <= 0)
             return success();
         if (gap >= kHoleMin) {
+            FW_TRY(flush());
             if (!m_f.resize(m_pos) || !m_f.seek(m_pos))
                 return fileError(QStringLiteral("Could not write the image."), m_f);
         } else {
@@ -410,7 +439,8 @@ private:
 
     QFile& m_f;
     qint64 m_pos = 0; // logical position
-    qint64 m_end = 0; // bytes actually written so far (file end)
+    qint64 m_end = 0; // bytes written so far, those in m_block included (file end)
+    std::vector<char> m_block;
 };
 
 struct ChainRun {

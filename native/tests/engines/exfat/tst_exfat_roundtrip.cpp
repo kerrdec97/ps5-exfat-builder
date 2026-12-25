@@ -18,6 +18,8 @@
 #include <QTest>
 #include <QTimeZone>
 
+#include <algorithm>
+
 using namespace fw;
 using namespace fw::exfat;
 using namespace exfattest;
@@ -179,6 +181,47 @@ private slots:
         const qint64 freeBytes = (qint64(g.clusterCount) - tree->usedClusters) * g.clusterBytes();
         QVERIFY2(freeBytes >= 8 * kMiB && freeBytes < 8 * kMiB + 4 * g.clusterBytes() + 2 * kMiB,
                  qPrintable(QString::number(freeBytes)));
+    }
+
+    // Small files that lie next to each other are read (and written) in blocks,
+    // which must never mix up their bytes or hide a damaged one.
+    void filesReadInTheOrderOfTheImageAreRight()
+    {
+        CancellationToken token;
+        auto reader = ExfatReader::open(m_sampleImage);
+        QVERIFY(reader.ok());
+        auto tree = reader.value()->readTree(token);
+        QVERIFY(tree.ok());
+        std::vector<const ImageEntry*> order;
+        for (const ImageEntry& e : tree->entries)
+            if (!e.isDir && e.size > 0)
+                order.push_back(&e);
+        std::sort(order.begin(), order.end(), [](const ImageEntry* a, const ImageEntry* b) { return a->firstCluster < b->firstCluster; });
+        QVERIFY(order.size() > 1500);
+        ImageFileStream stream(m_sampleImage, reader.value()->geometry());
+        QVERIFY(stream.open().ok());
+        for (const ImageEntry* e : order) {
+            QByteArray got(qsizetype(e->size), '\0');
+            for (qint64 off = 0; off < e->size;) { // in pieces, as every reader does
+                auto n = stream.read(*e, off, got.data() + off, 300000);
+                QVERIFY(n.ok() && n.value() > 0);
+                off += n.value();
+            }
+            QVERIFY2(got == readAllOf(m_sample + u'/' + e->path), qPrintable(e->path));
+        }
+        // One changed byte in one small file, somewhere in the middle of a block.
+        const ImageEntry& hit = *order[order.size() / 2];
+        const QString damaged = copyOf(m_sampleImage, QStringLiteral("one-small-file.exfat"));
+        flipByte(damaged, reader.value()->geometry().clusterOffset(hit.firstCluster) + hit.size - 1, 0x01);
+        for (const int threads : {1, 4}) {
+            VerifyOptions vo;
+            vo.threads = threads;
+            auto r = verifyImageAgainstFolder(damaged, m_sample, {}, vo, token);
+            QVERIFY(r.ok());
+            QCOMPARE(r->mismatches.size(), size_t(1));
+            QCOMPARE(r->mismatches[0].path, hit.path);
+            QCOMPARE(r->mismatches[0].kind, QStringLiteral("content"));
+        }
     }
 
     void clusterSectorAndAllocationOptions_data()
