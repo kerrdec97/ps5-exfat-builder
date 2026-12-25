@@ -401,10 +401,15 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
         ex.fileName = in.fileName;
     }
     general::readBackFromDrive(part.partPath(), ctx);
-    if (depth && pr) {
+    if (depth == VerifyDepth::Full && (game ? bool(game->feed) : !isFolder))
+        general::readSourceFromDrive(m_source, game ? game->feed.get() : nullptr, ctx);
+    const auto beginVerifying = [&] {
+        if (!depth || !pr)
+            return;
         auto work = verifyWorkBytes(part.partPath(), ex, *depth);
         pr->beginPhase(2, work.ok() ? *work : 0);
-    }
+    };
+    beginVerifying();
     // The header, the inode table, the path table and the folders are read
     // back from the drive and compared with what was written, whatever the
     // verification setting: a few megabytes, and nothing else looks at most of
@@ -448,17 +453,22 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
                     if (f.hasDigest && f.archiveItem >= 0)
                         digests[size_t(f.archiveItem)] = f.digest;
             std::optional<archive::SecondReading> again;
-            if (game && fmt == OutputFormat::FolderImage)
+            if (game && game->feed && fmt == OutputFormat::FolderImage) {
                 again.emplace(*game, std::move(digests), *depth == VerifyDepth::Full, ctx.token, opts.readAhead);
-            FW_TRY_ASSIGN(VerifyReport rep, verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr),
-                                                        readThreadsFor(ctx.settings, {part.partPath(), m_source})));
-            if (again && rep.passed)
+                FW_TRY(again->readFirst(pr));
+                beginVerifying();
+            }
+            auto rep = verifyImage(part.partPath(), ex, *depth, ctx.token, hooksFor(pr),
+                                   readThreadsFor(ctx.settings, {part.partPath(), m_source}));
+            if (again && !rep.ok())
+                FW_TRY(again->giveUp());
+            else if (again && rep->passed)
                 FW_TRY(again->finish());
             return rep;
         }();
         if (!vr.ok() && ctx.token.isShutdown())
             return vr.takeError(); // the app closes: the image is discarded, the job comes back as interrupted
-        if (!vr.ok() && ctx.token.isCancelled()) {
+        if (!vr.ok() && vr.error().code != ErrorCode::VerificationFailed && ctx.token.isCancelled()) {
             // Cancel while the finished image is verified (GitHub #97): it is
             // saved as with verification turned off, and not called verified.
             // Not when the app is closing: the .part goes and an image it was

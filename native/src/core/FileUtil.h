@@ -150,8 +150,9 @@ public:
     // this or of another copy of the app (one that shares the temporary
     // folder) works in it, so no sweep may take it.
     static bool isInUse(const QString& dir);
-    // True when the marker names a process that has ended: a crash or a power
-    // cut left the folder behind, and nobody needs it any more.
+    // True when the marker names a process of this account on this computer
+    // that has ended: a crash or a power cut left the folder behind, and nobody
+    // needs it any more.
     static bool isOrphaned(const QString& dir);
 
 private:

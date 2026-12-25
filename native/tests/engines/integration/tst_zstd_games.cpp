@@ -203,6 +203,33 @@ private slots:
         }
     }
 
+    // QFileInfo describes what a Windows shortcut points at: one to a folder
+    // was packed as a folder, one to nothing as an empty file.
+    void shortcutsArePackedAsTheFilesTheyAre()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("Windows shortcuts");
+#else
+        const QString top = m_root.filePath(QStringLiteral("shortcuts")), game = top + QStringLiteral("/PPSA04321-app");
+        QVERIFY(fwtest::writeTextFile(game + QStringLiteral("/eboot.bin"), "eboot"));
+        QVERIFY(fwtest::writeTextFile(top + QStringLiteral("/small.txt"), "x"));
+        QVERIFY(fwtest::writeTextFile(top + QStringLiteral("/large.txt"), QByteArray(50000, 'y')));
+        if (!QFile::link(top, game + QStringLiteral("/folder.lnk")) || !QFile::link(top + QStringLiteral("/gone"), game + QStringLiteral("/dead.lnk"))
+            || !QFile::link(top + QStringLiteral("/small.txt"), game + QStringLiteral("/small.lnk"))
+            || !QFile::link(top + QStringLiteral("/large.txt"), game + QStringLiteral("/large.lnk")))
+            QSKIP("Shortcuts cannot be created here.");
+        auto files = ampr::openFolderGame(game, {});
+        QVERIFY2(files.ok(), files.ok() ? "" : qPrintable(files.error().toLogString()));
+        const auto got = readAll(**files);
+        QCOMPARE(got.size(), 5);
+        for (const char* name : {"folder.lnk", "dead.lnk", "small.lnk", "large.lnk"}) {
+            const QByteArray raw = fileBytes(game + u'/' + QLatin1String(name));
+            QVERIFY(raw.size() > 100);
+            QVERIFY2(got.value(QLatin1String(name)) == raw, name);
+        }
+#endif
+    }
+
     // Verifying an image on its own unpacks the packs in it: to the image a
     // pack is a file like any other, so damage in one read back as "intact".
     void verifyFindsDamageInsideThePacks()

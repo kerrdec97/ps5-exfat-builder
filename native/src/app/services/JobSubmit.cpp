@@ -79,6 +79,28 @@ bool isSystemKind(const QString& kind)
     return kind.startsWith(QLatin1String("update."));
 }
 
+QString cancelText(const JobRecord& rec)
+{
+    // The job writes under a name of its own until everything is verified, and
+    // only reads the source: said for the kinds that do both.
+    static const QStringList buildKinds{QStringLiteral("image.exfat.build"), QStringLiteral("image.ffpkg.build"),
+                                        QStringLiteral("image.pfs.build"),   QStringLiteral("image.build.zstd"),
+                                        QStringLiteral("image.convert"),     QStringLiteral("image.smaller"),
+                                        QStringLiteral("fpkg.build")};
+    QString text = rec.progress.indeterminate
+                             ? FW_TR("%1. The job stops at its next safe point.").arg(rec.title)
+                             : FW_TR("%1 is %2 done. The job stops at its next safe point.").arg(rec.title, ui::thinPercent(rec.progress.overallFraction));
+    if (buildKinds.contains(rec.kind)) {
+        // Once the image is written and only its verification runs, a cancel
+        // keeps it (GitHub #97).
+        const ProgressSnapshot& p = rec.progress;
+        const bool verifying = p.phaseNames.value(p.phaseIndex) == u"Verifying";
+        text += u' ' + (verifying ? FW_TR("The image itself is finished: it is kept, marked as not verified.")
+                                  : FW_TR("The unfinished file is removed; the source is not touched."));
+    }
+    return text;
+}
+
 bool cancelWithConfirm(AppContext& ctx, QWidget* host, const QString& id)
 {
     auto rec = ctx.queue().record(id);
@@ -90,20 +112,9 @@ bool cancelWithConfirm(AppContext& ctx, QWidget* host, const QString& id)
     }
     if (rec->state != JobState::Running && rec->state != JobState::Paused)
         return false; // finished, or already cancelling
-    // The job writes under a name of its own until everything is verified, and
-    // only reads the source: said for the kinds that do both.
-    static const QStringList buildKinds{QStringLiteral("image.exfat.build"), QStringLiteral("image.ffpkg.build"),
-                                        QStringLiteral("image.pfs.build"),   QStringLiteral("image.build.zstd"),
-                                        QStringLiteral("image.convert"),     QStringLiteral("image.smaller"),
-                                        QStringLiteral("fpkg.build")};
-    QString text = rec->progress.indeterminate
-                             ? FW_TR("%1. The job stops at its next safe point.").arg(rec->title)
-                             : FW_TR("%1 is %2 done. The job stops at its next safe point.").arg(rec->title, ui::thinPercent(rec->progress.overallFraction));
-    if (buildKinds.contains(rec->kind))
-        text += u' ' + FW_TR("The unfinished file is removed; the source is not touched.");
     bool remove = false;
     const bool ok = ui::Sheet::confirm(host ? host->window() : nullptr, FW_TR("Cancel the running job?"),
-                                       text, // plain text: shown as it is
+                                       cancelText(*rec), // plain text: shown as it is
                                        FW_TR("Keep running"), FW_TR("Cancel job"), true, ui::Sheet::Icon::Warning,
                                        FW_TR("Also remove the job from the queue"), &remove);
     if (!ok)

@@ -7,6 +7,10 @@
 
 #include <QString>
 
+namespace fw::archive {
+class GameFeed;
+}
+
 namespace fw::general {
 
 // For build and verify jobs, right before they read `image` back: with the
@@ -14,5 +18,11 @@ namespace fw::general {
 // external drive, or on "always", the image is dropped from the system's file
 // cache first. True when it was.
 bool readBackFromDrive(const QString& image, JobContext& ctx);
+
+// The same for the image a conversion reads, before it reads it a second time
+// to compare the new image with it: what the system kept of the first time
+// would agree with itself. `feed` (optional) is what reads the image's files;
+// it closes the image first (the system keeps what somebody has open).
+bool readSourceFromDrive(const QString& image, const archive::GameFeed* feed, JobContext& ctx);
 
 } // namespace fw::general

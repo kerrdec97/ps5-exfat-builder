@@ -714,8 +714,7 @@ void QueuePage::applyDemoState(const QString& name)
         return;
     // Over it, the sheet Cancel shows for a running job (jobs::cancelWithConfirm), with its texts.
     auto* s = new Sheet(window(), FW_TR("Cancel the running job?"), Sheet::Icon::Warning);
-    s->addPlainText(FW_TR("%1 is %2 done. The job stops at its next safe point.").arg(rec.title, thinPercent(rec.progress.overallFraction))
-                    + u' ' + FW_TR("The unfinished file is removed; the source is not touched."));
+    s->addPlainText(jobs::cancelText(rec));
     s->addCheckbox(FW_TR("Also remove the job from the queue"));
     s->addButton(FW_TR("Keep running"), Sheet::Role::Safe);
     s->addButton(FW_TR("Cancel job"), Sheet::Role::Destructive);

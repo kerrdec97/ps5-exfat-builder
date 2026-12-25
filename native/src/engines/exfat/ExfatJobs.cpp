@@ -161,12 +161,13 @@ void applyVerification(JobOutcome& o, const VerifyReport& r)
 // Cancel while finished work is being verified (GitHub #97): the work is kept
 // exactly as with verification turned off, and the outcome says it was not
 // verified. Anything that went wrong while the token was cancelled is part of
-// that cancel, as the queue sees it. Not while the app is closing: the result
-// is then false, and the cancel stands.
+// that cancel, as the queue sees it, but damage that was found before the
+// cancel stays found. Not while the app is closing: the result is then false,
+// and the cancel stands.
 template <typename T>
 bool verificationCancelled(const Result<T>& r, const JobContext& ctx)
 {
-    return !r.ok() && ctx.token.keepFinishedWork();
+    return !r.ok() && r.error().code != ErrorCode::VerificationFailed && ctx.token.keepFinishedWork();
 }
 
 void markVerificationCancelled(JobOutcome& o, const QString& detail, const Log& log)
@@ -404,11 +405,15 @@ public:
             // is read back and compared with the digest taken while writing it.
             auto checked = [&]() -> Result<VerifyReport> {
                 if (game) {
+                    if (game->feed && x.fullVerify)
+                        general::readSourceFromDrive(m_source, game->feed.get(), ctx);
                     archive::SecondReading again(*game, digests, x.fullVerify, ctx.token, w.readAhead);
                     FW_TRY(again.readFirst(ctx.progress));
-                    FW_TRY_ASSIGN(VerifyReport rep, verifyImage(part.partPath(), expectedFromArchive(tree, digests),
-                                                                verifyOptions(x, ctx, 2, {part.partPath()}), ctx.token, ctx.progress));
-                    if (rep.passed())
+                    auto rep = verifyImage(part.partPath(), expectedFromArchive(tree, digests), verifyOptions(x, ctx, 2, {part.partPath()}),
+                                           ctx.token, ctx.progress);
+                    if (!rep.ok())
+                        FW_TRY(again.giveUp());
+                    else if (rep->passed())
                         FW_TRY(again.finish());
                     return rep;
                 }
@@ -588,7 +593,10 @@ private:
         o.warnings << tree.warnings;
         if (!tree.problems.isEmpty())
             return damaged(QStringLiteral("The image is damaged: %1.").arg(tree.problems.first()), tree.problems);
-        if (const QString lost = tree.lostFilesHint(); !lost.isEmpty())
+        const QString lost = tree.lostFilesHint();
+        if (!lost.isEmpty() && m_p.value(QStringLiteral("unwrapped")).toBool())
+            o.warnings << lost + u'.';
+        else if (!lost.isEmpty())
             return damaged(QStringLiteral("%1. Compare the image with the game's folder to see which.").arg(lost), {lost});
         if (!reader->volume().backupBootMatches)
             return damaged(QStringLiteral("The image is damaged: %1.").arg(reader->volume().backupProblem),

@@ -3,6 +3,7 @@
 #include "core/FileUtil.h"
 #include "engines/ampr/Module.h"
 #include "engines/exfat/Module.h"
+#include "engines/exfat/SourceScan.h"
 #include "engines/fpkg/BackportUpdate.h"
 #include "engines/fpkg/FpkgSettings.h"
 #include "engines/fpkg/Jobs.h"
@@ -118,14 +119,27 @@ private:
     ProgressReporter m_reporter;
 };
 
-// What the files of a folder add up to.
-Result<qint64> bytesBelow(const QString& folder, const CancellationToken& token)
+// What the files of a folder add up to, without those the build leaves out
+// (an older image of the game kept in its folder, say).
+Result<qint64> bytesBelow(const QString& folder, const exfat::ScanRules& leftOut, const CancellationToken& token)
 {
+    const exfat::ExcludeMatcher matcher(leftOut);
+    const QDir top(folder);
+    const auto excluded = [&](const QFileInfo& fi) {
+        if (matcher.isEmpty())
+            return false;
+        const QString rel = top.relativeFilePath(fi.filePath());
+        for (qsizetype at = rel.indexOf(u'/'); at > 0; at = rel.indexOf(u'/', at + 1))
+            if (const QString dir = rel.left(at); matcher.excludesDir(dir.section(u'/', -1), dir))
+                return true;
+        return matcher.excludesFile(fi.fileName(), rel, fi.isHidden());
+    };
     qint64 sum = 0, n = 0;
     QDirIterator it(folder, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         it.next();
-        sum += it.fileInfo().size();
+        if (!excluded(it.fileInfo()))
+            sum += it.fileInfo().size();
         if (++n % 100 == 0 && !token.checkpoint())
             return Error::cancelled();
     }
@@ -249,7 +263,13 @@ public:
         // refuse with less than the game's own size free. (How much zstd packs
         // or fewer languages save is only known on the way.)
         if (!removesLanguages() && format() != QLatin1String("zstdimage") && format() != QLatin1String("zstdfolder")) {
-            FW_TRY_ASSIGN(const qint64 gameBytes, bytesBelow(game(), ctx.token));
+            removeWhatACrashLeft(ctx);
+            exfat::ScanRules leftOut;
+            if (format() == u"exfat")
+                leftOut = {ctx.settings.stringList(exfat::keys::kExcludePatterns), ctx.settings.boolean(exfat::keys::kExcludeHidden)};
+            else if (isPfs(format()))
+                leftOut.excludePatterns = ctx.settings.stringList(pfs::keys::kExcludes);
+            FW_TRY_ASSIGN(const qint64 gameBytes, bytesBelow(game(), leftOut, ctx.token));
             FW_TRY(ensureFreeSpace(output(), gameBytes, margin));
         }
 
@@ -461,6 +481,21 @@ private:
     QString format() const { return m_p.value(QStringLiteral("format")).toString().toLower(); }
     int targetSdk() const { return m_p.value(QStringLiteral("targetSdk")).toInt(0); }
     bool isFpkg() const { return format() == u"fpkg"; }
+    // The unfinished image of a run that a crash or a power cut ended: the
+    // build takes a free name (uniquePath()) and would leave it there for good,
+    // as large as the game. Jobs with this output folder never run at once.
+    void removeWhatACrashLeft(JobContext& ctx) const
+    {
+        if (isFpkg())
+            return;
+        for (const int sdk : {targetSdk(), 0}) {
+            const QString image = QDir(output()).filePath(
+                oneShotOutputName(m_p.value(QStringLiteral("name")).toString(), game(), format(), sdk));
+            const QString part = PartFile::partPathFor(image);
+            if (!QFileInfo::exists(image) && QFileInfo(part).isFile() && QFile::remove(part))
+                ctx.log.info(QStringLiteral("Removed %1, which an earlier run that was cut off had left.").arg(native(part)));
+        }
+    }
     bool bothGroups() const { return isFpkg() && m_p.value(QStringLiteral("bothFpkgGroups")).toBool(); }
     bool keepZip() const { return m_p.value(QStringLiteral("keepBackportZip")).toBool(true); }
     bool removesLanguages() const { return m_p.contains(QStringLiteral("keepLanguages")); }

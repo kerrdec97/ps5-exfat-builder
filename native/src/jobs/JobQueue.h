@@ -148,6 +148,7 @@ signals:
 
 private:
     struct Entry;
+    std::vector<JobRecord> retryable() const;
     // saveQueue(), and a failure logged once per streak (persistenceFailed).
     void persist();
     void appendHistory(const JobRecord& rec);

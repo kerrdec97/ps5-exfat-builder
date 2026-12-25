@@ -76,6 +76,9 @@ public:
     // The file with this GameItem::source, from its start. Called from several
     // threads at once; the stream may not outlive the feed.
     virtual Result<std::unique_ptr<zip::EntryStream>> open(int source) const = 0;
+    // Closes the image until the next open(), so that the system can be asked
+    // to forget what it holds of it in memory. False: a stream is still open.
+    virtual bool letGo() const { return false; }
 };
 
 // An existing file named *.zip, *.7z or *.rar.

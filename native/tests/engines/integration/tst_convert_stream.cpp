@@ -14,6 +14,8 @@
 #include "engines/ampr/Module.h"
 #include "engines/exfat/Module.h"
 #include "engines/fpkg/Module.h"
+#include "core/DriveKind.h"
+#include "core/FileCache.h"
 #include "engines/general/Module.h"
 #include "engines/integration/ImageFeed.h"
 #include "engines/integration/ImageFiles.h"
@@ -133,6 +135,7 @@ class TstConvertStream : public QObject {
         Result<JobOutcome> result = Error(ErrorCode::Internal, QStringLiteral("not run"));
         QStringList inTemp; // what was seen in the job's temporary folder
         QStringList phases; // the last list of stages
+        QStringList steps;  // every stage or step that was shown
         QString error() const { return result.ok() ? result->summary : result.error().toLogString(); }
     };
     Ran run(const QString& kind, const QJsonObject& params)
@@ -150,6 +153,8 @@ class TstConvertStream : public QObject {
                 std::lock_guard lock(mutex);
                 look();
                 out.phases = s.phaseNames;
+                if (!out.steps.contains(s.phase))
+                    out.steps << s.phase;
             },
             0);
         JobContext ctx{QStringLiteral("direct"), {}, &reporter, Log(QStringLiteral("test")), m_store->snapshot(), temp.path()};
@@ -244,7 +249,36 @@ private slots:
                                                           : Status(Error(ErrorCode::CorruptData, item.path + QStringLiteral(" differs")));
             });
             QVERIFY2(read.ok(), read.ok() ? "" : qPrintable(image + u' ' + read.error().toLogString()));
+
+            // The image is let go (the system forgets a file nobody has open) and opened again.
+            const QString path = listed->items[size_t(files.front())].path;
+            {
+                auto open = listed->feed->open(listed->items[size_t(files.front())].source);
+                QVERIFY(open.ok());
+                QVERIFY(!listed->feed->letGo());
+            }
+            QVERIFY(listed->feed->letGo());
+            QVERIFY(dropFromFileCache(image));
+            auto after = archive::readGameFile(*listed, path, 1 << 30, {});
+            QVERIFY2(after.ok(), after.ok() ? "" : qPrintable(after.error().toLogString()));
+            QCOMPARE(*after, one->value(path).data);
         }
+    }
+
+    // On a hard disk the source is read again before the check of the new
+    // image, as a step that shows; an .ffpfs did it after, with a full bar.
+    void theSecondReadingShowsOnAHardDisk()
+    {
+        overrideDriveKindForTests(DriveKind::HardDisk);
+        for (const QString& f : {QStringLiteral("exfat"), QStringLiteral("ffpkg"), QStringLiteral("ffpfs")}) {
+            const QString from = m_images[f == u"exfat" ? QStringLiteral("ffpkg") : QStringLiteral("exfat")];
+            const Ran r = run(integration::kConvertJob, {{QStringLiteral("image"), from}, {QStringLiteral("format"), f},
+                                                         {QStringLiteral("output"), m_root.filePath(QStringLiteral("hdd.") + f)}});
+            QVERIFY2(r.result.ok(), qPrintable(r.error()));
+            QCOMPARE(r.result->verification, Verification::Passed);
+            QVERIFY2(r.steps.contains(QStringLiteral("Reading the source again")), qPrintable(f + u' ' + r.steps.join(u',')));
+        }
+        clearDriveKindOverride();
     }
 
     void nothingIsUnpackedToDisk_data()
@@ -380,6 +414,17 @@ private slots:
             QVERIFY(!s.ok());
             QCOMPARE(s.error().code, ErrorCode::VerificationFailed);
             QVERIFY2(s.error().message.contains(QStringLiteral("file2")), qPrintable(s.error().message));
+
+            // A cancel does not make it good.
+            if (threads > 1) {
+                const int before = feed->opened[2].load();
+                archive::SecondReading cancelled(game, written->digests, true, {}, threads);
+                QTRY_COMPARE(feed->opened[2].load(), before + 1);
+                QTest::qWait(300); // it has compared it by now
+                const Status found = cancelled.giveUp();
+                QVERIFY(!found.ok());
+                QCOMPARE(found.error().code, ErrorCode::VerificationFailed);
+            }
 
             // Given up before its end: no wait, no crash.
             archive::SecondReading dropped(game, written->digests, true, {}, threads);

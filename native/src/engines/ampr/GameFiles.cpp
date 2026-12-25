@@ -1,6 +1,7 @@
 #include "engines/ampr/GameFiles.h"
 
 #include "engines/ampr/Lz4Pack.h"
+#include "core/FileUtil.h"
 #include "core/FolderAccess.h"
 #include "core/ParallelWork.h"
 
@@ -92,6 +93,16 @@ private:
             if ((++n & 1023) == 0 && !token.checkpoint())
                 return Error::cancelled();
             const QString path = rel.isEmpty() ? fi.fileName() : rel + u'/' + fi.fileName();
+            // QFileInfo describes what a shortcut points at, read() reads the file itself.
+            if (fi.isShortcut()) {
+                FW_TRY_ASSIGN(const ShortcutFile own, shortcutFile(fi.absoluteFilePath()));
+                GameItem item;
+                item.path = path;
+                item.size = own.size;
+                item.mtime = own.modified.toSecsSinceEpoch();
+                m_items.push_back(item);
+                continue;
+            }
             if ((fi.isSymbolicLink() || fi.isJunction()) && !fi.exists()) {
                 m_warnings << QStringLiteral("Skipped %1: the link's target does not exist.").arg(path);
                 continue;

@@ -225,6 +225,25 @@ struct PfscByteSource::State {
         }
         if (mine)
             w->stage = Window::Stage::Decoding;
+        // Out of memory before decode(), which catches that itself: no other
+        // thread may wait for this window for ever.
+        struct GivenUp {
+            State& s;
+            std::unique_lock<std::mutex>& lock;
+            Window* w;
+            ~GivenUp()
+            {
+                if (!w)
+                    return;
+                if (!lock.owns_lock())
+                    lock.lock();
+                w->bad.clear();
+                for (int i = 0; i < s.blocks; ++i)
+                    w->bad.emplace_back(i, Error(ErrorCode::Internal, QStringLiteral("Not enough memory to read the image.")));
+                w->stage = Window::Stage::Ready;
+                s.ready.notify_all();
+            }
+        } givenUp{s, lock, mine ? w.get() : nullptr};
         if (w->unread) {
             w->unread = false;
             --s.ahead;
@@ -254,6 +273,7 @@ struct PfscByteSource::State {
         s.decode(*w, *scratch);
         lock.lock();
         w->stage = Window::Stage::Ready;
+        givenUp.w = nullptr;
         s.scratch.push_back(std::move(scratch));
         lock.unlock();
         s.ready.notify_all();

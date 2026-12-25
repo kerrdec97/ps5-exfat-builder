@@ -614,6 +614,32 @@ private slots:
         QDir(path(QStringLiteral("dumps-big"))).removeRecursively();
     }
 
+    // What the build leaves out needs no room, and what a run that was cut off
+    // left of its image goes first: the next build takes another name.
+    void theEarlyCheckCountsWhatIsNeeded()
+    {
+        const auto drive = diskSpace(m_root.path());
+        QVERIFY(drive.ok());
+        const QString game = freshDir(QStringLiteral("dumps-old/PPSA04323-app"));
+        QVERIFY(makeGame(game));
+        // An older image kept in the game's folder; exFAT images leave it out.
+        const qint64 onDisk = fwtest::makeSparseFile(QDir(game).filePath(QStringLiteral("old.exfat")), drive->available + (4LL << 30));
+        if (onDisk < 0 || onDisk > (64LL << 20))
+            QSKIP("no sparse files here");
+        const QString out = freshDir(QStringLiteral("out-old"));
+        QJsonObject p = params(QStringLiteral("exfat"), out);
+        p.insert(QStringLiteral("game"), game);
+        const QString image = QDir(out).filePath(integration::oneShotOutputName(p.value(QStringLiteral("name")).toString(), game, QStringLiteral("exfat"), 4));
+        QVERIFY(fwtest::writeTextFile(PartFile::partPathFor(image), "half an image"));
+        QVERIFY(fwtest::writeTextFile(QDir(out).filePath(QStringLiteral("mine.fw.part.txt")), "not the app's"));
+        const auto r = m_env->run(p, freshDir(QStringLiteral("temp-old")));
+        QVERIFY2(r.ok(), qPrintable(describe(r)));
+        const QStringList left = entriesOf(out);
+        QVERIFY2(left.contains(QFileInfo(image).fileName()) && left.contains(QStringLiteral("mine.fw.part.txt")), qPrintable(left.join(u',')));
+        QVERIFY2(!QFileInfo::exists(PartFile::partPathFor(image)), qPrintable(left.join(u',')));
+        QDir(path(QStringLiteral("dumps-old"))).removeRecursively();
+    }
+
     void anEngineThatChangesNothing()
     {
         m_standIn.noChange = true;

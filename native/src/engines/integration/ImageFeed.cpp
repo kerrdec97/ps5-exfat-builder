@@ -17,26 +17,37 @@ namespace {
 // every stream that is open has one of its own; closed ones leave theirs here.
 class TreeFeed final : public archive::GameFeed {
 public:
-    TreeFeed(std::unique_ptr<FileTree> tree, CancellationToken token) : m_first(tree.get()), m_token(std::move(token))
+    TreeFeed(std::unique_ptr<FileTree> tree, CancellationToken token, int threads)
+        : m_image(tree->rootPath()), m_items(tree->items()), m_token(std::move(token)), m_threads(threads)
     {
+        m_idle.push_back(tree.get());
         m_all.push_back(std::move(tree));
-        m_idle.push_back(m_first);
     }
 
     Result<std::unique_ptr<zip::EntryStream>> open(int source) const override
     {
-        if (source < 0 || size_t(source) >= m_first->items().size() || m_first->items()[size_t(source)].isDir)
+        if (source < 0 || size_t(source) >= m_items.size() || m_items[size_t(source)].isDir)
             return Error(ErrorCode::Internal, QStringLiteral("The list of files in %1 is inconsistent.").arg(name()));
         FileTree* reader = nullptr;
+        const FileTree* first = nullptr;
         {
             std::lock_guard lock(m_mutex);
+            if (m_all.empty()) { // after letGo(); other threads wait for it here
+                FW_TRY_ASSIGN(std::unique_ptr<FileTree> tree, openFileTree(m_image, m_token, m_threads));
+                const auto same = [](const TreeItem& a, const TreeItem& b) { return a.path == b.path && a.size == b.size && a.isDir == b.isDir; };
+                if (!std::equal(tree->items().begin(), tree->items().end(), m_items.begin(), m_items.end(), same))
+                    return Error(ErrorCode::CorruptData, QStringLiteral("%1 changed while it was read.").arg(name()));
+                m_idle.push_back(tree.get());
+                m_all.push_back(std::move(tree));
+            }
+            first = m_all.front().get();
             if (!m_idle.empty()) {
                 reader = m_idle.back();
                 m_idle.pop_back();
             }
         }
         if (!reader) {
-            FW_TRY_ASSIGN(std::unique_ptr<FileTree> more, m_first->another(m_token));
+            FW_TRY_ASSIGN(std::unique_ptr<FileTree> more, first->another(m_token));
             if (!more)
                 return Error(ErrorCode::Internal, QStringLiteral("%1 cannot be read by several threads.").arg(name()));
             std::lock_guard lock(m_mutex);
@@ -44,6 +55,16 @@ public:
             m_all.push_back(std::move(more));
         }
         return std::unique_ptr<zip::EntryStream>(new Stream(*this, reader, source));
+    }
+
+    bool letGo() const override
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_idle.size() != m_all.size())
+            return false;
+        m_idle.clear();
+        m_all.clear();
+        return true;
     }
 
 private:
@@ -76,10 +97,12 @@ private:
         qint64 m_pos = 0;
     };
 
-    QString name() const { return QFileInfo(m_first->rootPath()).fileName(); }
+    QString name() const { return QFileInfo(m_image).fileName(); }
 
-    FileTree* m_first;
+    const QString m_image;
+    const std::vector<TreeItem> m_items;
     const CancellationToken m_token;
+    const int m_threads;
     mutable std::mutex m_mutex;
     mutable std::vector<std::unique_ptr<FileTree>> m_all;
     mutable std::vector<FileTree*> m_idle;
@@ -134,7 +157,7 @@ Result<archive::GameListing> listImageFiles(const QString& image, const Cancella
     out.files = tree->fileCount();
     out.dirs = tree->dirCount();
     out.bytes = tree->totalBytes();
-    out.feed = std::make_shared<TreeFeed>(std::move(tree), token);
+    out.feed = std::make_shared<TreeFeed>(std::move(tree), token, threads);
     return out;
 }
 

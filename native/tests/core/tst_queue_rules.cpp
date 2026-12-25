@@ -45,6 +45,7 @@ public:
     QString title() const override { return m_p.value(QStringLiteral("title")).toString(QStringLiteral("Fake")); }
     QJsonObject parameters() const override { return m_p; }
     bool runsWhileHeld() const override { return m_p.value(QStringLiteral("system")).toBool(); }
+    bool persistent() const override { return !m_p.value(QStringLiteral("fleeting")).toBool(); }
     bool autoRetry() const override { return !m_p.value(QStringLiteral("once")).toBool(); }
     Result<JobOutcome> run(JobContext& ctx) override
     {
@@ -176,6 +177,32 @@ private slots:
         QCOMPARE(q.record(*c)->error->code, ErrorCode::InsufficientSpace);
     }
 
+    // It waits for the job that needs the room, not for whatever else runs:
+    // with other work always going, its turn would never come.
+    void aJobThatWaitsForRoomIsNotHeldUpByOthers()
+    {
+        overrideDriveKindForTests(DriveKind::SolidState);
+        auto s = store(3);
+        const QString dir = path(QStringLiteral("space2"));
+        QVERIFY(QDir().mkpath(dir));
+        const auto space = diskSpace(dir);
+        QVERIFY(space.ok());
+        const double need = double(space->available) * 0.6;
+        JobQueue q(*s, m_reg.jobs);
+        auto a = q.enqueue(kFake, params(QStringLiteral("Big one"), 60, {{QStringLiteral("need"), need}, {QStringLiteral("output"), dir + QStringLiteral("/a.exfat")}}));
+        QVERIFY(reaches(q, a, JobState::Running));
+        QTest::qWait(60);
+        auto other = q.enqueue(kFake, params(QStringLiteral("Elsewhere"), 1000));
+        auto b = q.enqueue(kFake, params(QStringLiteral("Big two"), 1, {{QStringLiteral("need"), need}, {QStringLiteral("output"), dir + QStringLiteral("/b.exfat")}}));
+        QVERIFY(QTest::qWaitFor([&] { return q.record(*b)->waitsFor == JobRecord::WaitsFor::Space; }, 5000));
+        QCOMPARE(q.record(*b)->waitsForTitle, QStringLiteral("Big one"));
+        QVERIFY(reaches(q, b, JobState::Succeeded));
+        QCOMPARE(stateOf(q, a), JobState::Succeeded);
+        QCOMPARE(stateOf(q, other), JobState::Running);
+        q.cancel(*other);
+        QVERIFY(reaches(q, other, JobState::Cancelled));
+    }
+
     void whatOtherJobsNeedShrinksAsTheyWrite()
     {
         double done = 0.0;
@@ -227,15 +254,71 @@ private slots:
         // A job that touches no drive at all is not held up.
         auto c = q.enqueue(kFake, params(QStringLiteral("C"), 1));
         if (together) {
-            QCOMPARE(stateOf(q, b), JobState::Running);
+            QTRY_COMPARE(stateOf(q, b), JobState::Running); // the drive is asked on another thread
         } else {
+            QTRY_COMPARE(q.record(*b)->waitsFor, JobRecord::WaitsFor::SameDrive);
             QCOMPARE(stateOf(q, b), JobState::Queued);
-            QCOMPARE(q.record(*b)->waitsFor, JobRecord::WaitsFor::SameDrive);
             QCOMPARE(q.record(*b)->waitsForTitle, QStringLiteral("A"));
-            QCOMPARE(stateOf(q, c), JobState::Running);
+            QVERIFY(stateOf(q, c) != JobState::Queued);
+            QCOMPARE(stateOf(q, a), JobState::Running);
         }
         QVERIFY(reaches(q, b, JobState::Succeeded) && reaches(q, c, JobState::Succeeded) && reaches(q, a, JobState::Succeeded));
         QCOMPARE(q.record(*b)->waitsFor, JobRecord::WaitsFor::Nothing);
+    }
+
+    // Paused to let another job go first: it leaves the disk alone.
+    void aPausedJobDoesNotKeepItsHardDisk()
+    {
+        if (physicalDriveId(m_root.path()).isEmpty())
+            QSKIP("This system does not name the drive of the temporary folder.");
+        overrideDriveKindForTests(DriveKind::HardDisk);
+        auto s = store(2);
+        JobQueue q(*s, m_reg.jobs);
+        auto a = q.enqueue(kFake, params(QStringLiteral("A"), 100, {{QStringLiteral("output"), path(QStringLiteral("hdd/pa.exfat"))}}));
+        auto b = q.enqueue(kFake, params(QStringLiteral("B"), 1, {{QStringLiteral("output"), path(QStringLiteral("hdd2/pb.exfat"))}}));
+        QTRY_COMPARE(q.record(*b)->waitsFor, JobRecord::WaitsFor::SameDrive);
+        q.pauseJob(*a);
+        QVERIFY(reaches(q, b, JobState::Succeeded));
+        QCOMPARE(stateOf(q, a), JobState::Paused);
+        q.resumeJob(*a);
+        QVERIFY(reaches(q, a, JobState::Succeeded));
+    }
+
+    // An update check that failed is on no list: "Retry all" neither counts nor runs it.
+    void retryAllLeavesTheAppsOwnJobsAlone()
+    {
+        auto s = store();
+        JobQueue q(*s, m_reg.jobs);
+        auto own = q.enqueue(kFake, params(QStringLiteral("Check for updates"), 1,
+                                           {{QStringLiteral("fail"), true}, {QStringLiteral("system"), true}, {QStringLiteral("fleeting"), true},
+                                            {QStringLiteral("once"), true}}));
+        auto report = q.enqueue(kFake, params(QStringLiteral("Create a problem report"), 1,
+                                              {{QStringLiteral("fail"), true}, {QStringLiteral("system"), true}, {QStringLiteral("once"), true}}));
+        QVERIFY(reaches(q, own, JobState::Failed) && reaches(q, report, JobState::Failed));
+        QCOMPARE(q.retryableCount(), 1);
+        QCOMPARE(q.retryFailed().size(), 1);
+        QVERIFY(!q.record(*own)->retried);
+    }
+
+    // Cancel, change an option, build again: the first job is on its way out.
+    void aCancelledJobGivesUpItsOutput()
+    {
+        overrideDriveKindForTests(DriveKind::SolidState);
+        auto s = store();
+        JobQueue q(*s, m_reg.jobs);
+        const QString out = path(QStringLiteral("again/game.exfat"));
+        auto first = q.enqueue(kFake, params(QStringLiteral("First"), 5, {{QStringLiteral("stepMs"), 200}, {QStringLiteral("output"), out}}));
+        QVERIFY(reaches(q, first, JobState::Running));
+        const auto again = params(QStringLiteral("Second"), 1, {{QStringLiteral("output"), out}});
+        auto refused = q.enqueue(kFake, again);
+        QVERIFY(!refused.ok());
+        QCOMPARE(refused.error().code, ErrorCode::AlreadyExists);
+        q.cancel(*first);
+        QCOMPARE(stateOf(q, first), JobState::Cancelling);
+        auto second = q.enqueue(kFake, again);
+        QVERIFY2(second.ok(), second.ok() ? "" : qPrintable(second.error().message));
+        QVERIFY(reaches(q, second, JobState::Succeeded));
+        QCOMPARE(stateOf(q, first), JobState::Cancelled);
     }
 
     void aJobThatWaitsForTheSameFolderSaysSo()
@@ -516,9 +599,18 @@ private slots:
             const QString own = QStringLiteral("owner %1 ").arg(QCoreApplication::applicationPid());
             QVERIFY(marker.contains(own));
             // The same process id, started at another time: that process is gone.
+            const QString line = marker.mid(marker.indexOf(own), marker.indexOf(u'\n', marker.indexOf(own)) - marker.indexOf(own));
+            const QString place = line.section(u' ', 3);
+            QVERIFY(!place.isEmpty());
             QString gone = marker;
-            gone.replace(gone.indexOf(own), gone.indexOf(u'\n', gone.indexOf(own)) - gone.indexOf(own), own + QStringLiteral("1"));
+            gone.replace(line, own + QStringLiteral("1 ") + place);
             QVERIFY(fwtest::writeTextFile(crashed + u'/' + TempDir::ownerMarkerName(), gone.toUtf8()));
+            // A process of another account or computer (a shared folder) cannot be looked for from here.
+            const QString elsewhere = custom + QStringLiteral("/fw-job-J101112-004-20261225101112-abcdef");
+            QString foreign = marker;
+            foreign.replace(line, own + QStringLiteral("1 0123456789abcdef"));
+            QVERIFY(fwtest::writeTextFile(elsewhere + u'/' + TempDir::ownerMarkerName(), foreign.toUtf8()));
+            QVERIFY(!TempDir::isOrphaned(elsewhere));
             QString none = marker;
             none.remove(none.indexOf(own), none.indexOf(u'\n', none.indexOf(own)) - none.indexOf(own) + 1);
             QVERIFY(fwtest::writeTextFile(unknown + u'/' + TempDir::ownerMarkerName(), none.toUtf8()));
@@ -526,6 +618,7 @@ private slots:
             QCOMPARE(Paths::sweepStaleTempIn(custom, 24), 1);
             QVERIFY(!QFileInfo::exists(crashed));
             QVERIFY(QFileInfo(unknown).isDir()); // nobody can tell whose it is: the day counts
+            QVERIFY(QFileInfo(elsewhere).isDir());
             QVERIFY(QFileInfo(running.path()).isDir());
         }
     }

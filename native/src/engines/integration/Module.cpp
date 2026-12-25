@@ -515,8 +515,10 @@ private:
         JobOutcome checked;
         if (verify) {
             ChildStage checking(ctx.progress, 1);
-            auto result = runChild(ctx, engineOf(target()) + QStringLiteral(".verify"), {{QStringLiteral("image"), part.partPath()}},
-                                   &checking);
+            // "unwrapped": the image comes out as it was put in, and what is
+            // odd about it but loses nothing that it lists is only mentioned.
+            auto result = runChild(ctx, engineOf(target()) + QStringLiteral(".verify"),
+                                   {{QStringLiteral("image"), part.partPath()}, {QStringLiteral("unwrapped"), true}}, &checking);
             if (!result.ok() && ctx.token.keepFinishedWork()) {
                 // Cancel while the finished image is checked (GitHub #97): it
                 // is saved as with verification turned off, and not called

@@ -364,7 +364,12 @@ SecondReading::SecondReading(const GameListing& game, std::vector<quint64> diges
     try {
         d->worker = std::thread([impl = d.get(), load = currentWorkLoad()] {
             WorkLoadScope scope(load);
-            impl->result = impl->read(nullptr);
+            try { // no exception may leave the thread
+                impl->result = impl->read(nullptr);
+            } catch (const std::exception& e) {
+                impl->result = Error(ErrorCode::Internal, QStringLiteral("Not enough memory to read the source again. Close other programs, then try again."),
+                                     QString::fromLocal8Bit(e.what()));
+            }
         });
     } catch (const std::system_error&) {
         // readFirst() reads it.
@@ -395,6 +400,18 @@ Status SecondReading::finish()
         return d->read(nullptr);
     d->worker.join();
     return std::move(d->result);
+}
+
+Status SecondReading::giveUp()
+{
+    d->stop = true;
+    if (!d->worker.joinable())
+        return success();
+    d->wanted = false;
+    d->worker.join();
+    if (!d->result.ok() && d->result.error().code == ErrorCode::VerificationFailed)
+        return std::move(d->result);
+    return success();
 }
 
 Result<StreamStats> streamGameInto(const GameListing& game, const std::vector<Placement>& placements, const QString& image,

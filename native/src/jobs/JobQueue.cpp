@@ -36,8 +36,9 @@ struct JobQueue::Entry {
     std::unique_ptr<SpaceShare> space; // while it runs; goes before the reporter it asks
     QStringList busy;                  // busyPaths() taken when the job starts
     QString outputFile;                // Job::outputFile()
-    std::optional<QStringList> drives; // the hard disks it works on, once asked for
-    bool waitsForSpace = false;        // starts again when another job has ended
+    std::optional<QStringList> drives; // the hard disks it works on, once known
+    bool drivesAsked = false;          // a thread of the pool finds that out
+    std::optional<QString> spaceTakenBy; // starts again when that job (its title; "" any) has ended
     bool startDespiteHold = false;     // startNow(): may start while the queue is held
     bool persistent = true;            // Job::persistent(): saved in queue.json
     bool autoRetry = true;             // Job::autoRetry()
@@ -47,13 +48,15 @@ namespace {
 QJsonObject variantMapToJson(const QVariantMap& m) { return QJsonObject::fromVariantMap(m); }
 
 // The drives behind `paths` on which two jobs at a time are slower than one
-// after the other: hard disks, and drives that do not say what they are (most
-// USB enclosures). An SSD serves any number, a network folder is not known.
+// after the other: hard disks, and external drives that do not say what they
+// are (most USB enclosures). An SSD serves any number, a network folder is not
+// known. A drive that sleeps or is gone can take seconds to answer.
 QStringList slowDrives(const QStringList& paths)
 {
     QStringList out;
     for (const QString& p : paths) {
-        if (driveKind(p) == DriveKind::SolidState)
+        const DriveKind kind = driveKind(p);
+        if (kind == DriveKind::SolidState || (kind == DriveKind::Unknown && !isExternalDrive(p)))
             continue;
         const QString id = physicalDriveId(p);
         if (!id.isEmpty() && !out.contains(id))
@@ -234,7 +237,9 @@ Result<QString> JobQueue::enqueue(std::unique_ptr<Job> job)
     if (!e->outputFile.isEmpty()) {
         std::lock_guard lock(m_mutex);
         for (const auto& other : m_entries)
-            if (!isTerminal(other->rec.state) && !other->outputFile.isEmpty() && isSameOrInside(e->outputFile, other->outputFile))
+            // One that is being cancelled ends without this file: the new job waits for it.
+            if (!isTerminal(other->rec.state) && other->rec.state != JobState::Cancelling && !other->outputFile.isEmpty()
+                && isSameOrInside(e->outputFile, other->outputFile))
                 return Error(ErrorCode::AlreadyExists,
                              QStringLiteral("\"%1\" in the queue already saves to %2. Choose another name, or remove that job first.")
                                  .arg(other->rec.title, QDir::toNativeSeparators(e->outputFile)));
@@ -308,6 +313,7 @@ void JobQueue::pauseJob(const QString& id)
         e->reporter->setPaused(true); // the clocks and the rate stand still too
     e->cancel.pause();
     emit jobChanged(id);
+    schedule(); // its hard disk is free for another job
 }
 
 void JobQueue::resumeJob(const QString& id)
@@ -444,9 +450,7 @@ Result<QString> JobQueue::retry(const QString& id)
 QStringList JobQueue::retryFailed(QStringList* refused)
 {
     QStringList added;
-    for (const JobRecord& r : records()) {
-        if (r.retried || (r.state != JobState::Failed && r.state != JobState::Interrupted))
-            continue;
+    for (const JobRecord& r : retryable()) {
         auto again = retry(r.id);
         if (again.ok())
             added << *again;
@@ -456,12 +460,19 @@ QStringList JobQueue::retryFailed(QStringList* refused)
     return added;
 }
 
-int JobQueue::retryableCount() const
+int JobQueue::retryableCount() const { return int(retryable().size()); }
+
+std::vector<JobRecord> JobQueue::retryable() const
 {
+    std::vector<JobRecord> out;
     std::lock_guard lock(m_mutex);
-    return int(std::count_if(m_entries.begin(), m_entries.end(), [](const auto& e) {
-        return !e->rec.retried && (e->rec.state == JobState::Failed || e->rec.state == JobState::Interrupted);
-    }));
+    for (const auto& e : m_entries)
+        // Not what the app does by itself (an update check): the user did not
+        // ask for it, and no list shows it.
+        if (!e->rec.retried && (e->rec.state == JobState::Failed || e->rec.state == JobState::Interrupted)
+            && !(e->rec.runsWhileHeld && !e->persistent))
+            out.push_back(e->rec);
+    return out;
 }
 
 bool JobQueue::remove(const QString& id)
@@ -645,18 +656,16 @@ void JobQueue::schedule()
     const bool onePerDrive = maxConcurrent > 1 && settings.string(QStringLiteral("performance.jobsPerDrive")) != u"any";
     std::vector<std::shared_ptr<Entry>> toStart;
     QStringList changed; // rows that wait for something else now
-    if (onePerDrive) {
-        // Asked outside the lock (a drive can take a moment to answer), once per job.
-        std::vector<std::shared_ptr<Entry>> ask;
-        {
-            std::lock_guard lock(m_mutex);
-            for (const auto& e : m_entries)
-                if (!e->drives && (e->rec.isActive() || (e->rec.state == JobState::Queued && e->job)))
-                    ask.push_back(e);
+    std::vector<std::pair<std::shared_ptr<Entry>, QStringList>> ask; // whose drives must be known first, and their paths
+    const auto drivesKnown = [&ask](const std::shared_ptr<Entry>& e, const QStringList& paths) {
+        if (!e->drives && paths.isEmpty())
+            e->drives.emplace(); // touches no drive
+        if (!e->drives && !e->drivesAsked) {
+            e->drivesAsked = true;
+            ask.emplace_back(e, paths);
         }
-        for (const auto& e : ask) // entries change on this thread only
-            e->drives = slowDrives(e->rec.isActive() ? e->busy : e->job->busyPaths());
-    }
+        return e->drives.has_value();
+    };
     {
         std::lock_guard lock(m_mutex);
         int running = 0; // system jobs (a report, an update check) take no place from the user's jobs
@@ -689,6 +698,7 @@ void JobQueue::schedule()
             const QStringList paths = e->job->busyPaths();
             const Entry* blocker = nullptr;
             auto why = JobRecord::WaitsFor::Nothing;
+            bool unknownDrive = false;
             for (const auto& other : active) {
                 if (busyPathsOverlap(paths, other->busy)) {
                     blocker = other.get();
@@ -697,14 +707,21 @@ void JobQueue::schedule()
                 }
                 if (blocker)
                     continue;
-                if (e->waitsForSpace) {
+                if (e->spaceTakenBy && (e->spaceTakenBy->isEmpty() || *e->spaceTakenBy == other->rec.title)) {
                     blocker = other.get();
                     why = JobRecord::WaitsFor::Space;
-                } else if (onePerDrive && !system && !other->rec.runsWhileHeld && e->drives && other->drives
-                           && std::any_of(e->drives->begin(), e->drives->end(),
-                                          [&](const QString& d) { return other->drives->contains(d); })) {
-                    blocker = other.get();
-                    why = JobRecord::WaitsFor::SameDrive;
+                } else if (onePerDrive && !system && !other->rec.runsWhileHeld && other->rec.state != JobState::Paused) {
+                    // (A paused job leaves the disk alone.)
+                    const bool own = drivesKnown(e, paths), theirs = drivesKnown(other, other->busy);
+                    if (own && e->drives->isEmpty()) {
+                        // On an SSD, or it touches no drive at all.
+                    } else if (!own || !theirs) {
+                        unknownDrive = true;
+                    } else if (std::any_of(e->drives->begin(), e->drives->end(),
+                                           [&](const QString& d) { return other->drives->contains(d); })) {
+                        blocker = other.get();
+                        why = JobRecord::WaitsFor::SameDrive;
+                    }
                 }
             }
             if (blocker) {
@@ -712,7 +729,9 @@ void JobQueue::schedule()
                 continue;
             }
             waits(JobRecord::WaitsFor::Nothing);
-            e->waitsForSpace = false;
+            if (unknownDrive)
+                continue; // the answer comes back here
+            e->spaceTakenBy.reset();
             e->busy = paths;
             e->rec.state = JobState::Running;
             e->rec.started = QDateTime::currentDateTime();
@@ -722,6 +741,19 @@ void JobQueue::schedule()
             running += system ? 0 : 1;
         }
     }
+    // Not on this thread, which draws the window: a drive that sleeps or a
+    // network drive whose computer is off keeps the caller waiting.
+    for (auto& [entry, paths] : ask)
+        m_pool.start([self = QPointer<JobQueue>(this), weak = std::weak_ptr<Entry>(entry), paths = std::move(paths)] {
+            QStringList drives = slowDrives(paths);
+            if (self)
+                QMetaObject::invokeMethod(self.data(), [self, weak, drives = std::move(drives)] {
+                    if (const auto e = weak.lock())
+                        e->drives = drives;
+                    if (self)
+                        self->schedule();
+                }, Qt::QueuedConnection);
+        });
     for (const auto& e : toStart)
         startEntry(e);
     // Written down before anything can go wrong: after a crash or a power cut
@@ -937,7 +969,7 @@ void JobQueue::onWorkerFinished(const QString& id, Result<JobOutcome> result)
             && putBack(e, QStringLiteral("Waiting"), {})) {
             Log(QStringLiteral("queue"), id)
                 .info(QStringLiteral("Waits until \"%1\" has ended: %2").arg(besideTitle, result.error().message));
-            e->waitsForSpace = true;
+            e->spaceTakenBy = besideTitle;
             emit jobChanged(id);
             persist();
             schedule();

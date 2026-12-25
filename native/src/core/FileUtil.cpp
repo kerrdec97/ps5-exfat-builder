@@ -21,6 +21,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QSysInfo>
 
 #ifdef Q_OS_WIN
 #include <io.h>
@@ -567,13 +568,25 @@ qint64 ownStartTime()
 #endif
 }
 
-// The marker's text: the magic line, the owner while a job works in the
-// folder ("owner <process id> <start time>"), and a line for whoever finds it.
+// Which computer (or system on it, as WSL is one) and account this process
+// runs on, as a short hash: process ids say nothing beyond that.
+QByteArray ownPlace()
+{
+    static const QByteArray place = [] {
+        const QByteArray user = qEnvironmentVariable("USERNAME", qEnvironmentVariable("USER")).toUtf8();
+        return QCryptographicHash::hash(QSysInfo::machineUniqueId() + '\n' + QSysInfo::kernelType().toUtf8() + '\n' + user,
+                                        QCryptographicHash::Sha256).left(8).toHex();
+    }();
+    return place;
+}
+
+// The marker's text: the magic line, the owner while a job works in the folder
+// ("owner <process id> <start time> <place>"), and a line for whoever finds it.
 QByteArray ownerMarkerText(bool inUse)
 {
     QByteArray text = kOwnerMarkerMagic;
     if (inUse)
-        text += "owner " + QByteArray::number(QCoreApplication::applicationPid()) + ' ' + QByteArray::number(ownStartTime()) + '\n';
+        text += "owner " + QByteArray::number(QCoreApplication::applicationPid()) + ' ' + QByteArray::number(ownStartTime()) + ' ' + ownPlace() + '\n';
     text += "Temporary folder of exFAT Image Builder. It is removed when its job ends.\n";
     return text;
 }
@@ -662,8 +675,9 @@ bool TempDir::isOwnedFolder(const QString& dir)
 
 namespace {
 // Whether the process the marker in `dir` names still runs; nothing when it
-// names none (a kept folder, or one of 5.0.2 and earlier).
-std::optional<bool> ownerRuns(const QString& dir)
+// names none (a kept folder, or one of 5.0.2 and earlier). `sure`: the marker
+// is of this account on this computer, so a "no" is one.
+std::optional<bool> ownerRuns(const QString& dir, bool* sure = nullptr)
 {
     QFile marker(QDir(dir).filePath(TempDir::ownerMarkerName()));
     if (!marker.open(QIODevice::ReadOnly))
@@ -675,6 +689,8 @@ std::optional<bool> ownerRuns(const QString& dir)
     for (const QByteArray& line : head.split('\n'))
         if (line.startsWith("owner ")) {
             const QList<QByteArray> owner = line.mid(6).simplified().split(' ');
+            if (sure)
+                *sure = owner.value(2) == ownPlace();
             return processStillRuns(owner.value(0).toLongLong(), owner.value(1).toLongLong());
         }
     return std::nullopt;
@@ -683,7 +699,13 @@ std::optional<bool> ownerRuns(const QString& dir)
 
 bool TempDir::isInUse(const QString& dir) { return ownerRuns(dir).value_or(false); }
 
-bool TempDir::isOrphaned(const QString& dir) { return !ownerRuns(dir).value_or(true); }
+bool TempDir::isOrphaned(const QString& dir)
+{
+    // A folder on a network drive, or one two accounts share, can hold the job
+    // of a process this one cannot see: then only its age tells.
+    bool sure = false;
+    return !ownerRuns(dir, &sure).value_or(true) && sure;
+}
 
 TempDir::~TempDir()
 {

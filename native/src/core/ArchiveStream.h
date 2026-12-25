@@ -117,6 +117,9 @@ public:
     Status readFirst(ProgressReporter* progress);
     // Waits for the end; the same failure.
     Status finish();
+    // Gives up what is left. VerificationFailed when a file had already not
+    // read the same twice: a cancel does not make that image good.
+    Status giveUp();
 
 private:
     struct Impl;

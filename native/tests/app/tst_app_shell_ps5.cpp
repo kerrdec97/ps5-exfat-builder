@@ -1472,6 +1472,50 @@ private slots:
         (void)m_ctx->settings().setValue(ps5::keys::kAutoloaderFolder, QString());
     }
 
+    // What a cancel leaves is said as it is: a finished image that is being verified stays.
+    void theCancelQuestionKnowsWhatStays()
+    {
+        JobRecord rec;
+        rec.kind = QStringLiteral("image.exfat.build");
+        rec.title = QStringLiteral("Game");
+        rec.state = JobState::Running;
+        rec.progress.phaseNames = {QStringLiteral("Scanning"), QStringLiteral("Writing image"), QStringLiteral("Verifying")};
+        rec.progress.phaseIndex = 1;
+        QVERIFY2(jobs::cancelText(rec).contains(QStringLiteral("unfinished file is removed")), qPrintable(jobs::cancelText(rec)));
+        rec.progress.phaseIndex = 2;
+        QVERIFY2(!jobs::cancelText(rec).contains(QStringLiteral("is removed")) && jobs::cancelText(rec).contains(QStringLiteral("it is kept")),
+                 qPrintable(jobs::cancelText(rec)));
+        rec.kind = QStringLiteral("image.exfat.verify"); // makes no file
+        QVERIFY(!jobs::cancelText(rec).contains(QStringLiteral("it is kept")));
+    }
+
+    // Enter on the question about waiting jobs keeps the app open: closing would lose them.
+    void enterDoesNotCloseOverWaitingJobs()
+    {
+        MainWindow window(*m_ctx);
+        window.resize(1300, 900);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const bool restore = m_ctx->settings().value(general::keys::kRestoreQueue).toBool();
+        QVERIFY(m_ctx->settings().setValue(general::keys::kRestoreQueue, false).ok());
+        m_ctx->queue().holdQueue(true);
+        const QString src = fresh(QStringLiteral("waiting-game"));
+        QVERIFY(writeBytes(src + QStringLiteral("/eboot.bin"), "x"));
+        auto id = m_ctx->queue().enqueue(QStringLiteral("image.exfat.build"), {{QStringLiteral("source"), src}, {QStringLiteral("output"), src + QStringLiteral("-image.exfat")}});
+        QVERIFY2(id.ok(), id.ok() ? "" : qPrintable(id.error().message));
+        QString asked;
+        onSheet(&window, [&](ui::Sheet* s) {
+            asked = labelsOf(s);
+            QTest::keyClick(s, Qt::Key_Return);
+        });
+        const bool closed = window.close();
+        QVERIFY(m_ctx->queue().remove(*id));
+        m_ctx->queue().holdQueue(false);
+        (void)m_ctx->settings().setValue(general::keys::kRestoreQueue, restore);
+        QVERIFY2(asked.contains(QStringLiteral("Close with jobs waiting?")), qPrintable(asked));
+        QVERIFY(!closed);
+    }
+
     // Audit A2: closing while a PS5 tool writes asks first. "Keep the app
     // open" keeps it; "Close when it is done" waits for the work, which ends
     // on its own (its result is delivered), then the window closes.

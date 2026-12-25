@@ -415,16 +415,23 @@ public:
         auto checked = [&]() -> Result<VerifyResult> {
             if (!game)
                 return verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer);
-            archive::SecondReading again(*game, digests, compare && depth == CompareDepth::Full, ctx.token, opt.readAhead);
+            const bool full = compare && depth == CompareDepth::Full;
+            if (game->feed && full)
+                general::readSourceFromDrive(src, game->feed.get(), ctx);
+            archive::SecondReading again(*game, digests, full, ctx.token, opt.readAhead);
             if (fromImage())
                 ctx.progress->beginPhase(2, 0);
             FW_TRY(again.readFirst(ctx.progress));
-            FW_TRY_ASSIGN(VerifyResult r, verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer));
-            if (r.verification != Verification::Failed)
+            auto r = verifyImage(part.partPath(), tree, compare, depth, ctx, 2, 2, &structurePassed, &writer);
+            if (!r.ok())
+                FW_TRY(again.giveUp());
+            else if (r->verification != Verification::Failed)
                 FW_TRY(again.finish());
             return r;
         }();
-        const bool cancelled = !checked.ok() && ctx.token.isCancelled() && !ctx.token.isShutdown();
+        // (Damage that was found before the cancel stays found.)
+        const bool cancelled = !checked.ok() && checked.error().code != ErrorCode::VerificationFailed && ctx.token.isCancelled()
+                               && !ctx.token.isShutdown();
         if (cancelled)
             checked = afterCancelledVerification(part.partPath(), nullptr, structurePassed, ctx, 2, &writer);
         FW_TRY_ASSIGN(VerifyResult v, std::move(checked));

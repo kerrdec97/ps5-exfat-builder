@@ -110,6 +110,7 @@ class QWidget;
 
 namespace fw {
 class AppContext;
+struct JobRecord;
 }
 
 namespace fw::jobs {
@@ -234,6 +235,10 @@ Result<QString> submitRuntimeChange(AppContext& ctx, const QString& target, bool
 
 // Kinds the Queue page hides (system jobs: update checks).
 bool isSystemKind(const QString& kind);
+
+// What "Cancel the running job?" says about this job: how far it is, and what
+// a cancel leaves behind.
+QString cancelText(const fw::JobRecord& rec);
 
 // Asks "Cancel the running job?" (with "Also remove it from the queue") in a
 // sheet over `host`'s window, then cancels. Returns true when it was cancelled.

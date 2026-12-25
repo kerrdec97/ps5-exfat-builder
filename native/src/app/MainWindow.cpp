@@ -1247,7 +1247,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         }
     } else if (m_ctx.settings().value(general::keys::kConfirmOnClose).toBool()) {
         if (const QString waiting = waitingWorkLostByClosing(); !waiting.isEmpty()
-            && !Sheet::confirm(this, FW_TR("Close with jobs waiting?"), waiting, FW_TR("Keep open"), FW_TR("Close anyway"), false, Sheet::Icon::Warning)) {
+            && !Sheet::confirm(this, FW_TR("Close with jobs waiting?"), waiting, FW_TR("Keep open"), FW_TR("Close anyway"), true, Sheet::Icon::Warning)) {
             event->ignore();
             return;
         }

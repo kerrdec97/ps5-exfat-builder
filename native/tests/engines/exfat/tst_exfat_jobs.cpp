@@ -973,6 +973,11 @@ private slots:
         QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : err(r.error())));
         QCOMPARE(r->verification, Verification::Failed);
         QVERIFY2(r->verificationDetail.contains(QStringLiteral("belong to no file")), qPrintable(r->verificationDetail));
+        // In a container it comes out as it was put in: said, not refused.
+        r = m_env.run(kJobVerify, {{QStringLiteral("image"), all}, {QStringLiteral("unwrapped"), true}});
+        QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : err(r.error())));
+        QCOMPARE(r->verification, Verification::Passed);
+        QVERIFY2(r->warnings.join(u' ').contains(QStringLiteral("belong to no file")), qPrintable(r->warnings.join(u' ')));
 
         // Only its beginning: whole entries follow the end of the list. Such an
         // image is not extracted either: files would be missing.
