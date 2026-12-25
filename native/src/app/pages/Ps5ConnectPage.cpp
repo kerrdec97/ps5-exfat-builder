@@ -479,6 +479,10 @@ Ps5ConnectPage::Ps5ConnectPage(AppContext& ctx, JobQueueModel& queueModel, Paylo
 
 Ps5ConnectPage::~Ps5ConnectPage()
 {
+    // A page that is a window of its own hides while it is destroyed, and the
+    // field that had the focus then says "editing finished" to what is left of it.
+    m_host->disconnect(this);
+    m_ftpPort->disconnect(this);
     services::clearLiveKlogSource(this);
     if (m_klogClient)
         m_klogClient->stop();

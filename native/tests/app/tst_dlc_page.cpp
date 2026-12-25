@@ -317,11 +317,16 @@ private slots:
         QVERIFY(m_ctx->settings().setValue(dlc::keys::kFpkgCliPath, without).ok());
         m_page->clearList();
         m_page->addInputs({m_ini});
-        QTRY_VERIFY_WITH_TIMEOUT(!bar->isHidden(), 15000);
-        QStringList texts;
-        for (auto* l : bar->findChildren<QLabel*>())
-            texts << l->text();
-        QVERIFY2(texts.join(u'|').contains(QDir::toNativeSeparators(without)), qPrintable(texts.join(u'|')));
+        const auto said = [&] {
+            QStringList texts;
+            for (auto* l : bar->findChildren<QLabel*>())
+                texts << l->text();
+            return texts.join(u'|');
+        };
+        // (The bar may still show the answer to the setting before this one.)
+        (void)QTest::qWaitFor([&] { return !bar->isHidden() && said().contains(QDir::toNativeSeparators(without)); }, 15000);
+        QVERIFY(!bar->isHidden());
+        QVERIFY2(said().contains(QDir::toNativeSeparators(without)), qPrintable(said()));
         QString asked;
         const auto c = connect(m_page, &pages::Page::navigateRequested, this, [&](const pages::NavRequest& r) { asked = r.page; });
         QVERIFY(!bar->findChildren<ui::Link*>().isEmpty());

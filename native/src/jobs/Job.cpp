@@ -77,9 +77,8 @@ constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
 
 bool busyPathsOverlap(const QStringList& a, const QStringList& b)
 {
-    const Qt::CaseSensitivity cs = kPathCase;
-    const auto inside = [cs](const QString& x, const QString& dir) {
-        return x.size() > dir.size() && x.startsWith(dir, cs)
+    const auto inside = [](const QString& x, const QString& dir) {
+        return x.size() > dir.size() && x.startsWith(dir, kPathCase)
             && (dir.endsWith(u'/') || x.at(dir.size()) == u'/');
     };
     for (const QString& x : a)

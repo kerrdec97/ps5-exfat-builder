@@ -1168,6 +1168,13 @@ private slots:
     // without memory behind it, and the zero fill then ran for minutes.
     void workerThreadsReportAllocationFailureAsAnError()
     {
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+        QSKIP("The address checker ends the program on a request of this size");
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+        QSKIP("The address checker ends the program on a request of this size");
+#endif
+#endif
         constexpr qint64 kUnallocatable = qint64(1) << 62;
         const QString src = makeGame(QStringLiteral("oom"), 5);
         const QString img = path(QStringLiteral("oom.exfat"));
