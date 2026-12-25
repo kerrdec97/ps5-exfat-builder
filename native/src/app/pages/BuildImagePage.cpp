@@ -2298,6 +2298,7 @@ void BuildImagePage::checkSpace()
     if (m_needSize) {
         const qint64 need = neededBytes();
         m_needSize->setText(need > 0 ? formatBytes(need) : QStringLiteral("\u2014"));
+        m_needSize->parentWidget()->setVisible(need > 0);
     }
     m_spaceBar->hide();
     m_spaceOk = true;

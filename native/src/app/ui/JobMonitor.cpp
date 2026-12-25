@@ -718,7 +718,10 @@ void JobMonitor::build()
     // ---- actions
     l->addWidget(hairline(this));
     auto* foot = new QWidget(this);
-    auto* fl = hbox(foot, space::sm);
+    auto* footRow = hbox(foot, space::sm);
+    // The buttons wrap onto a second line where they do not fit beside each other.
+    auto* actions = new QWidget(foot);
+    auto* fl = new FlowLayout(actions, space::sm, space::sm);
     m_pause = button(FW_TR("Pause"), ButtonVariant::Secondary, QStringLiteral("pause"), foot);
     m_cancel = button(FW_TR("Cancel"), ButtonVariant::Secondary, QStringLiteral("close"), foot);
     m_folder = button(FW_TR("Show in folder"), ButtonVariant::Primary, QStringLiteral("folder_open"), foot);
@@ -737,11 +740,12 @@ void JobMonitor::build()
     fl->addWidget(m_retry);
     fl->addWidget(m_newJob);
     fl->addWidget(m_openQueue);
-    fl->addStretch(1);
+    m_openQueue->setMinimumHeight(m_folder->sizeHint().height()); // on the buttons' middle
+    footRow->addWidget(actions, 1);
     m_note = label({}, TextStyle::Caption, color::fg_4, foot);
     m_note->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    fl->addWidget(m_note);
-    fl->addWidget(m_remove);
+    footRow->addWidget(m_note);
+    footRow->addWidget(m_remove);
     l->addWidget(foot);
 
     connect(m_pause, &QPushButton::clicked, this, [this] {
@@ -1188,7 +1192,9 @@ void JobMonitor::apply(const JobRecord& r)
     // Metrics
     if (started || isActive) {
         m_mElapsed->setValue(clockText(elapsedMsOf(r)));
-        m_mElapsed->setHint(finished ? FW_TR("total") : FW_TR("since %1").arg(r.started.toString(QStringLiteral("HH:mm"))));
+        const QString from = r.started.toString(QStringLiteral("HH:mm"));
+        m_mElapsed->setHint(finished && r.finished.isValid() ? FW_TR("%1 to %2").arg(from, r.finished.toString(QStringLiteral("HH:mm")))
+                                                             : FW_TR("since %1").arg(from));
     } else {
         m_mElapsed->setValue({});
         m_mElapsed->setHint(r.state == JobState::Queued ? FW_TR("not started") : QString());
@@ -1285,15 +1291,11 @@ void JobMonitor::apply(const JobRecord& r)
     }
     updateActions(r);
 
-    QStringList note;
+    QStringList note; // when it started and finished is in the Elapsed tile
     if (r.state == JobState::Queued)
         note << FW_TR("Added %1").arg(r.added.toString(QStringLiteral("HH:mm")));
-    else if (started)
-        note << FW_TR("Started %1").arg(r.started.toString(QStringLiteral("HH:mm")));
     if (r.attempt > 1)
         note << FW_TR("Attempt %1").arg(r.attempt);
-    if (r.finished.isValid())
-        note << FW_TR("Finished %1").arg(r.finished.toString(QStringLiteral("HH:mm")));
     if (!started && finished && r.state != JobState::Interrupted)
         note << FW_TR("Not started");
     m_note->setText(note.join(QStringLiteral(" · ")));
