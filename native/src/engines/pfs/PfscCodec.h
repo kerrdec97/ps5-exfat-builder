@@ -7,7 +7,10 @@
 // default strategy, Z_FINISH in one call) exactly like Python's
 // zlib.compress(block, level) in Lazy_MkPFS compression.py, so the output does
 // not depend on the number of threads or on which thread handled a block.
+// BlockDeflater writes the same bytes as zlib in less time.
 // GPL-3.0-or-later (port of Lazy_MkPFS).
+
+#include "engines/pfs/BlockDeflate.h"
 
 #include <QByteArray>
 #include <QString>
@@ -32,7 +35,7 @@ public:
         int nblocks = 0;
         QByteArray out;      // compressed blocks, block i at i * bound()
         std::vector<int> outLen;
-        QString error;       // non-empty if zlib failed
+        QString error;       // non-empty if a block could not be compressed
         bool done = false;   // guarded by the pool mutex
 
         const char* block(int i) const { return raw.constData() + qint64(i) * 0x10000; }
@@ -46,8 +49,8 @@ public:
 
     int threads() const { return m_threads; }
     int level() const { return m_level; }
-    int bound() const { return m_bound; }
-    const char* compressed(const Task& t, int i) const { return t.out.constData() + qint64(i) * m_bound; }
+    static constexpr int bound() { return BlockDeflater::kOutputRoom; }
+    const char* compressed(const Task& t, int i) const { return t.out.constData() + qint64(i) * bound(); }
 
     // Allocates a task able to hold `nblocks` blocks.
     std::shared_ptr<Task> makeTask(int nblocks) const;
@@ -55,15 +58,15 @@ public:
     void wait(const std::shared_ptr<Task>& task);
 
 private:
-    struct Deflater;
+    struct Spares;
     void workerMain();
-    void run(Task& task, Deflater& d);
+    void run(Task& task, BlockDeflater& d) const;
 
     int m_threads = 1;
     int m_level = 6;
-    int m_bound = 0;
+    std::shared_ptr<Spares> m_spares;
     std::vector<std::thread> m_workers;
-    std::unique_ptr<Deflater> m_inline;
+    std::unique_ptr<BlockDeflater> m_inline;
     std::mutex m_mutex;
     std::condition_variable m_work;
     std::condition_variable m_doneCv;

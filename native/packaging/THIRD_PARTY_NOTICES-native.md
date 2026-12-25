@@ -8,7 +8,7 @@ texts are in LICENSES/.
 | Component | Use | Licence |
 |---|---|---|
 | Qt 6 (Core, Gui, Widgets, Svg, Network, Concurrent, Sql) | Application framework, dynamically linked | LGPL-3.0 (https://www.qt.io/licensing). Qt source: https://download.qt.io/official_releases/qt/. The Qt files carry third-party code of their own (below) |
-| zlib | Compression | zlib licence |
+| zlib (Jean-loup Gailly and Mark Adler) | Compression; `engines/pfs/BlockDeflate.cpp`, which compresses the blocks of FFPFSC images, is an altered version of its deflate code | zlib licence |
 | Lazy_MkPFS / PSBrew MkPFS | The PFS/FFPFSC engine is a C++ port of this code | GPL-3.0 |
 | UFS2Tool (SvenGDK) | The UFS2/FFPKG engine follows its image layout | BSD-2-Clause (LICENSES/UFS2Tool-BSD-2-Clause.txt) |
 | make_fself (john-tornblom, modified by Nazky) | The fake-SELF reader used by the Backport tab's game list (`engines/backport/SelfFormat.h`, `SelfReader.*`) is a port | GPL-3.0 |

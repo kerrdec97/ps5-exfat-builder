@@ -9,34 +9,23 @@
 #include <zlib.h>
 
 #include <cstring>
+#include <new>
 #include <system_error>
 
 namespace fw::pfs {
 
-struct CompressPool::Deflater {
-    z_stream zs{};
-    bool ok = false;
-    explicit Deflater(int level)
-    {
-        std::memset(&zs, 0, sizeof(zs));
-        // Same defaults as Python's zlib.compress: wbits 15, memLevel 8, default strategy.
-        ok = deflateInit2(&zs, level, Z_DEFLATED, MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK;
-    }
-    ~Deflater()
-    {
-        if (ok)
-            deflateEnd(&zs);
-    }
+// Finished tasks, to be filled again: a buffer fresh from the system costs a
+// page fault every 4 KiB. Shared with the tasks, which may outlive the pool.
+struct CompressPool::Spares {
+    std::mutex mutex;
+    std::vector<std::unique_ptr<Task>> tasks;
 };
 
-CompressPool::CompressPool(int threads, int level) : m_threads(std::max(1, threads)), m_level(level)
+CompressPool::CompressPool(int threads, int level)
+    : m_threads(std::max(1, threads)), m_level(level), m_spares(std::make_shared<Spares>())
 {
-    {
-        Deflater probe(level);
-        m_bound = probe.ok ? int(deflateBound(&probe.zs, uLong(kPfscBlock))) : int(compressBound(uLong(kPfscBlock)));
-    }
     if (m_threads <= 1) {
-        m_inline = std::make_unique<Deflater>(level);
+        m_inline = std::make_unique<BlockDeflater>(level);
         return;
     }
     m_workers.reserve(size_t(m_threads));
@@ -53,7 +42,7 @@ CompressPool::CompressPool(int threads, int level) : m_threads(std::max(1, threa
     m_threads = int(m_workers.size());
     if (m_workers.empty()) {
         m_threads = 1;
-        m_inline = std::make_unique<Deflater>(level);
+        m_inline = std::make_unique<BlockDeflater>(level);
     }
 }
 
@@ -72,38 +61,48 @@ CompressPool::~CompressPool()
 
 std::shared_ptr<CompressPool::Task> CompressPool::makeTask(int nblocks) const
 {
-    auto t = std::make_shared<Task>();
-    t->nblocks = nblocks;
-    t->raw = QByteArray(qsizetype(nblocks) * kPfscBlock, Qt::Uninitialized); // the caller fills it and zero-pads the tail
-    t->out.resize(qsizetype(nblocks) * m_bound);
+    std::unique_ptr<Task> t;
+    {
+        std::lock_guard<std::mutex> lock(m_spares->mutex);
+        if (!m_spares->tasks.empty()) {
+            t = std::move(m_spares->tasks.back());
+            m_spares->tasks.pop_back();
+        }
+    }
+    if (!t)
+        t = std::make_unique<Task>();
+    // The caller fills `raw` and zero-pads its tail.
+    if (t->nblocks != nblocks) {
+        t->raw = QByteArray(qsizetype(nblocks) * kPfscBlock, Qt::Uninitialized);
+        t->out = QByteArray(qsizetype(nblocks) * bound(), Qt::Uninitialized);
+        t->nblocks = nblocks;
+    }
     t->outLen.assign(size_t(nblocks), 0);
-    return t;
+    t->rawBytes = 0;
+    t->error.clear();
+    t->done = false;
+    return std::shared_ptr<Task>(t.release(), [spares = m_spares](Task* finished) {
+        std::unique_ptr<Task> own(finished);
+        std::lock_guard<std::mutex> lock(spares->mutex);
+        if (spares->tasks.size() < 4)
+            spares->tasks.push_back(std::move(own));
+    });
 }
 
-void CompressPool::run(Task& task, Deflater& d)
+void CompressPool::run(Task& task, BlockDeflater& d) const
 {
-    if (!d.ok) {
-        task.error = QStringLiteral("zlib could not be initialised");
-        return;
-    }
-    for (int i = 0; i < task.nblocks; ++i) {
-        deflateReset(&d.zs);
-        d.zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(task.block(i)));
-        d.zs.avail_in = uInt(kPfscBlock);
-        d.zs.next_out = reinterpret_cast<Bytef*>(task.out.data() + qint64(i) * m_bound);
-        d.zs.avail_out = uInt(m_bound);
-        const int rc = deflate(&d.zs, Z_FINISH);
-        if (rc != Z_STREAM_END) {
-            task.error = QStringLiteral("zlib deflate failed (%1)").arg(rc);
-            return;
-        }
-        task.outLen[size_t(i)] = m_bound - int(d.zs.avail_out);
-    }
+    for (int i = 0; i < task.nblocks; ++i)
+        task.outLen[size_t(i)] = d.compress(task.block(i), task.out.data() + qint64(i) * bound());
 }
 
 void CompressPool::workerMain()
 {
-    Deflater d(m_level);
+    std::unique_ptr<BlockDeflater> d;
+    try {
+        d = std::make_unique<BlockDeflater>(m_level);
+    } catch (const std::bad_alloc&) {
+        // Its tasks fail below: an exception must not leave the thread.
+    }
     for (;;) {
         std::shared_ptr<Task> task;
         {
@@ -114,7 +113,10 @@ void CompressPool::workerMain()
             task = std::move(m_queue.front());
             m_queue.pop_front();
         }
-        run(*task, d);
+        if (d)
+            run(*task, *d);
+        else
+            task->error = QStringLiteral("not enough memory for the compressor");
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             task->done = true;
