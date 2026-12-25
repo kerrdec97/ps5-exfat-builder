@@ -335,7 +335,7 @@ private slots:
              {fpkg::keys::kPlayGoChunkCount, fpkg::keys::kPostVerify, fpkg::keys::kCompressionLevel, fpkg::keys::kClearVersionFileUri,
               fpkg::keys::kPlayGoFallback, fpkg::keys::kComputeSha256, kVerify, kSpeed},
              {kMode, kUpload, fpkg::keys::kPubToolsPath, ampr::keys::kZstdPack},
-             {kSpeed, fpkg::keys::kPlayGoChunkCount, fpkg::keys::kPostVerify}},
+             {kSpeed, fpkg::keys::kPostVerify}},
             // Packed folder: the zstd settings (the switch itself is implied and hidden), speed,
             // threads and temporary files; no image verification, no PS5 upload.
             {pages::kFormatZstdFolder, QStringLiteral("ampr."), ampr::kPackJob, {},
@@ -353,7 +353,7 @@ private slots:
              {ampr::keys::kZstdPack, exfat::keys::kAmprIndex, exfat::keys::kDeleteSourceAfterVerify, exfat::keys::kEditStrategy,
               exfat::keys::kSectorSize,
               fpkg::keys::kPubToolsPath, pfs::keys::kCompressionLevel},
-             {kSpeed, ampr::keys::kZstdLevel, ampr::keys::kPackStrategy, exfat::keys::kClusterSize}},
+             {kSpeed, ampr::keys::kZstdLevel, ampr::keys::kPackStrategy}},
         };
         m_page->advancedSection()->setExpanded(true);
         for (const Case& c : cases) {

@@ -31,6 +31,9 @@
 
 namespace fw::pages {
 
+class GameRootsBox;
+class SpaceNote;
+
 class OneShotPage : public JobFormPage {
     Q_OBJECT
 public:
@@ -63,6 +66,8 @@ public:
     QJsonObject jobParameters() const;
     QString explanation() const;
     QString spaceNote() const;
+    SpaceNote* freeSpaceNote() const { return m_free; } // "412 GB free on D:. About 52 GB is needed."
+    GameRootsBox* gameRoots() const { return m_roots; } // the games below a folder that holds several
     bool languagesOn() const;
     QString betaNote() const;
     // The language codes the scan found (ticked or not), once it has answered.
@@ -105,6 +110,7 @@ private:
     ui::ElideLabel* m_stripMeta = nullptr;
     ui::ElideLabel* m_stripPath = nullptr;
     ui::MessageRow* m_gameMsg = nullptr;
+    GameRootsBox* m_roots = nullptr;
     QComboBox* m_firmware = nullptr;
     QLabel* m_firmwareCaption = nullptr;
     ui::MessageRow* m_firmwareMsg = nullptr;
@@ -117,6 +123,7 @@ private:
     ui::Link* m_toolsLink = nullptr;
     ui::PathField* m_output = nullptr;
     QLabel* m_nameLine = nullptr;
+    SpaceNote* m_free = nullptr;
     ui::MessageRow* m_spaceMsg = nullptr;
     ui::Switch* m_proFix = nullptr;
     ui::Switch* m_proConsole = nullptr;

@@ -23,6 +23,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QLabel>
 #include <QPushButton>
 #include <QThread>
 #include <QTimer>
@@ -301,6 +302,35 @@ private slots:
     // A package read while fpkg-cli cannot be used: the page's line says why
     // in the interface language, as the DLC engine row does; the log keeps the
     // English text.
+    // The missing engine is said above the list, with the way to its setting,
+    // and not only after a click on the start button.
+    void aMissingEngineIsSaidBeforeTheClick()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto* bar = m_page->findChild<ui::InfoBar*>(QStringLiteral("dlc-engine-missing"));
+        QVERIFY(bar);
+        const QString old = m_ctx->settings().value(dlc::keys::kFpkgCliPath).toString();
+        const auto back = qScopeGuard([&] { (void)m_ctx->settings().setValue(dlc::keys::kFpkgCliPath, old); });
+        const QString without = dir.filePath(QStringLiteral("without"));
+        QVERIFY(QDir().mkpath(without));
+        QVERIFY(m_ctx->settings().setValue(dlc::keys::kFpkgCliPath, without).ok());
+        m_page->clearList();
+        m_page->addInputs({m_ini});
+        QTRY_VERIFY_WITH_TIMEOUT(!bar->isHidden(), 15000);
+        QStringList texts;
+        for (auto* l : bar->findChildren<QLabel*>())
+            texts << l->text();
+        QVERIFY2(texts.join(u'|').contains(QDir::toNativeSeparators(without)), qPrintable(texts.join(u'|')));
+        QString asked;
+        const auto c = connect(m_page, &pages::Page::navigateRequested, this, [&](const pages::NavRequest& r) { asked = r.page; });
+        QVERIFY(!bar->findChildren<ui::Link*>().isEmpty());
+        emit bar->findChildren<ui::Link*>().first()->activated();
+        disconnect(c);
+        QCOMPARE(asked, QStringLiteral("settings"));
+        m_page->clearList();
+    }
+
     void packageWithoutTheEngineSaysWhyInTheInterfaceLanguage()
     {
         QTemporaryDir dir;

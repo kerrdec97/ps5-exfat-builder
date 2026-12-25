@@ -89,6 +89,7 @@ private:
     void buildListCard();
     void buildSaveCard();
     void buildOptionsCard();
+    void openEngineSettings();
     void addRow(Row row);
     void refreshRow(int row);
     void syncFromTable(int row, int column);
@@ -121,6 +122,7 @@ private:
     QLineEdit* m_passcode = nullptr;
     ui::Badge* m_engineBadge = nullptr;
     QLabel* m_engineDetail = nullptr;
+    ui::InfoBar* m_engineBar = nullptr; // above the list while there is no engine
     QPlainTextEdit* m_log = nullptr;
     std::vector<Row> m_rows;
     bool m_syncing = false;

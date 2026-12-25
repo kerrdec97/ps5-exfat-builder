@@ -358,7 +358,8 @@ QString SettingRow::displayValue(const SettingDef& def, const QVariant& value)
 QString SettingRow::conciseHelp(const QString& text)
 {
     const QString t = text.simplified();
-    constexpr int kLong = 140; // a first sentence up to this is shown whole
+    constexpr int kLong = 280; // a first sentence up to this is shown whole: about three lines of a row
+    constexpr int kShortest = 46; // a cut leaves at least this much
     auto endsWithSpace = [](QChar c) {
         return c == u'.' || c == u'!' || c == u'?' || c == QChar(0x0964) || c == QChar(0x0965) || c == QChar(0x061F)
             || c == QChar(0x06D4) || c == QChar(0x0589);
@@ -386,8 +387,7 @@ QString SettingRow::conciseHelp(const QString& text)
         return first;
     // A long first sentence: up to the last clause break before the limit
     // ("; ", ": ", ", " and their CJK and Arabic forms), outside brackets, so
-    // the row ends on a whole clause; else the whole sentence, which wraps,
-    // unless it is very long. Never in the middle of a word.
+    // the row ends on a whole clause, else after a whole word.
     auto isClauseBreak = [](QChar c) {
         return c == u';' || c == u':' || c == u',' || c == QChar(0x3001) || c == QChar(0xFF0C) || c == QChar(0xFF1B)
             || c == QChar(0xFF1A) || c == QChar(0x060C) || c == QChar(0x061B);
@@ -396,12 +396,12 @@ QString SettingRow::conciseHelp(const QString& text)
     for (int i = 0; i < std::min<int>(int(first.size()), kLong); ++i) {
         const QChar c = first.at(i);
         if (c == u'(' || c == u'[' || c == QChar(0xFF08)) {
-            if (depth == 0 && i >= kLong / 3)
+            if (depth == 0 && i >= kShortest)
                 space = i; // before the bracket, not inside it
             ++depth;
         } else if ((c == u')' || c == u']' || c == QChar(0xFF09)) && depth > 0) {
             --depth;
-        } else if (depth == 0 && i >= kLong / 3) {
+        } else if (depth == 0 && i >= kShortest) {
             if (isClauseBreak(c))
                 cut = i;
             else if (c == u' ')
@@ -410,8 +410,6 @@ QString SettingRow::conciseHelp(const QString& text)
     }
     if (cut > 0)
         return first.left(cut).trimmed() + QChar(0x2026);
-    if (first.size() <= 2 * kLong)
-        return first;
     return first.left(space > 0 ? space : kLong).trimmed() + QChar(0x2026);
 }
 
@@ -497,7 +495,7 @@ void SettingRow::updateHelp()
     m_useDefault->setVisible(m_overridden);
     const bool disabled = !m_disabledReason.isEmpty();
     setTextColor(m_label, disabled ? color::fg_5 : color::fg_1);
-    setTextColor(m_help, disabled ? color::fg_5 : color::fg_3);
+    setTextColor(m_help, disabled ? color::fg_4 : color::fg_3); // why it is unavailable is there to be read
 }
 
 void SettingRow::setMessage(const QString& text, Tone tone)

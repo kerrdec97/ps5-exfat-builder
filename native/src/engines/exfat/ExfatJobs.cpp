@@ -607,8 +607,13 @@ private:
         o.verificationDetail = full ? QStringLiteral("Structure intact; %1 (%2) read back without errors.")
                                           .arg(counted(files, "file", "files"), formatBytes(bytes))
                                     : QStringLiteral("Structure intact; %1.").arg(counted(files, "file", "files"));
-        o.summary = QStringLiteral("The image is intact.");
+        // exFAT keeps no checksum of a file's contents: only a fingerprint
+        // made when the image was built proves those.
+        o.summary = full ? QStringLiteral("The image's structure is intact and every file can be read.")
+                         : QStringLiteral("The image's structure is intact.");
         FW_TRY(general::checkFingerprint(m_image, ctx, o));
+        if (o.details.value(QStringLiteral("fingerprint")).toString() == QLatin1String("match"))
+            o.summary = QStringLiteral("The image is intact: it is the file its fingerprint was made of.");
         return o;
     }
 

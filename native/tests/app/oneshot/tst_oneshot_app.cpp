@@ -26,7 +26,9 @@
 #include "app/backport/EngineLock.h"
 #include "app/pages/BackportPage.h"
 #include "app/pages/FormatHelperSheet.h"
+#include "app/pages/GameRoots.h"
 #include "app/pages/OneShotPage.h"
+#include "app/pages/SpaceNote.h"
 #include "app/ui/Sheet.h"
 #include "app/ui/Theme.h"
 #include "app/ui/Widgets.h"
@@ -48,12 +50,15 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSortFilterProxyModel>
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+
+#include <atomic>
 
 using namespace fw;
 
@@ -262,6 +267,8 @@ private slots:
         qputenv("FW_FAKE_ENGINE_DIR", QDir::toNativeSeparators(m_engineDir).toUtf8());
         qputenv("FW_BACKPORT_ENGINE", QDir::toNativeSeparators(QStringLiteral(FW_FAKE_BACKPORT_ENGINE)).toUtf8());
         bp::setLockPollMsForTests(50);
+        // A PS5 Backport GUI at work on this PC (the owner's, another test's) does not stop these jobs.
+        bp::setForeignEngineCheckForTests([] { return false; });
         // The FPKG engine's work folders and ASCII links: folders of this test.
         qunsetenv("SCE_PROSPERO_PUBTOOLS");
         const QString sysTemp = path(QStringLiteral("sys-temp")), programData = path(QStringLiteral("program-data"));
@@ -437,7 +444,7 @@ private slots:
         // The standalone program shares the engine's work folders.
         bp::setForeignEngineCheckForTests([] { return true; });
         auto foreign = runDirect(bp::kExportJob, {{QStringLiteral("game"), m_game}, {QStringLiteral("targetSdk"), 4}, {QStringLiteral("output"), out}});
-        bp::setForeignEngineCheckForTests({});
+        bp::setForeignEngineCheckForTests([] { return false; });
         QVERIFY(!foreign.ok());
         QVERIFY(foreign.error().message.contains(QStringLiteral("PS5 Backport GUI is running")));
         QCOMPARE(starts().size(), before);
@@ -785,6 +792,66 @@ private slots:
         QVERIFY2(m_ctx->queue().record(rec.id)->state == JobState::Succeeded, qPrintable(describe(rec.id)));
         QVERIFY(QFileInfo(QDir(out).filePath(shown.value(QStringLiteral("name")).toString() + QStringLiteral(" (backport 4.xx).exfat"))).isFile());
         checkGame();
+    }
+
+    // The page says what is free and what the result needs, and refuses at
+    // once what cannot fit; room made since is noticed without a new form.
+    void aFullDriveIsRefusedOnThePage()
+    {
+        m_window->navigate(QStringLiteral("oneshot"));
+        auto* p = page();
+        p->showForm();
+        p->setTargetSdk(4);
+        p->setFormat(QStringLiteral("exfat"));
+        p->setGameFolder(m_game);
+        QTRY_VERIFY_WITH_TIMEOUT(p->hasGame(), 15000);
+        std::atomic<qint64> free{1000};
+        pages::setDriveSpaceHookForTests([&](const QString&) { return pages::DriveSpace{true, free.load(), QStringLiteral("X:")}; });
+        const auto unhook = qScopeGuard([] { pages::setDriveSpaceHookForTests({}); });
+        p->setOutputFolder(freshDir(QStringLiteral("full-out")));
+        QTRY_VERIFY_WITH_TIMEOUT(!p->freeSpaceNote()->problem().isEmpty(), 5000);
+        QVERIFY2(p->freeSpaceNote()->text().startsWith(QStringLiteral("Not enough space on X:. About ")), qPrintable(p->freeSpaceNote()->text()));
+        const auto jobs = [&] { return int(m_ctx->queue().records().size()); };
+        const int before = jobs();
+        p->primaryButton()->click();
+        QCOMPARE(jobs(), before);
+        // Compressed as packs it may still fit: said, not refused.
+        p->setFormat(QStringLiteral("zstdimage"));
+        QTRY_VERIFY_WITH_TIMEOUT(p->freeSpaceNote()->text().contains(QStringLiteral("Up to ")), 5000);
+        QVERIFY(p->freeSpaceNote()->problem().isEmpty());
+        p->setFormat(QStringLiteral("exfat"));
+        QTRY_VERIFY_WITH_TIMEOUT(!p->freeSpaceNote()->problem().isEmpty(), 5000);
+        // Room was made: the button asks the drive again before it refuses.
+        free = 500LL << 30;
+        p->primaryButton()->click();
+        QCOMPARE(jobs(), before + 1);
+        const QString id = m_ctx->queue().records().back().id;
+        QVERIFY(waitFinished(id));
+        QVERIFY2(m_ctx->queue().record(id)->state == JobState::Succeeded, qPrintable(describe(id)));
+        p->showForm();
+        QVERIFY2(p->freeSpaceNote()->text().startsWith(QStringLiteral("500.0 GB free on X:. About ")), qPrintable(p->freeSpaceNote()->text()));
+        checkGame();
+    }
+
+    // A folder with several games lists them, as Build image does.
+    void aFolderWithSeveralGamesOffersThem()
+    {
+        const QString shelf = freshDir(QStringLiteral("shelf"));
+        QVERIFY(makeDump(shelf + QStringLiteral("/PPSA05551-app"), QStringLiteral("PPSA05551"), 9));
+        QVERIFY(makeDump(shelf + QStringLiteral("/PPSA05552-app"), QStringLiteral("PPSA05552"), 9));
+        m_window->navigate(QStringLiteral("oneshot"));
+        auto* p = page();
+        p->showForm();
+        p->setGameFolder(shelf);
+        QTRY_VERIFY_WITH_TIMEOUT(p->gameRoots()->isVisibleTo(p), 15000);
+        QVERIFY(!p->hasGame());
+        const auto rows = p->gameRoots()->findChildren<QAbstractButton*>(Qt::FindDirectChildrenOnly);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.at(1)->accessibleName(), QStringLiteral("Use PPSA05552-app"));
+        rows.at(1)->click();
+        QTRY_VERIFY_WITH_TIMEOUT(p->hasGame(), 15000);
+        QCOMPARE(p->game().titleId, QStringLiteral("PPSA05552"));
+        QVERIFY(!p->gameRoots()->isVisibleTo(p));
     }
 
     void pageDemoStates()

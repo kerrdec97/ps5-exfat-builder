@@ -1475,8 +1475,13 @@ private slots:
         QCOMPARE(SettingRow::conciseHelp(QStringLiteral("一文目。二文目。")), QStringLiteral("一文目。"));
         const QString clause = QStringLiteral("Seconds between a failure and the automatic retry of the job that failed, for example to let a "
                                               "drive or a network share come back after it went away for a while. More.");
-        const QString clauseHelp = SettingRow::conciseHelp(clause);
-        QCOMPARE(clauseHelp, QStringLiteral("Seconds between a failure and the automatic retry of the job that failed…"));
+        // Three lines of a row hold it: half a sentence would leave its point out.
+        QCOMPARE(SettingRow::conciseHelp(clause), clause.chopped(6));
+        const QString longClause = QStringLiteral("Seconds between a failure and the automatic retry of the job that failed, ")
+                                   + QStringLiteral("for example to let a drive or a network share come back after it went away for a while and then ").repeated(3)
+                                   + QStringLiteral("again.");
+        QVERIFY(longClause.size() > 280);
+        QCOMPARE(SettingRow::conciseHelp(longClause), QStringLiteral("Seconds between a failure and the automatic retry of the job that failed…"));
         // No clause break before the limit: the whole sentence, which wraps.
         const QString plain = QStringLiteral("A file is stored compressed only if the whole file shrinks by at least this much and the folder "
                                              "image is built with the compressed form of every file that shrinks");
@@ -1486,11 +1491,13 @@ private slots:
         const QString bracket = QStringLiteral("Folders whose name matches are left out of every image you build from now on (one level too, so a "
                                                "pattern for a folder also leaves out what is in it, and its files) and the rest goes in.");
         QCOMPARE(SettingRow::conciseHelp(bracket + QStringLiteral(" More.")), bracket);
-        // A very long one is cut before the bracket, not inside it.
+        // A very long one without a clause break is cut after a whole word.
         const QString huge = bracket.chopped(1) + QStringLiteral(" and then the description goes on for a long time without any stop at all "
                                                                  "so that it is much longer than two lines of a settings row could ever hold");
         QVERIFY(huge.size() > 280);
-        QCOMPARE(SettingRow::conciseHelp(huge), QStringLiteral("Folders whose name matches are left out of every image you build from now on…"));
+        const QString cut = SettingRow::conciseHelp(huge);
+        QVERIFY2(cut.endsWith(u'…') && cut.size() <= 281 && cut.count(u'(') == cut.count(u')'), qPrintable(cut));
+        QVERIFY2(huge.startsWith(cut.chopped(1)) && huge.at(cut.size() - 1) == u' ', qPrintable(cut));
     }
 
     // In a right-to-left paragraph a sign at the end of a Latin name stays

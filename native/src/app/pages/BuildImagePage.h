@@ -51,6 +51,8 @@ class QTimer;
 
 namespace fw::pages {
 
+class GameRootsBox;
+
 // Format values of the page (navigateWith {"format": ...}); images use the
 // jobs::kFormat* values ("exfat", "ffpkg", "ffpfsc", "ffpfs").
 inline const QString kFormatFpkg = QStringLiteral("fpkg");
@@ -203,8 +205,7 @@ private:
     ui::IconTile* m_stripTile = nullptr;
     ui::DropZone* m_drop = nullptr;
     ui::MessageRow* m_sourceMsg = nullptr;
-    QWidget* m_rootsBox = nullptr;
-    QVBoxLayout* m_rootsList = nullptr;
+    GameRootsBox* m_rootsBox = nullptr; // the games below the chosen folder
     QStringList m_rootChoices;
     QString m_pendingRootNote;
 
@@ -280,6 +281,7 @@ private:
 
     ui::Card* m_summaryCard = nullptr;
     QLabel* m_estSize = nullptr;
+    QLabel* m_needSize = nullptr;
     QLabel* m_freeSpace = nullptr;
     QComboBox* m_liveCores = nullptr;
     QLabel* m_liveNote = nullptr;

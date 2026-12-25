@@ -4754,7 +4754,7 @@ namespace {
 // build; Cancel (0), None (1), Use these (2).
 Sheet* extraBuildsSheet(QWidget* host, const BackportPage::ExtraBuilds& current, QList<QCheckBox*>* boxes, QCheckBox** pro)
 {
-    auto* s = new Sheet(host, i18n::translate(kExtraLabel));
+    auto* s = new Sheet(host, i18n::translate(kExtraLabel), Sheet::Icon::None, size::dialogWide); // three columns need it
     s->addText(FW_TR("After each game's backport, also make these builds from it. SDK builds are made from the FW 4xx build, so "
                      "keep Target SDK at 4 for them."));
     auto* grid = new QWidget(s);

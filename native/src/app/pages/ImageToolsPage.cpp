@@ -5,6 +5,7 @@
 #include "app/pages/HexPreviewSheet.h"
 #include "app/pages/MakeSmallerSheet.h"
 #include "app/pages/RuntimeSheet.h"
+#include "app/pages/SpaceNote.h"
 #include "app/services/JobSubmit.h"
 #include "app/ui/Components.h"
 #include "app/ui/Icons.h"
@@ -55,6 +56,7 @@ void setBadge(Badge* b, const QString& text, Tone tone, const QString& icon = {}
 {
     b->set(text, tone);
     b->setIconName(icon.isEmpty() ? defaultBadgeIcon(tone) : icon);
+    b->show();
 }
 
 bool isCompareImage(const QString& path) { return !imageFormatOf(path).isEmpty(); }
@@ -424,8 +426,8 @@ void ImageToolsPage::buildImageCard()
 {
     m_imageCard = new Card(this);
     setSourceCard(m_imageCard);
-    m_imageBadge = new Badge(FW_TR("Step 1"), Tone::Neutral, m_imageCard);
-    m_imageBadge->setIconName(QString());
+    m_imageBadge = new Badge(QString(), Tone::Neutral, m_imageCard); // shown once an image is chosen
+    m_imageBadge->hide();
     m_imageCard->setTitle(FW_TR("Image"), m_imageBadge);
     m_imageField = new PathField(PathField::Mode::OpenFile, m_imageCard);
     m_imageField->setFilter(imageFilter());
@@ -439,8 +441,7 @@ void ImageToolsPage::buildImageCard()
     });
 
     m_drop = new DropZone(QStringLiteral("drive"), FW_TR("Open an image"),
-                          FW_TR("Drop an .exfat, .zstd, .ffpkg, .ffpfs or .ffpfsc file here, or click to browse"), m_imageCard);
-    m_drop->setToolTip(FW_TR("FPKG packages (.pkg) can be opened too, to extract or verify them."));
+                          FW_TR("Drop an .exfat, .zstd, .ffpkg, .ffpfs, .ffpfsc or .pkg file here, or click to browse"), m_imageCard);
     connect(m_drop, &DropZone::clicked, m_imageField->browseButton(), &QPushButton::click);
     m_imageCard->body()->addWidget(m_drop);
 
@@ -467,13 +468,17 @@ void ImageToolsPage::buildImageCard()
     col->addWidget(m_stripMeta);
     col->addWidget(m_stripPath);
     sh->addLayout(col, 1);
+    // What can be done with the image is a row of its own under the texts:
+    // beside them it left no room for the title ID and the version.
+    auto* tools = new QHBoxLayout;
+    tools->setSpacing(space::sm);
+    tools->setContentsMargins(48 + space::md, space::xs, 0, 0);
     // Not a second folder glyph next to "Change…" (which picks another
     // image): this one opens the image's folder elsewhere.
     auto* show = new IconButton(QStringLiteral("external"), FW_TR("Show in folder"), IconButton::Size::Regular, m_strip);
     show->setToolTip(FW_TR("Show in folder"));
     outlineIconButton(show);
     connect(show, &QToolButton::clicked, this, [this] { openInFileManager(m_path); });
-    sh->addWidget(show);
     // The same kind of file back, without the languages that are not kept (MakeSmallerSheet).
     m_smaller = button(FW_TR("Make smaller…"), ButtonVariant::Secondary, QStringLiteral("shrink"), m_strip);
     m_smaller->setObjectName(QStringLiteral("make-smaller"));
@@ -483,7 +488,7 @@ void ImageToolsPage::buildImageCard()
         if (!m_demo)
             (void)openMakeSmaller();
     });
-    sh->addWidget(m_smaller);
+    tools->addWidget(m_smaller);
     // The AMPR runtime inside the image (Library › Runtime… does the same for several).
     auto* runtime = button(FW_TR("Runtime…"), ButtonVariant::Secondary, QStringLiteral("cpu"), m_strip);
     runtime->setObjectName(QStringLiteral("imagetools-runtime"));
@@ -507,7 +512,9 @@ void ImageToolsPage::buildImageCard()
         menu.addAction(FW_TR("Remove runtime…"), this, [open] { open(RuntimeSheet::Mode::Remove); })->setEnabled(available);
         menu.exec(menuAnchor(runtime));
     });
-    sh->addWidget(runtime);
+    tools->addWidget(runtime);
+    tools->addWidget(show);
+    tools->addStretch(1);
     auto* change = button(FW_TR("Change…"), ButtonVariant::Secondary, QStringLiteral("folder"), m_strip);
     connect(change, &QPushButton::clicked, m_imageField->browseButton(), &QPushButton::click);
     sh->addWidget(change);
@@ -517,6 +524,7 @@ void ImageToolsPage::buildImageCard()
     connect(close, &QToolButton::clicked, this, [this] { requestImage({}); });
     sh->addWidget(close);
     m_strip->body()->addLayout(sh);
+    m_strip->body()->addLayout(tools);
     m_strip->hide();
     m_imageCard->body()->addWidget(m_strip);
     m_imageMsg = new MessageRow(m_imageCard);
@@ -535,6 +543,9 @@ void ImageToolsPage::buildExtractPanel()
     card->body()->addWidget(m_destination);
     m_extractNote = caption(FW_TR("Existing files are never overwritten."), card);
     card->body()->addWidget(m_extractNote);
+    m_extractSpace = new SpaceNote(card);
+    card->body()->addWidget(m_extractSpace);
+    connect(m_destination, &PathField::pathChanged, this, [this](const QString&) { updateSpace(); });
     // A game whose files are in zstd or LZ4 packs: extract them as plain files.
     m_unpackRow = new QWidget(card);
     auto* uh = hbox(m_unpackRow, space::lg, QMargins(0, space::sm, 0, 0));
@@ -566,7 +577,7 @@ void ImageToolsPage::buildVerifyPanel()
     auto* card = new Card(this);
     card->setTitle(FW_TR("Check against"));
     m_verifyMode = new Segmented(card);
-    m_verifyMode->addSegment(FW_TR("Its own checksums"), QStringLiteral("shield_check"), QStringLiteral("self"));
+    m_verifyMode->addSegment(FW_TR("The image itself"), QStringLiteral("shield_check"), QStringLiteral("self"));
     m_verifyMode->addSegment(FW_TR("A folder or another image"), QStringLiteral("files"), QStringLiteral("compare"));
     m_verifyMode->setAccessibleName(FW_TR("Check against"));
     m_verifyMode->setCurrentIndex(0);
@@ -655,6 +666,8 @@ void ImageToolsPage::buildConvertPanel()
     m_convertOutput->setDialogTitle(FW_TR("Save the converted image as"));
     m_convertOutput->setToolTip(FW_TR("The new image is written and verified first; the original stays."));
     card->body()->addWidget(field(FW_TR("Save as"), m_convertOutput, {}, card));
+    m_convertSpace = new SpaceNote(card);
+    card->body()->addWidget(m_convertSpace);
     m_convertVerify = new Switch(card);
     m_convertVerifyRow = switchRow(FW_TR("Verify after converting"),
                                    FW_TR("Reads the new image back and compares it with the files it was made from. Off: it "
@@ -664,7 +677,10 @@ void ImageToolsPage::buildConvertPanel()
     m_convertPanel = card;
     form()->addWidget(card);
     connect(m_method, &Segmented::currentChanged, this, [this](int) { updateConvert(); });
-    connect(m_convertOutput, &PathField::pathChanged, this, [this](const QString&) { m_convertOutput->setError({}); });
+    connect(m_convertOutput, &PathField::pathChanged, this, [this](const QString&) {
+        m_convertOutput->setError({});
+        updateSpace();
+    });
 }
 
 void ImageToolsPage::buildEditPanel()
@@ -827,8 +843,7 @@ void ImageToolsPage::loadImage(const QString& path)
     }
     const QFileInfo fi(path);
     if (path.isEmpty()) {
-        m_imageBadge->set(FW_TR("Step 1"), Tone::Neutral);
-        m_imageBadge->setIconName(QString());
+        m_imageBadge->hide();
     } else if (!fi.isFile()) {
         setBadge(m_imageBadge, FW_TR("Not found"), Tone::Err);
         m_imageMsg->set(FW_TR("This file does not exist. Choose another or check the drive."), Tone::Err);
@@ -970,7 +985,13 @@ void ImageToolsPage::updateActions()
         m_verifyMode->setCurrentIndex(0);
     const bool cmp = compareMode();
     m_compareBox->setVisible(cmp);
-    m_verifyHelp->setText(cmp ? QString() : FW_TR("Reads the whole image and checks every checksum. Nothing is written."));
+    // Only the compressed blocks of a .ffpfsc and a package carry checksums of
+    // the contents: for the others the page must not promise more than is checked.
+    m_verifyHelp->setText(cmp ? QString()
+                          : f == u"pkg" || f == u"ffpfsc"
+                              ? FW_TR("Reads the whole image and checks its structure and its checksums. Nothing is written.")
+                              : FW_TR("Checks the structure and reads every file. This format holds no checksums of the files: "
+                                      "to prove their contents, compare the image with the game folder."));
     m_verifyHelp->setVisible(!cmp);
 
     if (open)
@@ -1335,7 +1356,7 @@ void ImageToolsPage::updateConvert()
     const QString method = convertMethod();
     m_methodRow->setVisible(!method.isEmpty());
     m_methodHelp->setText(method == u"repack" ? FW_TR("Rebuilds a PFS image of the game; needs room for a temporary copy.")
-                                              : FW_TR("Fast and needs no extra space; the .ffpfsc holds the image file."));
+                                              : FW_TR("Fast, no temporary copy. The .ffpfsc holds the image file."));
     if (!m_path.isEmpty()) {
         m_convertOutput->setPlaceholder(nativePath(nextToImage(m_path, jobs::outputExtension(convertTarget()))));
         m_convertOutput->setFilter(FW_TR("%1 image").arg(imageFormatName(convertTarget())) + QStringLiteral(" (*%1)").arg(jobs::outputExtension(convertTarget())));
@@ -1346,6 +1367,33 @@ void ImageToolsPage::updateConvert()
     if (!chosen.isEmpty() && !convertTarget().isEmpty() && !imageFormatOf(chosen).isEmpty()
         && !chosen.endsWith(jobs::outputExtension(convertTarget()), Qt::CaseInsensitive))
         m_convertOutput->setPath(nativePath(convertOutput()));
+    updateSpace();
+}
+
+// Whether the result fits, under the folder it goes to. The most it can need
+// is known for the images that hold the game as it is: their own size. What
+// comes out of compressed ones is larger and only known once they are read:
+// there the line says what is free.
+void ImageToolsPage::updateSpace()
+{
+    if (!m_extractSpace || !m_convertSpace)
+        return;
+    const bool open = !m_path.isEmpty() && m_summary.exists && !m_summary.format.isEmpty();
+    const bool extract = open && m_action == Action::Extract, convert = open && m_action == Action::Convert;
+    const QString f = m_summary.format;
+    const bool plain = (f == u"exfat" || f == u"ffpkg" || f == u"ffpfs") && m_summary.packs.isEmpty();
+    const qint64 needed = plain ? m_summary.bytes : 0;
+    const qint64 reserve = general::freeSpaceMarginBytes(m_ctx.settings().snapshot());
+    const auto show = [&](SpaceNote* note, bool on, const QString& folder) {
+        if (!on)
+            note->forget();
+        else if (m_demo || qApp->property("fwScreenshotMode").toBool())
+            note->showExample(412LL << 30, QStringLiteral("D:"), needed, true);
+        else
+            note->check(folder, needed, reserve, true);
+    };
+    show(m_extractSpace, extract, m_destination->path().isEmpty() ? QFileInfo(m_path).absolutePath() : m_destination->path());
+    show(m_convertSpace, convert && !convertTarget().isEmpty(), convert ? QFileInfo(convertOutput()).absolutePath() : QString());
 }
 
 // ---- Edit -------------------------------------------------------------------------------

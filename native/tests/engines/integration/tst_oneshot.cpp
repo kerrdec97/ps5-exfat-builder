@@ -29,6 +29,7 @@
 #include "engines/pfs/Module.h"
 #include "engines/tools/Module.h"
 #include "engines/ufs2/Module.h"
+#include "support/SparseFile.h"
 #include "support/TestSupport.h"
 
 #include <QCryptographicHash>
@@ -586,6 +587,31 @@ private slots:
                  kBackportEboot + "7");
         QCOMPARE(entriesOf(temp), QStringList());
         checkGameUntouched();
+    }
+
+    // Too little room for the result is said at once, not after the backport.
+    void aFullDriveIsNoticedBeforeTheBackport()
+    {
+        const auto drive = diskSpace(m_root.path());
+        QVERIFY(drive.ok());
+        // A game bigger than what the drive has free: one file of it is a hole.
+        const QString game = freshDir(QStringLiteral("dumps-big/PPSA04322-app"));
+        QVERIFY(makeGame(game));
+        const qint64 onDisk = fwtest::makeSparseFile(QDir(game).filePath(QStringLiteral("Data/big.bin")), drive->available + (4LL << 30));
+        if (onDisk < 0 || onDisk > (64LL << 20))
+            QSKIP("no sparse files here");
+        for (const QString& f : {QStringLiteral("exfat"), QStringLiteral("ffpkg"), QStringLiteral("ffpfsc"), QStringLiteral("ffpfs")}) {
+            const int before = m_standIn.runs.load();
+            const QString out = freshDir(QStringLiteral("out-full"));
+            QJsonObject p = params(f, out);
+            p.insert(QStringLiteral("game"), game);
+            const auto r = m_env->run(p, freshDir(QStringLiteral("temp-full")));
+            QVERIFY2(!r.ok(), qPrintable(describe(r)));
+            QCOMPARE(r.error().code, ErrorCode::InsufficientSpace);
+            QCOMPARE(m_standIn.runs.load(), before); // the engine never started
+            QCOMPARE(QDir(out).entryList(QDir::AllEntries | QDir::NoDotAndDotDot), QStringList());
+        }
+        QDir(path(QStringLiteral("dumps-big"))).removeRecursively();
     }
 
     void anEngineThatChangesNothing()

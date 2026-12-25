@@ -1212,6 +1212,99 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!page.isReachable(), 10000);
     }
 
+    // "Send to PS5…" on a finished build or in the Library: the image waits
+    // for the connection, the user chooses the folder, and a file of the same
+    // name in it is asked about although that folder was not open before.
+    void sendToPs5AsksWhereAndBeforeItReplaces()
+    {
+        const QString root = fresh(QStringLiteral("send"));
+        QVERIFY(QDir().mkpath(root + QStringLiteral("/data/etaHEN/games/Images")));
+        QVERIFY(writeBytes(root + QStringLiteral("/data/etaHEN/games/Images/Game.exfat"), QByteArray(8, 'o')));
+        FakeFtpServer::Options o;
+        o.root = root;
+        FakeFtpServer srv(o);
+        pointSettingsAt(srv.port(), QStringLiteral("/data/etaHEN/games"));
+        ui::PayloadStore store;
+        JobQueueModel model(m_ctx->queue());
+        pages::Ps5ConnectPage page(*m_ctx, model, store);
+        page.resize(1300, 900);
+        page.show();
+        const QString image = fresh(QStringLiteral("send-up")) + QStringLiteral("/Game.exfat");
+        QVERIFY(writeBytes(image, QByteArray(3000, 'n')));
+        const auto uploads = [&] {
+            int n = 0;
+            for (const JobRecord& r : m_ctx->queue().records())
+                n += r.kind == ps5::jobkinds::kUpload;
+            return n;
+        };
+        const int before = uploads();
+
+        // Not connected: it waits, and can be taken back.
+        const pages::NavRequest send = pages::sendToConsole(image);
+        QCOMPARE(send.page, QStringLiteral("ps5"));
+        page.navigateWith(send.args);
+        QCOMPARE(page.currentTool(), QStringLiteral("ftp"));
+        QCOMPARE(page.pendingUpload(), image);
+        auto* bar = page.findChild<ui::InfoBar*>(QStringLiteral("pending-upload"));
+        QVERIFY(bar && bar->isVisibleTo(&page));
+        QVERIFY2(labelsOf(bar).contains(QStringLiteral("Game.exfat")), qPrintable(labelsOf(bar)));
+        page.offerUpload({});
+        QVERIFY(page.pendingUpload().isEmpty() && !bar->isVisibleTo(&page));
+        page.navigateWith(send.args);
+
+        // Connected: the folder is asked for once, then the replacement; "Cancel" sends nothing.
+        QStringList sheets;
+        const auto answer = [&](const QString& last) {
+            onSheet(&page, [&, last](ui::Sheet* s) {
+                sheets << labelsOf(s);
+                auto* list = s->findChild<QListWidget*>();
+                QPushButton* here = buttonIn(s, QStringLiteral("Send here"));
+                if (!list || !here || !QTest::qWaitFor([&] { return list->count() == 1 && here->isEnabled(); }, 10000)) {
+                    sheets << QStringLiteral("not listed: ") + labelsOf(s);
+                    return;
+                }
+                list->setCurrentRow(0); // Images
+                QTimer::singleShot(0, &page, [&, last] {
+                    onSheet(&page, [&, last](ui::Sheet* q) {
+                        sheets << labelsOf(q);
+                        if (QPushButton* b = buttonIn(q, last))
+                            b->click();
+                    });
+                });
+                here->click();
+            });
+        };
+        answer(QStringLiteral("Cancel"));
+        page.session()->connectTo(QStringLiteral("127.0.0.1"), srv.port(), 5000, true);
+        QTRY_VERIFY2_WITH_TIMEOUT(sheets.size() == 2, qPrintable(sheets.join(u'#') + page.currentRemoteDir()), 20000);
+        QVERIFY2(sheets.at(0).contains(QStringLiteral("Send Game.exfat to which folder?")), qPrintable(sheets.at(0)));
+        QVERIFY2(sheets.at(1).contains(QStringLiteral("Replace the file on the console?")), qPrintable(sheets.at(1)));
+        QCOMPARE(page.currentRemoteDir(), QStringLiteral("/data/etaHEN/games/Images"));
+        QTest::qWait(200);
+        QCOMPARE(uploads(), before);
+        QVERIFY(page.pendingUpload().isEmpty() && !bar->isVisibleTo(&page));
+
+        // Again, with "Replace": sent to the chosen folder.
+        page.listRemote(QStringLiteral("/data/etaHEN/games"));
+        QTRY_COMPARE_WITH_TIMEOUT(page.currentRemoteDir(), QStringLiteral("/data/etaHEN/games"), 10000);
+        sheets.clear();
+        answer(QStringLiteral("Replace"));
+        page.navigateWith(send.args);
+        QTRY_COMPARE_WITH_TIMEOUT(uploads(), before + 1, 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(root + QStringLiteral("/data/etaHEN/games/Images/Game.exfat")).size() == 3000, 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_ctx->queue().isBusy(), 30000);
+        page.session()->disconnect();
+        QTRY_VERIFY_WITH_TIMEOUT(!page.isReachable(), 10000);
+
+        // A package goes to the Install tab; installing it stays a click there.
+        page.navigateWith(pages::sendToConsole(QStringLiteral("C:/x/Game.pkg")).args);
+        QCOMPARE(page.currentTool(), QStringLiteral("install"));
+        auto* install = page.findChild<pages::InstallTab*>();
+        QVERIFY(install);
+        QCOMPARE(install->package(), QStringLiteral("C:/x/Game.pkg"));
+        QCOMPARE(uploads(), before + 1);
+    }
+
     // While a connection attempt runs, the card's button and the empty state's button cancel it.
     void connectingCanBeCancelledFromTheCard()
     {

@@ -431,6 +431,7 @@ private slots:
     {
         QVERIFY(m_root.isValid());
         fwtest::isolateAppData(m_root);
+        bp::setForeignEngineCheckForTests([] { return false; }); // whatever else runs on this PC
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_root.filePath(QStringLiteral("qsettings")));
         qputenv("D97BETA_CONFIG_DIR", QDir::toNativeSeparators(m_root.filePath(QStringLiteral("bp-config"))).toUtf8());
@@ -914,7 +915,7 @@ private slots:
         tickOnly({QStringLiteral("PPSA10001"), QStringLiteral("PPSA10002")});
         std::atomic_bool foreign{true};
         bp::setForeignEngineCheckForTests([&foreign] { return foreign.load(); });
-        const auto unhook = qScopeGuard([] { bp::setForeignEngineCheckForTests({}); });
+        const auto unhook = qScopeGuard([] { bp::setForeignEngineCheckForTests([] { return false; }); });
         const int before = starts();
         m_sheetsSeen.clear();
         page()->primaryAction();

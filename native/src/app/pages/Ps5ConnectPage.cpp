@@ -4,6 +4,7 @@
 #include "app/pages/ps5/AmprTab.h"
 #include "app/pages/ps5/AutoloaderTab.h"
 #include "app/pages/ps5/ConsoleExtras.h"
+#include "app/pages/ps5/ConsoleFolderPicker.h"
 #include "app/pages/ps5/ConsoleHero.h"
 #include "app/pages/ps5/ConsoleToolTab.h"
 #include "app/pages/ps5/DiagnosticsTab.h"
@@ -638,6 +639,9 @@ void Ps5ConnectPage::applyConnectionState(ConsoleSession::ConnectionState state,
     }
     m_remoteArea->setVisible(on || m_specimenListing);
     m_remoteEmpty->setVisible(!on && !m_specimenListing);
+    m_pendingBar->setVisible(!on && !m_specimenListing && !m_pendingUpload.isEmpty());
+    if (!on)
+        m_sendFile.clear();
     // The empty state's button is the card's button: Connect, or Cancel while an attempt runs.
     if (m_emptyConnect)
         m_emptyConnect->setText(state == State::Connecting ? FW_TR("Cancel") : FW_TR("Connect"));
@@ -916,6 +920,12 @@ QWidget* Ps5ConnectPage::buildFilesBrowser(QWidget* parent)
     });
     al->addWidget(m_remote, 1);
     rl->addWidget(m_remoteArea, 1);
+    // "Send to PS5…" before there is a connection: the file waits here.
+    m_pendingBar = new InfoBar(Tone::Info, right);
+    m_pendingBar->setObjectName(QStringLiteral("pending-upload"));
+    connect(m_pendingBar->addLink(FW_TR("Do not send it")), &Link::activated, this, [this] { offerUpload({}); });
+    m_pendingBar->hide();
+    rl->addWidget(m_pendingBar);
     m_remoteEmpty = new EmptyState(QStringLiteral("plug"), FW_TR("Connect to browse the console"),
                                    FW_TR("Start ftpsrv, etaHEN's FTP or zftpd on the PS5, then connect. Once connected, drop files on the list to upload them."), right);
     m_emptyConnect = m_remoteEmpty->addAction(FW_TR("Connect"), ButtonVariant::Primary);
@@ -1048,6 +1058,7 @@ void Ps5ConnectPage::onListed(const RemoteListing& listing)
             }
         }
         m_firstListing = false;
+        m_sendFile.clear();
         emit toastRequested(Tone::Err, FW_TR("Could not list %1").arg(listing.path), listing.error);
         m_remoteFooter->setText(listing.error);
         return;
@@ -1061,6 +1072,16 @@ void Ps5ConnectPage::onListed(const RemoteListing& listing)
         m_historyIndex = int(m_history.size()) - 1;
     }
     showListing(listing);
+    if (!m_sendFile.isEmpty() && ps5::normalizeRemotePath(listing.path) == ps5::normalizeRemotePath(m_sendFolder)) {
+        const QString file = std::exchange(m_sendFile, QString());
+        QTimer::singleShot(0, this, [this, file, path = listing.path] { uploadFiles({file}, path); });
+    } else if (!m_pendingUpload.isEmpty() && isVisible()) {
+        // Connected now: ask where the file that waited goes.
+        QTimer::singleShot(0, this, [this] {
+            if (!m_pendingUpload.isEmpty() && m_session->isConnected())
+                offerUpload(m_pendingUpload);
+        });
+    }
 }
 
 void Ps5ConnectPage::showListing(const RemoteListing& listing)
@@ -1266,6 +1287,32 @@ void Ps5ConnectPage::uploadDialog(bool folder)
     const QStringList files = QFileDialog::getOpenFileNames(window(), FW_TR("Choose files to send to %1").arg(target));
     if (!files.isEmpty())
         uploadFiles(files, target);
+}
+
+void Ps5ConnectPage::offerUpload(QString localPath) // by value: it may be m_pendingUpload itself
+{
+    m_pendingUpload = localPath;
+    m_pendingBar->setVisible(!localPath.isEmpty() && !m_session->isConnected());
+    if (localPath.isEmpty())
+        return;
+    const QString name = QFileInfo(localPath).fileName();
+    if (!m_session->isConnected()) {
+        m_pendingBar->setMessage(FW_TR("Connect to the console to send %1. You choose the folder on the console next.").arg(name));
+        return;
+    }
+    m_pendingUpload.clear();
+    ps5::ConsoleEndpoint ep = endpoint();
+    ep.host = browserHost(); // the console that is connected, whatever the address fields say by now
+    ep.ftpPort = quint16(browserPort());
+    const QString start = m_remoteDir.isEmpty() ? m_ctx.settings().value(ps5::keys::kGamesFolder).toString() : m_remoteDir;
+    const QString folder = pickConsoleFolder(window(), ep, start, FW_TR("Send %1 to which folder?").arg(name), FW_TR("Send here"));
+    if (folder.isEmpty() || !m_session->isConnected())
+        return;
+    // The folder is opened first: a file of the same name in it is only
+    // noticed (and asked about) in a folder that is on screen.
+    m_sendFile = localPath;
+    m_sendFolder = folder;
+    listRemote(folder);
 }
 
 void Ps5ConnectPage::uploadFiles(const QStringList& localPaths, const QString& remoteDirIn)
@@ -2590,11 +2637,10 @@ void Ps5ConnectPage::navigateWith(const QVariantMap& args)
     }
     if (args.contains(QStringLiteral("upload"))) {
         showTool(QStringLiteral("ftp"));
-        if (m_session->isConnected())
-            uploadFiles({args.value(QStringLiteral("upload")).toString()});
-        else
-            emit toastRequested(Tone::Warn, FW_TR("Connect first"), FW_TR("Connect to the console, then drop or upload the file."));
+        offerUpload(args.value(QStringLiteral("upload")).toString());
     }
+    if (args.contains(QStringLiteral("package")))
+        m_installTab->setPackage(args.value(QStringLiteral("package")).toString());
 }
 
 void Ps5ConnectPage::refresh()

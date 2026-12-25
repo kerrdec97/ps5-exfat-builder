@@ -90,9 +90,17 @@ bool cancelWithConfirm(AppContext& ctx, QWidget* host, const QString& id)
     }
     if (rec->state != JobState::Running && rec->state != JobState::Paused)
         return false; // finished, or already cancelling
-    const QString text = rec->progress.indeterminate
+    // The job writes under a name of its own until everything is verified, and
+    // only reads the source: said for the kinds that do both.
+    static const QStringList buildKinds{QStringLiteral("image.exfat.build"), QStringLiteral("image.ffpkg.build"),
+                                        QStringLiteral("image.pfs.build"),   QStringLiteral("image.build.zstd"),
+                                        QStringLiteral("image.convert"),     QStringLiteral("image.smaller"),
+                                        QStringLiteral("fpkg.build")};
+    QString text = rec->progress.indeterminate
                              ? FW_TR("%1. The job stops at its next safe point.").arg(rec->title)
                              : FW_TR("%1 is %2 done. The job stops at its next safe point.").arg(rec->title, ui::thinPercent(rec->progress.overallFraction));
+    if (buildKinds.contains(rec->kind))
+        text += u' ' + FW_TR("The unfinished file is removed; the source is not touched.");
     bool remove = false;
     const bool ok = ui::Sheet::confirm(host ? host->window() : nullptr, FW_TR("Cancel the running job?"),
                                        text, // plain text: shown as it is

@@ -225,6 +225,9 @@ private:
 // dumps, ZIPs, images and packages, messages that quote them) needs no helper
 // here: the labels of the widget library are plain text, and tooltips go
 // through ui::plainTip() or the application-wide tooltip rule (ui/Style.h).
+// PS5 connect with this image ready to be uploaded, or this package on its
+// Install tab: nothing is sent before the user confirms it there.
+NavRequest sendToConsole(const QString& path);
 QString humanTime(const QDateTime& t);            // "2026-11-04 14:36"
 QString relativeTime(const QDateTime& t);         // "2 min ago"
 QString driveLabel(const QString& path);          // "D:" / "/"

@@ -1,6 +1,7 @@
 #include "app/pages/BuildImagePage.h"
 
 #include "app/pages/FormatHelperSheet.h"
+#include "app/pages/GameRoots.h"
 
 #include "app/AppContext.h"
 #include "app/services/JobSubmit.h"
@@ -192,86 +193,6 @@ QString sourceKindLabel(const QString& kind)
 // three and three (the three images on the first row, the package, the
 // packed folder and the ZSTD image below), two by two when narrow.
 OptionTiles* tilesOf(QWidget* w) { return static_cast<OptionTiles*>(w); }
-
-// One of several games found below the chosen folder: a 44 px row on the
-// card (a plate that lifts on hover, like the strip above it), the game's
-// folder, and "Use this game ›" at its end, so it reads as the choice it is.
-// The folder is kept out of QAbstractButton::text(): a text there makes an
-// '&' in a folder name ("Tom&Jerry") an Alt shortcut of the whole window that
-// silently picks this game. The page names the row with setAccessibleName().
-class GameRootRow : public QAbstractButton {
-public:
-    GameRootRow(const QString& folder, QWidget* parent) : QAbstractButton(parent), m_folder(folder)
-    {
-        setFocusPolicy(Qt::StrongFocus);
-        setCursor(Qt::PointingHandCursor);
-        setAttribute(Qt::WA_Hover);
-        setFixedHeight(44);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setProperty("fwRadius", radius::control);
-        m_hover = new motion::Value(this, 0.0, motion::fast);
-    }
-    QSize sizeHint() const override { return {360, 44}; }
-    QSize minimumSizeHint() const override { return {200, 44}; }
-
-protected:
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const qreal dpr = devicePixelRatioF();
-        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-        const qreal active = isDown() ? 1.0 : m_hover->value();
-        paintPlate(p, r, radius::control, active);
-        // Worked out left to right and mirrored as it is drawn.
-        const QRectF ir(r.left() + 8, r.center().y() - 14, 28, 28);
-        p.setPen(Qt::NoPen);
-        p.setBrush(color::bg_4);
-        p.drawRoundedRect(mirrored(this, ir), 7, 7);
-        p.drawPixmap(mirrored(this, QRectF(ir.center().x() - 8, ir.center().y() - 8, 16, 16)).toRect(),
-                     iconPixmap(QStringLiteral("game"), 16, color::fg_2, dpr));
-        // "Use this game ›" at the end, in the link colour.
-        const QString use = FW_TR("Use this game");
-        p.setFont(font::body());
-        const int useW = QFontMetrics(font::body()).horizontalAdvance(use);
-        const QRectF chevron(r.right() - 12 - 14, r.center().y() - 7, 14, 14);
-        const QRectF useR(chevron.left() - 4 - useW, r.top(), useW, r.height());
-        const QColor link = active > 0.0 ? color::fg_0 : color::accent_hi;
-        p.setPen(link);
-        p.drawText(mirrored(this, useR), Qt::AlignLeft | Qt::AlignVCenter, use);
-        p.drawPixmap(mirrored(this, chevron).toRect(),
-                     iconPixmap(isRightToLeft() ? QStringLiteral("chevron_left") : QStringLiteral("chevron_right"), 14, link, dpr));
-        // The folder, cut in the middle when it is long (the whole path is the tooltip).
-        const qreal tx = ir.right() + 12;
-        const QRectF textR(tx, r.top(), std::max(0.0, useR.left() - 16 - tx), r.height());
-        p.setFont(font::bodyStrong());
-        p.setPen(color::fg_0);
-        p.drawText(mirrored(this, textR), leftToRightText(this, Qt::AlignLeft | Qt::AlignVCenter),
-                   QFontMetrics(font::bodyStrong()).elidedText(m_folder, Qt::ElideMiddle, int(textR.width())));
-    }
-    void enterEvent(QEnterEvent* e) override
-    {
-        m_hover->animateTo(1.0);
-        QAbstractButton::enterEvent(e);
-    }
-    void leaveEvent(QEvent* e) override
-    {
-        m_hover->animateTo(0.0);
-        QAbstractButton::leaveEvent(e);
-    }
-    void keyPressEvent(QKeyEvent* e) override
-    {
-        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
-            click();
-            return;
-        }
-        QAbstractButton::keyPressEvent(e);
-    }
-
-private:
-    QString m_folder;       // a path below the chosen folder: shown literally, left to right
-    motion::Value* m_hover; // the hover lift fades
-};
 
 // A label + caption on the left, a control on the right, a divider under it:
 // the look of a SettingRow for controls that are not settings.
@@ -570,12 +491,8 @@ void BuildImagePage::buildSourceCard()
     m_sourceMsg = new MessageRow(source);
     source->body()->addWidget(m_sourceMsg);
     // Several games below the chosen folder: one row per game to choose from.
-    m_rootsBox = new QWidget(source);
-    auto* rl = vbox(m_rootsBox, space::xs);
-    m_rootsList = new QVBoxLayout;
-    m_rootsList->setSpacing(space::sm);
-    rl->addLayout(m_rootsList);
-    m_rootsBox->hide();
+    m_rootsBox = new GameRootsBox(source);
+    m_rootsBox->onChosen = [this](const QString& root) { setSource(root); };
     source->body()->addWidget(m_rootsBox);
     form()->addWidget(source);
 }
@@ -594,19 +511,19 @@ void BuildImagePage::buildFormatCard()
     connect(m_formatHelp, &Link::activated, this, &BuildImagePage::openFormatHelper);
     auto* tiles = new OptionTiles(card);
     m_formatTiles = tiles;
-    tiles->addTile(QStringLiteral("exFAT"), FW_TR("Fastest to build. Mounts with ShadowMount+ or Kraken Mount, and on a PC."),
+    tiles->addTile(QStringLiteral("exFAT"), FW_TR("ShadowMount+, Kraken Mount and PCs. Fastest to build."),
                    QStringLiteral("drive"), jobs::kFormatExfat, FW_TR("Popular"));
-    tiles->addTile(QStringLiteral("FFPKG"), FW_TR("UFS2 image (.ffpkg) that ShadowMount+ and Kraken Mount mount as it is."),
+    tiles->addTile(QStringLiteral("FFPKG"), FW_TR("ShadowMount+ and Kraken Mount. UFS2 image (.ffpkg)."),
                    QStringLiteral("package"), jobs::kFormatFfpkg);
-    tiles->addTile(QStringLiteral("PFS"), FW_TR("Compressed .ffpfsc or a plain .ffpfs."),
+    tiles->addTile(QStringLiteral("PFS"), FW_TR("ShadowMount+ and Kraken Mount. Compressed (.ffpfsc) or plain."),
                    QStringLiteral("compress"), jobs::kFormatFfpfsc);
-    tiles->addTile(QStringLiteral("FPKG"), FW_TR("Installable package. Needs your own Sony Publishing Tools."),
+    tiles->addTile(QStringLiteral("FPKG"), FW_TR("Installs like an app. Needs your own Sony Publishing Tools."),
                    QStringLiteral("package_check"), kFormatFpkg);
-    tiles->addTile(FW_TR("Packed folder"), FW_TR("No image: the game folder with its files in zstd packs, for a USB drive or FTP."),
+    tiles->addTile(FW_TR("Packed folder"), FW_TR("A smaller game folder (zstd packs) for USB or FTP."),
                    QStringLiteral("archive"), kFormatZstdFolder, QStringLiteral("zstd"));
     // GitHub #98: one .zstd file, what Kraken Mount MOD mounts. Only the
     // reader's contract is proven (report 03), so the tile says Experimental.
-    tiles->addTile(FW_TR("ZSTD image"), FW_TR("One .zstd file: an exFAT image with the game in zstd packs. For Kraken Mount MOD."),
+    tiles->addTile(FW_TR("ZSTD image"), FW_TR("One .zstd file, for Kraken Mount MOD only."),
                    QStringLiteral("compress"), jobs::kFormatZstdImage, FW_TR("Experimental"));
     tiles->setAccessibleName(FW_TR("Output format"));
     tiles->onChanged = [this](int) { onFormatChanged(); };
@@ -702,7 +619,7 @@ void BuildImagePage::buildFormatCard()
                        {QStringLiteral("FPKG"), QStringLiteral("PlayGo"), QStringLiteral("Firmware and SDK"), QStringLiteral("Verification"),
                         QStringLiteral("Performance"), QStringLiteral("Advanced")},
                        {QStringLiteral("fpkg."), kVerify, kThreads, kSpeed, kKeepTemp}, {fpkg::keys::kPubToolsPath},
-                       {kSpeed, fpkg::keys::kPlayGoChunkCount, fpkg::keys::kPostVerify});
+                       {kSpeed, fpkg::keys::kPostVerify}); // PlayGo chunks: 0 (automatic) is right for nearly every game, under Advanced
     // Packed folder: the zstd pack settings (level and what to pack up front,
     // the check after packing under Advanced), speed, threads and temporary
     // files. No image verification and no PS5 upload: a folder is not uploaded
@@ -726,7 +643,7 @@ void BuildImagePage::buildFormatCard()
                        // 512-byte sectors (image.build.zstd; Kraken Mount MOD reads no other size).
                        {exfat::keys::kEditStrategy, exfat::keys::kExtractParallel, exfat::keys::kExtractThreads, exfat::keys::kAmprIndex,
                         exfat::keys::kDeleteSourceAfterVerify, exfat::keys::kSectorSize},
-                       {kSpeed, ampr::keys::kZstdLevel, ampr::keys::kPackStrategy, exfat::keys::kClusterSize});
+                       {kSpeed, ampr::keys::kZstdLevel, ampr::keys::kPackStrategy});
     if (SettingRow* on = m_formats[5].panel->row(ampr::keys::kZstdPack))
         on->hide();
     keepZstdPackOn();
@@ -1205,6 +1122,7 @@ void BuildImagePage::buildSummaryCard()
         summary->body()->addWidget(row);
     };
     addStat(FW_TR("Source size"), m_estSize);
+    addStat(FW_TR("Needs up to"), m_needSize);
     addStat(FW_TR("Free on output drive"), m_freeSpace);
     auto* row = new QWidget(summary);
     auto* h = hbox(row, space::md);
@@ -1879,10 +1797,6 @@ void BuildImagePage::refreshSourceState()
 
 void BuildImagePage::showGameRoots(const GameSummary& s)
 {
-    while (QLayoutItem* it = m_rootsList->takeAt(0)) {
-        delete it->widget();
-        delete it;
-    }
     m_rootChoices = s.gameRoots;
     if (s.gameRoots.isEmpty()) {
         QString text = FW_TR("No game here. Choose the folder that holds eboot.bin and sce_sys.");
@@ -1896,23 +1810,7 @@ void BuildImagePage::showGameRoots(const GameSummary& s)
     m_sourceMsg->set(FW_TR("This folder holds %1 games. Choose one:").arg(s.gameRoots.size()), Tone::Info);
     m_sourceBadge->set(FW_TR("Choose a game"), Tone::Warn);
     m_sourceBadge->setIconName(defaultBadgeIcon(Tone::Warn));
-    const int shown = std::min<int>(int(s.gameRoots.size()), 8);
-    for (int i = 0; i < shown; ++i) {
-        const QString root = s.gameRoots[i];
-        auto* pick = new GameRootRow(QDir::toNativeSeparators(QDir(s.folder).relativeFilePath(root)), m_rootsBox);
-        pick->setAccessibleName(FW_TR("Use %1").arg(QFileInfo(root).fileName()));
-        pick->setToolTip(plainTip(nativePath(root)));
-        connect(pick, &QAbstractButton::clicked, this, [this, root] { setSource(root); });
-        m_rootsList->addWidget(pick);
-    }
-    QStringList rest;
-    if (s.gameRoots.size() > shown)
-        rest << FW_TR("and %1 more.").arg(s.gameRoots.size() - shown);
-    if (s.rootsTruncated)
-        rest << FW_TR("The search stopped after 4,000 folders.");
-    if (!rest.isEmpty())
-        m_rootsList->addWidget(caption(rest.join(u' '), m_rootsBox));
-    m_rootsBox->show();
+    m_rootsBox->setGames(s);
 }
 
 QString BuildImagePage::sourceMessage() const { return m_sourceMsg->text(); }
@@ -2397,6 +2295,10 @@ void BuildImagePage::updateOutput()
 void BuildImagePage::checkSpace()
 {
     QString folder = outputFolder();
+    if (m_needSize) {
+        const qint64 need = neededBytes();
+        m_needSize->setText(need > 0 ? formatBytes(need) : QStringLiteral("\u2014"));
+    }
     m_spaceBar->hide();
     m_spaceOk = true;
     m_spaceProblem.clear();

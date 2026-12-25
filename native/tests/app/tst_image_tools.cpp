@@ -14,6 +14,7 @@
 #include "app/pages/HexPreviewSheet.h"
 #include "app/pages/ImageToolsPage.h"
 #include "app/pages/LibraryPage.h"
+#include "app/pages/SpaceNote.h"
 #include "app/services/HexPreview.h"
 #include "app/services/ImageInfo.h"
 #include "app/services/ImageTree.h"
@@ -339,6 +340,56 @@ private slots:
     }
 
     // Edit: staged changes are applied in one job after the confirmation.
+    // Under the output folder: what is free and the most the result can need.
+    // And what "Verify" proves is said for each format, no more than is true.
+    void thePageSaysWhatFitsAndWhatVerifyProves()
+    {
+        pages::setDriveSpaceHookForTests([](const QString&) { return pages::DriveSpace{true, 1000, QStringLiteral("X:")}; });
+        const auto unhook = qScopeGuard([] { pages::setDriveSpaceHookForTests({}); });
+        auto* p = qobject_cast<pages::ImageToolsPage*>(m_window->page(QStringLiteral("imagetools")));
+        QVERIFY(p);
+        m_window->navigate(QStringLiteral("imagetools"));
+        p->showForm();
+        const auto notes = [&] {
+            QStringList out;
+            for (auto* n : p->findChildren<pages::SpaceNote*>())
+                if (n->isVisibleTo(p))
+                    out << n->text();
+            return out;
+        };
+        const auto shown = [&](const QString& part) {
+            for (auto* l : p->findChildren<QLabel*>())
+                if (l->isVisibleTo(p) && l->text().contains(part))
+                    return true;
+            return false;
+        };
+        p->openImage(m_exfat);
+        p->setAction(pages::ImageToolsPage::Action::Extract);
+        QTRY_VERIFY_WITH_TIMEOUT(!p->isReading(), 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(notes().size(), 1, 5000);
+        const QString upTo = QStringLiteral("Up to %1 is needed").arg(formatBytes(QFileInfo(m_exfat).size()));
+        QVERIFY2(notes().first().startsWith(QStringLiteral("Not enough space on X:. ") + upTo), qPrintable(notes().first()));
+        p->setAction(pages::ImageToolsPage::Action::Convert);
+        QTRY_VERIFY_WITH_TIMEOUT(notes().size() == 1 && notes().first().contains(upTo), 5000);
+        QVERIFY(!shown(QStringLiteral("needs no extra space")));
+        p->setAction(pages::ImageToolsPage::Action::Verify);
+        QTRY_COMPARE_WITH_TIMEOUT(notes().size(), 0, 5000);
+        const QString honest = QStringLiteral("holds no checksums of the files");
+        QVERIFY(shown(honest));
+        p->openImage(m_ffpkg);
+        QTRY_VERIFY_WITH_TIMEOUT(!p->isReading(), 15000);
+        QVERIFY(shown(honest));
+        // The compressed blocks of a .ffpfsc do carry checksums. What comes out of it is larger
+        // than the file, and not known here: only the free space is said.
+        p->openImage(m_ffpfsc);
+        QTRY_VERIFY_WITH_TIMEOUT(!p->isReading(), 15000);
+        QVERIFY(!shown(honest));
+        p->setAction(pages::ImageToolsPage::Action::Extract);
+        QTRY_VERIFY_WITH_TIMEOUT(notes().size() == 1 && notes().first().endsWith(QStringLiteral("free on X:.")), 5000);
+        p->openImage({});
+        QCOMPARE(notes().size(), 0);
+    }
+
     void editAppliesStagedChanges()
     {
         QVERIFY(jobs::isAvailable(*m_ctx, QStringLiteral("image.exfat.edit"))); // every engine is linked into the app tests

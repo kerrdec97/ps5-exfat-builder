@@ -715,6 +715,45 @@ private slots:
         QVERIFY2(!m.detailText().contains(QStringLiteral("“”")), qPrintable(m.detailText()));
     }
 
+    // What a finished job made can go to the console from its own card: one
+    // image or one package, never one of several.
+    void aFinishedJobOffersToSendItsImage()
+    {
+        JobRecord r;
+        r.id = QStringLiteral("send");
+        r.kind = QStringLiteral("image.exfat.build");
+        r.state = JobState::Succeeded;
+        r.outcome = JobOutcome{};
+        r.outcome->outputs = {QStringLiteral("D:/Images/Game.exfat")};
+        QCOMPARE(ui::JobMonitor::sendablePath(r), QStringLiteral("D:/Images/Game.exfat"));
+        r.outcome->outputs = {QStringLiteral("D:/Images/Game.pkg"), QStringLiteral("D:/Images/report.json")};
+        QCOMPARE(ui::JobMonitor::sendablePath(r), QStringLiteral("D:/Images/Game.pkg"));
+        r.outcome->outputs = {QStringLiteral("D:/Images/A.pkg"), QStringLiteral("D:/Images/B.pkg")};
+        QCOMPARE(ui::JobMonitor::sendablePath(r), QString());
+        r.outcome->outputs = {QStringLiteral("D:/Dumps/Game")};
+        QCOMPARE(ui::JobMonitor::sendablePath(r), QString());
+        r.outcome->outputs = {QStringLiteral("D:/Images/Game.exfat")};
+        r.state = JobState::Failed;
+        QCOMPARE(ui::JobMonitor::sendablePath(r), QString());
+        r.state = JobState::Succeeded;
+        r.kind = QStringLiteral("ps5.ftp.download");
+        QCOMPARE(ui::JobMonitor::sendablePath(r), QString());
+
+        for (const auto variant : {ui::JobMonitor::Variant::Wide, ui::JobMonitor::Variant::Compact}) {
+            ui::JobMonitor m(*m_ctx, m_ctx->logModel(), variant, m_window.get());
+            QStringList lines;
+            JobRecord run = ui::JobMonitor::demoRecord(QStringLiteral("running"), &lines);
+            m.setDemoRecord(run, lines);
+            QVERIFY(m.sendButton()->isHidden());
+            run.state = JobState::Succeeded;
+            run.finished = run.started.addSecs(60);
+            run.outcome = JobOutcome{};
+            run.outcome->outputs = {QStringLiteral("D:/Images/Game.exfat")};
+            m.setDemoRecord(run, lines);
+            QVERIFY(!m.sendButton()->isHidden());
+        }
+    }
+
     // The monitor says all that a running job reports (the job's and the
     // stage's time left, the speed now and on average, the stage's own share,
     // the warnings and errors in its log) and nothing it cannot know.

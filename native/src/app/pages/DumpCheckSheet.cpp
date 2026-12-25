@@ -296,7 +296,10 @@ DumpCheckSheet::DumpCheckSheet(QWidget* host, const QJsonObject& d, const QStrin
         top->setSizeHint(0, QSize(0, kGroupRow));
         auto* holder = new QWidget(m_list);
         auto* hh = hbox(holder, space::sm, QMargins(2, 0, 2, 0));
-        hh->addWidget(new Badge(heading, g.tone, holder), 0, Qt::AlignVCenter);
+        auto* badge = new Badge(heading, g.tone, holder);
+        if (g.tone == Tone::Info)
+            badge->setIconName(QStringLiteral("info")); // notes, not the clock of work in progress
+        hh->addWidget(badge, 0, Qt::AlignVCenter);
         hh->addStretch(1);
         m_list->setItemWidget(top, 0, holder);
         listHeight += kGroupRow;

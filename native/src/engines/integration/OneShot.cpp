@@ -16,6 +16,7 @@
 #include "engines/ufs2/Module.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonArray>
 
@@ -116,6 +117,20 @@ private:
     bool m_inVerify = false;
     ProgressReporter m_reporter;
 };
+
+// What the files of a folder add up to.
+Result<qint64> bytesBelow(const QString& folder, const CancellationToken& token)
+{
+    qint64 sum = 0, n = 0;
+    QDirIterator it(folder, QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        sum += it.fileInfo().size();
+        if (++n % 100 == 0 && !token.checkpoint())
+            return Error::cancelled();
+    }
+    return sum;
+}
 
 // Files this run made that go again unless the job ends well.
 struct MadeFiles {
@@ -230,6 +245,13 @@ public:
             return Error(ErrorCode::IoError, QStringLiteral("Could not create the folder %1.").arg(native(output())));
         if (!ctx.token.checkpoint())
             return Error::cancelled();
+        // Room for the result, before minutes of backporting: these builds
+        // refuse with less than the game's own size free. (How much zstd packs
+        // or fewer languages save is only known on the way.)
+        if (!removesLanguages() && format() != QLatin1String("zstdimage") && format() != QLatin1String("zstdfolder")) {
+            FW_TRY_ASSIGN(const qint64 gameBytes, bytesBelow(game(), ctx.token));
+            FW_TRY(ensureFreeSpace(output(), gameBytes, margin));
+        }
 
         // 1. The backport ZIP(s): the bundled engine, Apply off.
         MadeFiles made;

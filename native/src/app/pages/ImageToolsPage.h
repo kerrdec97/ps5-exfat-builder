@@ -42,6 +42,8 @@ class Switch;
 
 namespace fw::pages {
 
+class SpaceNote;
+
 class CompareResultSheet;
 class HexPreviewSheet;
 class MakeSmallerSheet;
@@ -148,6 +150,7 @@ private:
     void updatePrimary();
     void updateAdvanced();
     void updateConvert();
+    void updateSpace();     // "412 GB free on D:. Up to 45 GB is needed." under the output folder
     void rebuildConvertChoices();
     void ensureTree();
     bool usesGameExtract() const;
@@ -202,6 +205,8 @@ private:
 
     // extract
     ui::PathField* m_destination = nullptr;
+    SpaceNote* m_extractSpace = nullptr;
+    SpaceNote* m_convertSpace = nullptr;
     QLabel* m_extractNote = nullptr; // what happens to a folder that has files in it
     QWidget* m_extractVerifyRow = nullptr;
     ui::Switch* m_extractVerify = nullptr;

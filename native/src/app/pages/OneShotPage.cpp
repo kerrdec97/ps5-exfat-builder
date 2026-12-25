@@ -1,6 +1,8 @@
 #include "app/pages/OneShotPage.h"
 
 #include "app/pages/FormatHelperSheet.h"
+#include "app/pages/GameRoots.h"
+#include "app/pages/SpaceNote.h"
 
 #include "app/AppContext.h"
 #include "app/backport/BackportHost.h"
@@ -100,7 +102,7 @@ bool isScreenshotMode() { return qApp->property("fwScreenshotMode").toBool(); }
 OneShotPage::OneShotPage(AppContext& ctx, JobQueueModel& queueModel, QWidget* parent)
     : JobFormPage(ctx, queueModel, QStringLiteral("oneshot"), FW_TR("One Shot"),
                   FW_TR("Backport a game for your console's firmware and build it in one go. The game folder is never changed."),
-                  FW_TR("One Shot"), FW_TR("One Shot"), parent)
+                  FW_TR("Backport and build"), FW_TR("One Shot"), parent)
 {
     setNewJobText(FW_TR("New One Shot"));
     setRequiredKinds({integration::kOneShotJob, integration::kBackportExportJob});
@@ -145,7 +147,7 @@ void OneShotPage::buildGameCard()
     m_gameBadge->setIconName(QString());
     card->setTitle(FW_TR("Game"), m_gameBadge);
     m_drop = new DropZone(QStringLiteral("folder_open"), FW_TR("Drop a game folder here"),
-                          FW_TR("or click to browse — the folder that holds eboot.bin and sce_sys"), card);
+                          FW_TR("or click to browse — the unpacked folder that holds eboot.bin and sce_sys"), card);
     m_drop->setAccessibleName(FW_TR("Choose the game folder"));
     connect(m_drop, &DropZone::clicked, this, &OneShotPage::browseGame);
     card->body()->addWidget(m_drop);
@@ -180,6 +182,9 @@ void OneShotPage::buildGameCard()
     card->body()->addWidget(m_strip);
     m_gameMsg = new MessageRow(card);
     card->body()->addWidget(m_gameMsg);
+    m_roots = new GameRootsBox(card);
+    m_roots->onChosen = [this](const QString& root) { setGameFolder(root); };
+    card->body()->addWidget(m_roots);
     form()->addWidget(card);
 }
 
@@ -221,16 +226,16 @@ void OneShotPage::buildFormatCard()
     connect(m_formatHelp, &Link::activated, this, &OneShotPage::openFormatHelper);
     m_tiles = new OptionTiles(card);
     // The Build page's tiles and texts.
-    m_tiles->addTile(QStringLiteral("exFAT"), FW_TR("Fastest to build. Mounts with ShadowMount+ or Kraken Mount, and on a PC."),
+    m_tiles->addTile(QStringLiteral("exFAT"), FW_TR("ShadowMount+, Kraken Mount and PCs. Fastest to build."),
                      QStringLiteral("drive"), jobs::kFormatExfat, FW_TR("Popular"));
-    m_tiles->addTile(QStringLiteral("FFPKG"), FW_TR("UFS2 image (.ffpkg) that ShadowMount+ and Kraken Mount mount as it is."),
+    m_tiles->addTile(QStringLiteral("FFPKG"), FW_TR("ShadowMount+ and Kraken Mount. UFS2 image (.ffpkg)."),
                      QStringLiteral("package"), jobs::kFormatFfpkg);
-    m_tiles->addTile(QStringLiteral("PFS"), FW_TR("Compressed .ffpfsc or a plain .ffpfs."), QStringLiteral("compress"), kFormatPfsTile);
-    m_tiles->addTile(QStringLiteral("FPKG"), FW_TR("Installable package. Needs your own Sony Publishing Tools."),
+    m_tiles->addTile(QStringLiteral("PFS"), FW_TR("ShadowMount+ and Kraken Mount. Compressed (.ffpfsc) or plain."), QStringLiteral("compress"), kFormatPfsTile);
+    m_tiles->addTile(QStringLiteral("FPKG"), FW_TR("Installs like an app. Needs your own Sony Publishing Tools."),
                      QStringLiteral("package_check"), kFormatFpkg);
-    m_tiles->addTile(FW_TR("Packed folder"), FW_TR("No image: the game folder with its files in zstd packs, for a USB drive or FTP."),
+    m_tiles->addTile(FW_TR("Packed folder"), FW_TR("A smaller game folder (zstd packs) for USB or FTP."),
                      QStringLiteral("archive"), kFormatZstdFolder, QStringLiteral("zstd"));
-    m_tiles->addTile(FW_TR("ZSTD image"), FW_TR("One .zstd file: an exFAT image with the game in zstd packs. For Kraken Mount MOD."),
+    m_tiles->addTile(FW_TR("ZSTD image"), FW_TR("One .zstd file, for Kraken Mount MOD only."),
                      QStringLiteral("compress"), jobs::kFormatZstdImage, FW_TR("Experimental"));
     m_tiles->setAccessibleName(FW_TR("Output format"));
     m_tiles->setCurrentValue(jobs::kFormatExfat);
@@ -281,6 +286,8 @@ void OneShotPage::buildSaveCard()
     m_nameLine->setWordWrap(true);
     keepWrappedHeight(m_nameLine);
     card->body()->addWidget(m_nameLine);
+    m_free = new SpaceNote(card);
+    card->body()->addWidget(m_free);
     m_spaceMsg = new MessageRow(card);
     m_spaceMsg->setObjectName(QStringLiteral("oneshot-space"));
     card->body()->addWidget(m_spaceMsg);
@@ -431,19 +438,24 @@ void OneShotPage::showGame()
         m_stripMeta->setFullText(m_summary.exists ? m_summary.metaLine() : QString());
         m_stripPath->setFullText(QDir::toNativeSeparators(m_summary.folder));
     }
-    QString problem;
+    QString problem, several;
     if (chosen && !m_reader->isBusy()) {
         if (!m_summary.exists)
             problem = FW_TR("This folder does not exist.");
         else if (!m_summary.isGame && m_summary.gameRoots.size() > 1)
-            problem = FW_TR("There are %1 games below this folder: choose one of them.").arg(m_summary.gameRoots.size());
+            several = FW_TR("This folder holds %1 games. Choose one:").arg(m_summary.gameRoots.size());
         else if (!m_summary.isGame || !QFileInfo(QDir(m_summary.folder).filePath(QStringLiteral("sce_sys/param.json"))).isFile())
             problem = FW_TR("No PS5 game here: choose the folder that holds eboot.bin and sce_sys/param.json.");
     }
-    m_gameMsg->set(problem, Tone::Err);
+    m_gameMsg->set(several.isEmpty() ? problem : several, several.isEmpty() ? Tone::Err : Tone::Info);
+    if (several.isEmpty())
+        m_roots->hide();
+    else
+        m_roots->setGames(m_summary);
     if (chosen && !m_reader->isBusy()) {
-        m_gameBadge->set(problem.isEmpty() ? FW_TR("Ready") : FW_TR("Not a game"), problem.isEmpty() ? Tone::Ok : Tone::Err);
-        m_gameBadge->setIconName(QString());
+        const Tone tone = !several.isEmpty() ? Tone::Warn : problem.isEmpty() ? Tone::Ok : Tone::Err;
+        m_gameBadge->set(!several.isEmpty() ? FW_TR("Choose a game") : problem.isEmpty() ? FW_TR("Ready") : FW_TR("Not a game"), tone);
+        m_gameBadge->setIconName(defaultBadgeIcon(tone));
     } else if (!chosen) {
         m_gameBadge->set(FW_TR("Step 1"), Tone::Neutral);
         m_gameBadge->setIconName(QString());
@@ -624,6 +636,7 @@ void OneShotPage::updateAll()
 
 void OneShotPage::updateExplain()
 {
+    m_explain->setVisible(hasGame()); // what will be done with this game; the empty page starts with Step 1
     const QString fw = QStringLiteral("%1.xx").arg(targetSdk());
     QString text;
     if (format() == kFormatFpkg)
@@ -688,29 +701,35 @@ void OneShotPage::updateNameLine()
 
 void OneShotPage::updateSpaceNote()
 {
+    const quint64 gen = ++m_spaceGen; // an answer still on its way is for the form as it was
     if (!hasGame() || outputFolder().isEmpty()) {
         m_spaceText.clear();
         m_spaceMsg->set({}, Tone::Info);
+        m_free->forget();
         return;
     }
     const bool fpkg = format() == kFormatFpkg;
     const bool staged = !fpkg || m_languages->isChecked();
     const qint64 bytes = m_summary.bytes;
     const QString game = m_summary.folder, temp = tempParent(), out = outputFolder();
-    const quint64 gen = ++m_spaceGen;
+    // Compressed formats and a game without some of its languages end up
+    // smaller; how much is only known on the way.
+    const bool atMost = m_languages->isChecked() || format() == jobs::kFormatZstdImage || format() == kFormatZstdFolder;
+    if (m_demo || isScreenshotMode())
+        m_free->showExample(412LL << 30, QStringLiteral("D:"), bytes, atMost);
+    else
+        m_free->check(out, bytes, general::freeSpaceMarginBytes(m_ctx.settings().snapshot()), atMost);
     const QString time = FW_TR("It takes about as long as a backport on the Backport tab and a build on the Build tab together.");
     if (!staged) {
-        m_spaceText = FW_TR("The game folder is read as it is. The output folder needs about %1 for the base package; the backport "
+        m_spaceText = FW_TR("The game folder is read as it is. The base package is about the size of the game; the backport "
                             "packages are small.")
-                          .arg(formatBytes(bytes))
             + u' ' + time;
         m_spaceMsg->set(m_spaceText, Tone::Info);
         return;
     }
     if (m_demo || isScreenshotMode()) {
         m_spaceText = FW_TR("The game is not copied: the build reads it through hard links, with the backport's files laid over "
-                            "them. The output folder needs about %1.")
-                          .arg(formatBytes(bytes))
+                            "them.")
             + u' ' + time;
         m_spaceMsg->set(m_spaceText, Tone::Info);
         return;
@@ -722,10 +741,8 @@ void OneShotPage::updateSpaceNote()
         QMetaObject::invokeMethod(qApp, [self, gen, plan, bytes, fpkg, time] {
             if (!self || gen != self->m_spaceGen)
                 return;
-            const QString need = fpkg ? FW_TR("The output folder needs about %1 for the base package; the backport packages are "
-                                              "small.")
-                                            .arg(formatBytes(bytes))
-                                      : FW_TR("The output folder needs about %1.").arg(formatBytes(bytes));
+            const QString need = fpkg ? FW_TR("The base package is about the size of the game; the backport packages are small.") + u' '
+                                      : QString();
             Tone tone = Tone::Info;
             QString text;
             if (plan.mode == integration::StageMode::Linked) {
@@ -737,7 +754,7 @@ void OneShotPage::updateSpaceNote()
                            .arg(formatBytes(bytes));
                 tone = Tone::Warn;
             }
-            self->m_spaceText = text + u' ' + need + u' ' + time;
+            self->m_spaceText = text + u' ' + need + time;
             self->m_spaceMsg->set(self->m_spaceText, tone);
         }, Qt::QueuedConnection);
     });
@@ -808,7 +825,9 @@ QString OneShotPage::validateForm()
     if (m_reader->isBusy())
         return FW_TR("The game is still being read. Try again in a moment.");
     if (!hasGame() || !QFileInfo(QDir(m_summary.folder).filePath(QStringLiteral("sce_sys/param.json"))).isFile())
-        return FW_TR("No PS5 game here: choose the folder that holds eboot.bin and sce_sys/param.json.");
+        return !m_summary.isGame && m_summary.gameRoots.size() > 1
+                   ? FW_TR("This folder holds several games. Choose one of them.")
+                   : FW_TR("No PS5 game here: choose the folder that holds eboot.bin and sce_sys/param.json.");
     if (const std::optional<int> own = gameSdkMajor(); own && targetSdk() > 4 && targetSdk() > *own)
         return FW_TR("This game's own SDK is %1: it already runs on firmware %2.xx and needs no backport. Choose %1.xx or "
                      "lower, or build it on the Build tab.")
@@ -818,6 +837,8 @@ QString OneShotPage::validateForm()
         return FW_TR("Choose the folder to save into.");
     if (isSameOrInside(QFileInfo(outputFolder()).absoluteFilePath(), QFileInfo(m_summary.folder).absoluteFilePath()))
         return FW_TR("The output folder cannot be inside the game folder.");
+    if (const QString full = m_free->problemNow(); !full.isEmpty())
+        return full;
     if (m_languages->isChecked()) {
         if (m_langChecks.isEmpty())
             return FW_TR("This game has no separate language files to remove. Turn Remove languages off.");
@@ -870,8 +891,9 @@ void OneShotPage::applyDemoState(const QString& name)
     m_stripMeta->setFullText(s.metaLine());
     m_stripPath->setFullText(QDir::toNativeSeparators(s.folder));
     m_gameBadge->set(FW_TR("Ready"), Tone::Ok);
-    m_gameBadge->setIconName(QString());
+    m_gameBadge->setIconName(defaultBadgeIcon(Tone::Ok));
     m_gameMsg->set({}, Tone::Info);
+    m_roots->hide();
     if (name == QLatin1String("fpkg-beta")) {
         m_tiles->setCurrentValue(kFormatFpkg);
         m_bothGroups->setChecked(true);

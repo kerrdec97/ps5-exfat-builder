@@ -133,6 +133,13 @@ DlcPage::~DlcPage()
 
 void DlcPage::buildListCard()
 {
+    // Without the engine nothing on this page can be converted: that comes first.
+    m_engineBar = new InfoBar(Tone::Warn, this);
+    m_engineBar->setObjectName(QStringLiteral("dlc-engine-missing"));
+    m_engineBar->setTitle(FW_TR("DLC engine"));
+    connect(m_engineBar->addLink(FW_TR("Settings\u2026")), &Link::activated, this, &DlcPage::openEngineSettings);
+    m_engineBar->hide();
+    form()->addWidget(m_engineBar);
     auto* card = new Card(this);
     m_listTools = new QWidget(card);
     auto* th = hbox(m_listTools, space::sm);
@@ -176,7 +183,7 @@ void DlcPage::buildListCard()
     auto* hh = m_table->horizontalHeader();
     hh->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     hh->setSectionResizeMode(QHeaderView::Interactive);
-    hh->resizeSection(IconCol, 48);
+    hh->resizeSection(IconCol, 64); // the 40 px cover and the item's padding on both sides
     hh->resizeSection(TitleCol, 132);
     // As wide as a content ID (36 characters of mono) and its padding, no wider:
     // the room left goes to the Result, the last column, which takes the rest.
@@ -292,6 +299,12 @@ void DlcPage::buildSaveCard()
     form()->addWidget(card);
 }
 
+void DlcPage::openEngineSettings()
+{
+    emit navigateRequested({QStringLiteral("settings"), {{QStringLiteral("section"), QStringLiteral("Tools")},
+                                                         {QStringLiteral("key"), dlc::keys::kFpkgCliPath}}});
+}
+
 void DlcPage::buildOptionsCard()
 {
     auto* card = new Card(this);
@@ -330,10 +343,7 @@ void DlcPage::buildOptionsCard()
     m_engineDetail->setWordWrap(true);
     eh->addWidget(m_engineDetail, 1);
     auto* setup = new Link(FW_TR("Settings\u2026"), eng);
-    connect(setup, &Link::activated, this, [this] {
-        emit navigateRequested({QStringLiteral("settings"), {{QStringLiteral("section"), QStringLiteral("Tools")},
-                                                             {QStringLiteral("key"), dlc::keys::kFpkgCliPath}}});
-    });
+    connect(setup, &Link::activated, this, &DlcPage::openEngineSettings);
     eh->addWidget(setup);
     card->body()->addWidget(eng);
     form()->addWidget(card);
@@ -709,10 +719,14 @@ void DlcPage::updateState()
         m_countBadge->set(FW_TR("Nothing added"), Tone::Neutral);
     m_output->setPlaceholder(m_rows.empty() ? FW_TR("A \"DLC packages\" folder next to the first input")
                                             : nativePath(outputFolder()));
+    const DependencyInfo info = m_ctx.dependencies().last(QStringLiteral("dlc.fpkgcli"));
+    const bool noEngine = !info.id.isEmpty() && info.status != DependencyStatus::Ready;
+    const QString missing = info.detail.isEmpty() ? info.howToFix : info.detail;
+    m_engineBar->setMessage(missing);
+    m_engineBar->setVisible(noEngine);
     // What is known to be missing, in validateForm()'s words.
     setStartHint(!any ? FW_TR("Add DLC INIs or DLC packages first.")
-                      : m_loading > 0 ? FW_TR("Packages are still being read. Try again in a moment.") : QString());
-    const DependencyInfo info = m_ctx.dependencies().last(QStringLiteral("dlc.fpkgcli"));
+                      : m_loading > 0 ? FW_TR("Packages are still being read. Try again in a moment.") : noEngine ? missing : QString());
     if (info.id.isEmpty()) {
         m_engineBadge->set(FW_TR("Checking\u2026"), Tone::Neutral);
         m_engineDetail->setText(FW_TR("fpkg-cli (LibProsperoPkg) builds the DLC packages."));
@@ -722,7 +736,7 @@ void DlcPage::updateState()
     } else {
         m_engineBadge->set(info.status == DependencyStatus::Missing ? FW_TR("Not set") : i18n::translate(dependencyStatusName(info.status)),
                            Tone::Warn);
-        m_engineDetail->setText(info.detail.isEmpty() ? info.howToFix : info.detail);
+        m_engineDetail->setText(missing);
     }
     emit statusContextChanged();
 }

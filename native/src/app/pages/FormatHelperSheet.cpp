@@ -80,7 +80,7 @@ FormatHelperSheet::FormatHelperSheet(QWidget* host) : Sheet(host, FW_TR("Which f
     body()->addWidget(q1);
     m_use = new ChoiceTiles(this);
     m_use->addChoice(FW_TR("Mount an image"), FW_TR("With ShadowMount+ or Kraken Mount."), QStringLiteral("drive"), int(Use::MountImage));
-    m_use->addChoice(FW_TR("Install a package"), FW_TR("An installable .pkg."), QStringLiteral("package_check"),
+    m_use->addChoice(FW_TR("Install a package"), FW_TR("An installable .pkg. Needs your own Sony Publishing Tools."), QStringLiteral("package_check"),
                      int(Use::InstallPackage));
     m_use->addChoice(FW_TR("Copy a folder"), FW_TR("The game as a folder, on a USB drive or by FTP."), QStringLiteral("archive"),
                      int(Use::Folder));

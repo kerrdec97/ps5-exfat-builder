@@ -1496,6 +1496,7 @@ void LibraryPage::imageMenu(const QString& path, const QPoint& pos)
         ->setEnabled(m_imagesSmaller->isEnabled() && !integration::smallerSourceFormat(path).isEmpty());
     addRuntimeActions(menu.addMenu(FW_TR("AMPR runtime")), {path});
     menu.addSeparator();
+    menu.addAction(FW_TR("Send to PS5…"), this, [this, path] { emit navigateRequested(sendToConsole(path)); });
     menu.addAction(FW_TR("Rename…"), this, [this, path] { renameImagesSheet({path}); });
     menu.addAction(FW_TR("Show in folder"), this, [path] { openInFileManager(path); });
     menu.exec(pos);

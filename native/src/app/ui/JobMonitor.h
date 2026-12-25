@@ -156,6 +156,9 @@ public:
     QPushButton* pauseButton() const { return m_pause; }
     QPushButton* retryButton() const { return m_retry; }
     QPushButton* folderButton() const { return m_folder; }
+    QPushButton* sendButton() const { return m_send; }
+    // The file "Send to PS5…" would send, "" for none.
+    static QString sendablePath(const JobRecord& r);
     QPushButton* newJobButton() const { return m_newJob; }
     QAbstractButton* verboseSwitch() const;
 
@@ -163,6 +166,8 @@ signals:
     void cancelRequested(const QString& id);
     void openLogsRequested(const QString& id);
     void openQueueRequested(const QString& id);
+    // "Send to PS5…" on a finished job: its image or package.
+    void sendToConsoleRequested(const QString& path);
     void newJobRequested();
     void jobSwitched(const QString& id); // Retry / Run again: the monitor now follows the new job
     // Retry / Run again could not queue the job (source gone, drive unplugged).
@@ -231,6 +236,8 @@ private:
     QPushButton* m_pause;
     QPushButton* m_cancel;
     QPushButton* m_folder;
+    QPushButton* m_send;
+    QGridLayout* m_metricsGrid = nullptr; // compact: two by two, one row once the job has ended
     QPushButton* m_retry;
     QPushButton* m_newJob;
     IconButton* m_remove;

@@ -6,6 +6,7 @@
 #include "app/ui/JobRows.h"
 #include "app/ui/Motion.h"
 #include "app/ui/Sheet.h"
+#include "connect/ps5/ConsoleGames.h"
 #include "core/FileUtil.h"
 #include "core/Tr.h"
 #include "engines/general/Module.h"
@@ -624,6 +625,7 @@ void JobMonitor::build()
         g->addWidget(m_mLeft, 0, 1);
         g->addWidget(m_mSpeed, 1, 0);
         g->addWidget(m_mDone, 1, 1);
+        m_metricsGrid = g;
         m_mStage->hide(); // the stage list right below says it
     }
     l->addWidget(metrics);
@@ -720,15 +722,18 @@ void JobMonitor::build()
     m_pause = button(FW_TR("Pause"), ButtonVariant::Secondary, QStringLiteral("pause"), foot);
     m_cancel = button(FW_TR("Cancel"), ButtonVariant::Secondary, QStringLiteral("close"), foot);
     m_folder = button(FW_TR("Show in folder"), ButtonVariant::Primary, QStringLiteral("folder_open"), foot);
+    m_send = button(FW_TR("Send to PS5…"), ButtonVariant::Secondary, QStringLiteral("upload"), foot);
+    m_send->setObjectName(QStringLiteral("send-to-ps5"));
     m_retry = button(FW_TR("Retry"), ButtonVariant::Primary, QStringLiteral("undo"), foot);
     m_newJob = button(FW_TR("Start another"), ButtonVariant::Secondary, QStringLiteral("plus"), foot);
     m_remove = new IconButton(QStringLiteral("trash"), FW_TR("Remove from queue"), IconButton::Size::Regular, foot);
     m_openQueue = new Link(FW_TR("Open queue"), foot);
-    for (QPushButton* b : {m_pause, m_cancel, m_folder, m_retry, m_newJob})
+    for (QPushButton* b : {m_pause, m_cancel, m_folder, m_send, m_retry, m_newJob})
         setButtonSmall(b, !wide);
     fl->addWidget(m_pause);
     fl->addWidget(m_cancel);
     fl->addWidget(m_folder);
+    fl->addWidget(m_send);
     fl->addWidget(m_retry);
     fl->addWidget(m_newJob);
     fl->addWidget(m_openQueue);
@@ -756,6 +761,11 @@ void JobMonitor::build()
                 Sheet::notify(window(), FW_TR("The output is not there any more"),
                               FW_TR("%1 was moved or deleted, and so was its folder.").arg(nativePath(path)), Sheet::Icon::Warning);
         }
+    });
+    connect(m_send, &QPushButton::clicked, this, [this] {
+        if (auto rec = m_ctx.queue().record(m_id))
+            if (const QString path = sendablePath(*rec); !path.isEmpty())
+                emit sendToConsoleRequested(path);
     });
     connect(m_retry, &QPushButton::clicked, this, &JobMonitor::retry);
     connect(m_newJob, &QPushButton::clicked, this, [this] { emit newJobRequested(); });
@@ -987,7 +997,7 @@ void JobMonitor::applyEmpty()
     }
     m_stages->setStages({});
     m_result->hide();
-    for (QWidget* w : {static_cast<QWidget*>(m_pause), static_cast<QWidget*>(m_cancel), static_cast<QWidget*>(m_folder),
+    for (QWidget* w : {static_cast<QWidget*>(m_pause), static_cast<QWidget*>(m_cancel), static_cast<QWidget*>(m_folder), static_cast<QWidget*>(m_send),
                        static_cast<QWidget*>(m_retry), static_cast<QWidget*>(m_remove), static_cast<QWidget*>(m_openQueue)})
         w->hide();
     m_newJob->setVisible(m_features.testFlag(ShowNewJob));
@@ -1238,6 +1248,16 @@ void JobMonitor::apply(const JobRecord& r)
         m_mStage->setHint({});
     }
     sample(r);
+    // An ended job has no time left and no speed: tiles with a dash in them
+    // only ask what is missing.
+    if (m_mLeft->isHidden() != finished) {
+        m_mLeft->setVisible(!finished);
+        m_mSpeed->setVisible(!finished);
+        if (m_metricsGrid) {
+            m_metricsGrid->removeWidget(m_mDone);
+            m_metricsGrid->addWidget(m_mDone, finished ? 0 : 1, 1);
+        }
+    }
 
     // Stages: the ones the progress counts in (a job may declare its phases
     // again while it runs; the stage index refers to those).
@@ -1320,6 +1340,24 @@ QString failureAdvice(const Error& error)
     return {};
 }
 
+// The one image or package a finished job made: what goes to the console
+// next. Nothing for several (which of them is the user's choice, on PS5
+// connect) and nothing for the jobs that already talked to the console.
+QString JobMonitor::sendablePath(const JobRecord& r)
+{
+    if (r.state != JobState::Succeeded || !r.outcome || r.kind.startsWith(QLatin1String("ps5.")))
+        return {};
+    QString found;
+    for (const QString& o : r.outcome->outputs) {
+        if (!ps5::isConsoleImageName(o) && !o.endsWith(QLatin1String(".pkg"), Qt::CaseInsensitive))
+            continue;
+        if (!found.isEmpty())
+            return {};
+        found = o;
+    }
+    return found;
+}
+
 void JobMonitor::rebuildResult(const JobRecord& r)
 {
     while (QLayoutItem* it = m_resultLayout->takeAt(0)) {
@@ -1371,6 +1409,7 @@ void JobMonitor::rebuildResult(const JobRecord& r)
             m_resultLayout->addWidget(row);
         }
     }
+    m_openLogs->setVisible(!hasError); // the error has its own link to the log
     static_cast<ResultPlate*>(m_result)->setTinted(r.state == JobState::Succeeded && !hasError && m_resultLayout->count() > 0);
     m_result->setVisible(m_resultLayout->count() > 0);
 }
@@ -1388,6 +1427,7 @@ void JobMonitor::updateActions(const JobRecord& r)
     const bool outputs = r.outcome && !r.outcome->outputs.isEmpty();
     m_folder->setVisible(outputs && finished);
     setButtonVariant(m_folder, r.state == JobState::Succeeded ? ButtonVariant::Primary : ButtonVariant::Secondary);
+    m_send->setVisible(!sendablePath(r).isEmpty());
     m_retry->setVisible(finished);
     m_retry->setText(r.state == JobState::Succeeded ? FW_TR("Run again") : FW_TR("Retry"));
     setButtonVariant(m_retry, r.state == JobState::Succeeded ? ButtonVariant::Secondary : ButtonVariant::Primary);

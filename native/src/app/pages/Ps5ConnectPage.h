@@ -129,6 +129,10 @@ public:
     QStringList remoteNames() const; // names in the browser, in display order
     void listRemote(const QString& path);
     void uploadFiles(const QStringList& localPaths, const QString& remoteDir = {});
+    // "Send to PS5…" elsewhere in the app: the user picks the folder on the
+    // console, then the upload starts. Not connected yet: kept until it is.
+    void offerUpload(QString localPath);
+    QString pendingUpload() const { return m_pendingUpload; }
 signals:
     void reachabilityChanged(bool reachable, const QString& host);
     // The connection's state (Offline / Connecting / Connected / Failed), for the header chip and Home.
@@ -245,6 +249,9 @@ private:
     QTableWidget* m_remote;
     QWidget* m_remoteArea;
     ui::EmptyState* m_remoteEmpty;
+    ui::InfoBar* m_pendingBar = nullptr;
+    QString m_pendingUpload;                // "Send to PS5…" before there was a connection
+    QString m_sendFile, m_sendFolder;       // the folder is chosen; sent once it is listed (what is in it is known then)
     QLabel* m_remoteFooter;
     QLabel* m_remoteFree;
     QLineEdit* m_filter;

@@ -341,6 +341,7 @@ QueuePage::QueuePage(AppContext& ctx, JobQueueModel& queueModel, LogModel& logMo
     connect(m_monitor, &JobMonitor::openLogsRequested, this, [this](const QString& id) {
         emit navigateRequested({QStringLiteral("logs"), {{QStringLiteral("jobId"), id}}});
     });
+    connect(m_monitor, &JobMonitor::sendToConsoleRequested, this, [this](const QString& path) { emit navigateRequested(sendToConsole(path)); });
     connect(m_monitor, &JobMonitor::jobSwitched, this, &QueuePage::selectJob);
 
     m_settingsCard = new Card(m_detail);

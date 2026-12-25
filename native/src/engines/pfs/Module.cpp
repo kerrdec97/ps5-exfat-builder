@@ -101,8 +101,8 @@ void registerModule(ModuleContext& ctx)
         d.group = QStringLiteral("Compression");
         d.label = QStringLiteral("Compression level");
         d.description = QStringLiteral(
-            "zlib level for compressed PFS (.ffpfsc and per-file compression). 9 gives the smallest images and "
-            "is the slowest; 6 is balanced; 1 is fastest with larger output. Every level mounts the same way.");
+            "9 gives the smallest images, 1 the quickest builds and larger images; 6 is in between. zlib level for "
+            "compressed PFS (.ffpfsc and per-file compression). Every level mounts the same way.");
         d.type = SettingType::Int;
         d.defaultValue = 9;
         d.minimum = 1;

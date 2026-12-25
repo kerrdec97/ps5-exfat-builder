@@ -310,6 +310,7 @@ JobFormPage::JobFormPage(AppContext& ctx, JobQueueModel& queueModel, const QStri
     connect(m_monitor, &JobMonitor::openQueueRequested, this, [this](const QString& id) {
         emit navigateRequested({QStringLiteral("queue"), {{QStringLiteral("jobId"), id}}});
     });
+    connect(m_monitor, &JobMonitor::sendToConsoleRequested, this, [this](const QString& path) { emit navigateRequested(sendToConsole(path)); });
     connect(m_monitor, &JobMonitor::newJobRequested, this, &JobFormPage::showForm);
     connect(m_monitor, &JobMonitor::jobGone, this, &JobFormPage::showForm);
     connect(m_monitor, &JobMonitor::jobSwitched, this, [this](const QString& id) { m_dock->setWatchedJob(id); });
@@ -610,6 +611,13 @@ void JobFormPage::clearDemoState()
 
 // ---- helpers ------------------------------------------------------------------------
 
+NavRequest sendToConsole(const QString& path)
+{
+    if (path.endsWith(QLatin1String(".pkg"), Qt::CaseInsensitive))
+        return {QStringLiteral("ps5"), {{QStringLiteral("tab"), QStringLiteral("install")}, {QStringLiteral("package"), path}}};
+    return {QStringLiteral("ps5"), {{QStringLiteral("upload"), path}}};
+}
+
 QString humanTime(const QDateTime& t)
 {
     return t.isValid() ? t.toString(QStringLiteral("yyyy-MM-dd HH:mm")) : QString();
@@ -731,7 +739,7 @@ void outlineIconButton(IconButton* button)
 namespace {
 
 constexpr int kTileGap = 12;
-constexpr int kTileH = 132;
+constexpr int kTileH = 140; // the icon, the title, three lines and 14 px at both ends
 constexpr int kTileMinRow = 150; // narrowest tile in one full row
 constexpr int kTileMin3 = 170;   // three per row
 constexpr int kTileMin2 = 190;   // two per row
