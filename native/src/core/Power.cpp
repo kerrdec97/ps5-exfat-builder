@@ -3,6 +3,7 @@
 #include "core/Log.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QPointer>
 #include <QProcess>
@@ -66,14 +67,22 @@ bool setKeepAwake(bool keepAwake)
     // the child (tail --pid) ends with this app, so a crash cannot leave the
     // lock behind. macOS: caffeinate -i (no idle sleep) -w <pid> does the same.
     static QPointer<QProcess> holder;
+    // A system that refused (no logind session, as in a container, a remote
+    // session or WSL) refuses again: the queue asks at every change, and each
+    // question starts a program.
+    static QElapsedTimer refused;
+    constexpr qint64 kAskAgainMs = 10 * 60 * 1000;
     if (!keepAwake) {
         if (holder) {
+            holder->disconnect();
             holder->kill();
             holder->waitForFinished(2000);
             delete holder;
         }
         g_active = false;
     } else {
+        if (refused.isValid() && !refused.hasExpired(kAskAgainMs))
+            return false;
         const QString pid = QString::number(QCoreApplication::applicationPid());
         QString program;
         QStringList args;
@@ -87,6 +96,7 @@ bool setKeepAwake(bool keepAwake)
                 QStringLiteral("tail"), QStringLiteral("--pid=") + pid, QStringLiteral("-f"), QStringLiteral("/dev/null")};
 #endif
         if (program.isEmpty() || !QFileInfo(program).isExecutable() || !QCoreApplication::instance()) {
+            refused.start();
             Logger::instance().log(LogLevel::Warning, QStringLiteral("power"),
                                    QStringLiteral("Could not keep the computer awake: %1 is not available")
                                        .arg(program.isEmpty() ? QStringLiteral("systemd-inhibit") : program));
@@ -97,19 +107,29 @@ bool setKeepAwake(bool keepAwake)
         p->setArguments(args);
         p->setStandardInputFile(QProcess::nullDevice());
         p->setStandardOutputFile(QProcess::nullDevice()); // stderr stays readable for the refusal reason
-        p->start();
-        // A lock holder that ends at once was refused (no logind session, as in
-        // a container or WSL): it does not count.
-        if (!p->waitForStarted(3000) || p->waitForFinished(300)) {
+        // Nobody waits for the answer here: this is the thread that draws the
+        // window. A holder that ends by itself was refused and does not count.
+        const auto ended = [program](QProcess* p, const QString& how) {
+            if (holder != p)
+                return;
+            holder = nullptr;
+            g_active = false;
+            refused.start();
             Logger::instance().log(LogLevel::Warning, QStringLiteral("power"),
-                                   QStringLiteral("Could not keep the computer awake: %1 %2")
-                                       .arg(program, p->state() == QProcess::NotRunning && p->error() != QProcess::FailedToStart
-                                                         ? QStringLiteral("ended at once (%1)").arg(QString::fromUtf8(p->readAllStandardError()).trimmed())
-                                                         : QStringLiteral("did not start")));
-            delete p;
-            return g_active;
-        }
+                                   QStringLiteral("Could not keep the computer awake: %1 %2").arg(program, how));
+            p->deleteLater();
+        };
+        QObject::connect(p, &QProcess::errorOccurred, p, [p, ended](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart)
+                ended(p, QStringLiteral("did not start"));
+        });
+        QObject::connect(p, &QProcess::finished, p, [p, ended] {
+            ended(p, QStringLiteral("ended by itself (%1)").arg(QString::fromUtf8(p->readAllStandardError()).trimmed()));
+        });
         holder = p;
+        p->start();
+        if (!holder)
+            return g_active;
         g_active = true;
     }
 #endif

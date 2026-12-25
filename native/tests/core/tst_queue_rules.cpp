@@ -249,12 +249,14 @@ private slots:
         auto s = store(2);
         QVERIFY(s->setValue(general::keys::kJobsPerDrive, setting).ok());
         JobQueue q(*s, m_reg.jobs);
-        auto a = q.enqueue(kFake, params(QStringLiteral("A"), 40, {{QStringLiteral("output"), path(QStringLiteral("hdd/a.exfat"))}}));
+        auto a = q.enqueue(kFake, params(QStringLiteral("A"), 120, {{QStringLiteral("output"), path(QStringLiteral("hdd/a.exfat"))}}));
         auto b = q.enqueue(kFake, params(QStringLiteral("B"), 1, {{QStringLiteral("output"), path(QStringLiteral("hdd2/b.exfat"))}}));
         // A job that touches no drive at all is not held up.
         auto c = q.enqueue(kFake, params(QStringLiteral("C"), 1));
         if (together) {
-            QTRY_COMPARE(stateOf(q, b), JobState::Running); // the drive is asked on another thread
+            // (The drive is asked on another thread.) B is short: it may be over already.
+            QTRY_VERIFY(stateOf(q, b) != JobState::Queued);
+            QCOMPARE(stateOf(q, a), JobState::Running);
         } else {
             QTRY_COMPARE(q.record(*b)->waitsFor, JobRecord::WaitsFor::SameDrive);
             QCOMPARE(stateOf(q, b), JobState::Queued);
@@ -522,7 +524,8 @@ private slots:
         QVERIFY(s->setValue(general::keys::kKeepAwake, true).ok());
         JobQueue q(*s, m_reg.jobs);
         q.holdQueue(true);
-        if (!power::setKeepAwake(true))
+        // (On Linux and macOS the refusal comes a moment later.)
+        if (!power::setKeepAwake(true) || QTest::qWaitFor([] { return !power::isKeepingAwake(); }, 700))
             QSKIP("This system has no way to keep the computer awake.");
         power::setKeepAwake(false);
         QVERIFY(q.enqueue(kFake, params(QStringLiteral("Tonight"))).ok());

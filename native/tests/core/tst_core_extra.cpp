@@ -17,6 +17,7 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -881,6 +882,38 @@ private slots:
         QCOMPARE(power::isKeepingAwake(), on);
         QVERIFY(!power::setKeepAwake(false));
         QVERIFY(!power::isKeepingAwake());
+    }
+
+    // A system that refuses is asked once, not at every change of the queue,
+    // and the window's thread never waits for the answer.
+    void aRefusedKeepAwakeIsNotAskedAgain()
+    {
+#ifdef Q_OS_LINUX
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString program = dir.filePath(QStringLiteral("systemd-inhibit")), asked = dir.filePath(QStringLiteral("asked"));
+        QFile f(program);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\necho x >> \"$(dirname \"$0\")/asked\"\n/bin/sleep 0.4\necho 'Access denied' >&2\nexit 1\n");
+        f.close();
+        QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        const QByteArray path = qgetenv("PATH");
+        const auto back = qScopeGuard([&] { qputenv("PATH", path); });
+        qputenv("PATH", QFile::encodeName(dir.path()) + ':' + path);
+        QElapsedTimer t;
+        t.start();
+        (void)power::setKeepAwake(true);
+        QVERIFY2(t.elapsed() < 300, qPrintable(QString::number(t.elapsed())));
+        QTRY_VERIFY_WITH_TIMEOUT(!power::isKeepingAwake(), 5000);
+        for (int i = 0; i < 4; ++i)
+            QVERIFY(!power::setKeepAwake(true));
+        QTest::qWait(200);
+        QFile a(asked);
+        QVERIFY(a.open(QIODevice::ReadOnly));
+        QCOMPARE(a.readAll().count('x'), 1);
+#else
+        QSKIP("Only Linux can be made to refuse in a test");
+#endif
     }
 };
 

@@ -16,7 +16,10 @@
 
 namespace fw::power {
 
-// Returns true if the request is active after the call.
+// Returns true if the request is active after the call. Never waits: on Linux
+// and macOS a helper program holds the request, and isKeepingAwake() turns
+// false again when the system refuses it a moment later (then it is not asked
+// again for ten minutes).
 bool setKeepAwake(bool keepAwake);
 bool isKeepingAwake();
 

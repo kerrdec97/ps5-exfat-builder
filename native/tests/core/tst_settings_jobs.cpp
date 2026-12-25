@@ -629,7 +629,8 @@ private slots:
         QVERIFY(store.setValue(general::keys::kMaxConcurrentJobs, 2).ok());
         JobQueue q(store, reg.jobs);
         int maxSeen = 0;
-        connect(&q, &JobQueue::jobChanged, this, [&] { maxSeen = std::max(maxSeen, q.runningCount()); });
+        QObject watch; // ends before what it writes to; the queue still reports while it is destroyed
+        connect(&q, &JobQueue::jobChanged, &watch, [&] { maxSeen = std::max(maxSeen, q.runningCount()); });
         QSignalSpy finished(&q, &JobQueue::jobFinished);
         for (int i = 0; i < 5; ++i)
             QVERIFY(q.enqueue(QStringLiteral("test.fake"), {{QStringLiteral("steps"), 20}}).ok());
@@ -673,7 +674,8 @@ private slots:
         QVERIFY(a.ok() && b.ok() && c.ok());
         bool together = false;
         int maxSeen = 0;
-        connect(&q, &JobQueue::jobChanged, this, [&] {
+        QObject watch; // ends before what it reads; the queue still reports while it is destroyed
+        connect(&q, &JobQueue::jobChanged, &watch, [&] {
             const auto ra = q.record(a.value()), rb = q.record(b.value());
             if (ra && rb && ra->state == JobState::Running && rb->state == JobState::Running)
                 together = true;
