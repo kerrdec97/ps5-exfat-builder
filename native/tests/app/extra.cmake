@@ -10,3 +10,8 @@ endif()
 if(TARGET tst_wine_download_ui)
     target_link_libraries(tst_wine_download_ui PRIVATE fw_libarchive_write)
 endif()
+# tst_app_command_line starts the application itself, as a script does.
+if(TARGET tst_app_command_line)
+    target_compile_definitions(tst_app_command_line PRIVATE FW_APP_EXE="$<TARGET_FILE:fw_app>")
+    add_dependencies(tst_app_command_line fw_app)
+endif()

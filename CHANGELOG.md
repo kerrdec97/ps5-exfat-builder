@@ -118,6 +118,12 @@ image is now really read back from the disk (see Checks below). All numbers:
   repeated by itself. Closing with a timed start or a retry pending asks first.
   The computer stays awake for both. Update checks take no place from builds.
 
+### Command line
+
+* `--version` started from a script (its output redirected) prints the version
+  and ends. Before, it also showed a message and waited for a click, so a script
+  never got past it. Started from the desktop it shows the message as before.
+
 ### Pages
 
 * One Shot, Extract and Convert say what is free on the drive and what the

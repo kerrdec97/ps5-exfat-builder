@@ -27,7 +27,34 @@
 #include <cstdio>
 #include <memory>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace {
+
+// True when something reads what the program prints: a script or a test
+// (a pipe, a file) or a terminal. A copy started from the desktop has no such
+// output, and gets a message box instead. A message box in front of a script
+// is a program that never ends.
+bool outputIsRead()
+{
+#ifdef Q_OS_WIN
+    // A Windows program without a console has standard output only when it
+    // was started with it redirected.
+    const HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!h || h == INVALID_HANDLE_VALUE)
+        return false;
+    const DWORD type = GetFileType(h);
+    return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
+#else
+    struct stat st {};
+    return ::isatty(STDOUT_FILENO) || (::fstat(STDOUT_FILENO, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISREG(st.st_mode)));
+#endif
+}
 
 // The language is needed before the settings store exists (the store's schema
 // lists the languages found at start, and the messages below are already
@@ -60,7 +87,7 @@ int main(int argc, char* argv[])
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("PS5 exFAT Image Builder v5"));
-    parser.addHelpOption();
+    const QCommandLineOption helpOpt = parser.addHelpOption();
     // Answered here, not by the parser: its text is the application name, which
     // names the data folder ("… Farewell") and is not the product's name.
     QCommandLineOption versionOpt(QStringList{QStringLiteral("v"), QStringLiteral("version")}, QStringLiteral("Displays version information."));
@@ -76,11 +103,26 @@ int main(int argc, char* argv[])
     parser.addOption(screenshotOpt);
     parser.addOption(quitAfterOpt);
     parser.addOption(selfTestOpt);
-    parser.process(app);
+    const bool printed = outputIsRead();
+    if (printed) {
+        // Answered in the output and nowhere else: Qt's own answers to --help
+        // and to a wrong option are message boxes on Windows.
+        if (!parser.parse(QCoreApplication::arguments())) {
+            std::fprintf(stderr, "%s\n", qPrintable(parser.errorText()));
+            return 1;
+        }
+        if (parser.isSet(helpOpt)) {
+            std::fputs(qPrintable(parser.helpText()), stdout);
+            return 0;
+        }
+    } else {
+        parser.process(app);
+    }
     if (parser.isSet(versionOpt)) {
         const QString text = QStringLiteral("exFAT Image Builder %1").arg(QLatin1String(fw::build::kVersion));
         std::fprintf(stdout, "%s\n", qPrintable(text));
-        QMessageBox::information(nullptr, QStringLiteral("exFAT Image Builder"), text);
+        if (!printed)
+            QMessageBox::information(nullptr, QStringLiteral("exFAT Image Builder"), text);
         return 0;
     }
     int quitAfterMs = -1;

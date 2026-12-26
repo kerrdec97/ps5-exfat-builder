@@ -80,7 +80,7 @@ Test programs find the bundled ampr-emu-ng runtime next to themselves
 | Tools | `tst_tools`, `tst_dlcemu`, `tst_dumpcheck` | `fw_engine_tools` |
 | PS5 connect | `tst_ps5_ftp`, `tst_ps5_content`, `tst_ps5_services`, `tst_ps5_diagnostics`, `tst_ps5_crashdumps` (all against `FakePs5.h`) | `fw_connect_ps5` |
 | Update, notify | `tst_update`, `tst_notify` | own module |
-| UI (offscreen) | `tst_app_ui`, `tst_ui_widgets`, `tst_rtl_layout`, `tst_language_row`, `tst_app_shell_context`, `tst_app_shell_ps5`, `tst_pages_home_queue`, `tst_add_to_queue`, `tst_queue_finish`, `tst_build_page` (`app/buildpage/`), `tst_image_tools`, `tst_dlc_page`, `tst_pagesb_editors`, `tst_app_ps5_tools`, `tst_ps5_tools_ui`, `tst_issues_library`, `tst_issues_portable` | all modules + `fw_app_lib` |
+| UI (offscreen) | `tst_app_ui`, `tst_ui_widgets`, `tst_rtl_layout`, `tst_language_row`, `tst_app_shell_context`, `tst_app_command_line` (the program itself, started as a script starts it: `--version`, `--help`, a wrong option and `--self-test` answer in the output and end), `tst_app_shell_ps5`, `tst_pages_home_queue`, `tst_add_to_queue`, `tst_queue_finish`, `tst_build_page` (`app/buildpage/`), `tst_image_tools`, `tst_dlc_page`, `tst_pagesb_editors`, `tst_app_ps5_tools`, `tst_ps5_tools_ui`, `tst_issues_library`, `tst_issues_portable` | all modules + `fw_app_lib` |
 | Backport page and engine host | `tst_backport_engine`, `tst_backport_page`, `tst_pagesb_backport` | all modules + `fw_app_lib` |
 | Single-file launcher | `tst_onefile` (Windows; packs a tiny payload and runs the stub) | all modules |
 
