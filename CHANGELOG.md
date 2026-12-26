@@ -89,6 +89,12 @@ image is now really read back from the disk (see Checks below). All numbers:
 * A ZIP that holds more files than its header counts is read whole or refused,
   never silently shortened; links in a ZIP are left out and counted.
 * A full drive is reported as a full drive by every format and is not retried.
+  That now holds for the last places that still said "could not write": the
+  extraction of an `.ffpfs` or `.ffpfsc`, the image taken out of a container and
+  the working file of a zstd pack. It is checked on a small drive that is
+  really filled under each running job (`tst_disk_full`): the job says that
+  the drive is full, leaves nothing behind, the source is as it was, and the
+  next try with room ends verified.
 * An edit that changes files behind an `ampr_emu.index` says the index is old.
 * The undo journal of an interrupted edit is never thrown away because another
   program held the image.

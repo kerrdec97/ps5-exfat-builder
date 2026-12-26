@@ -15,6 +15,11 @@ endif()
 
 # tst_kill_recovery builds, extracts and converts a 340 MB game some twenty
 # times, each time ending the process half way (a second copy of itself).
+# tst_disk_full does nothing without FW_SMALL_DRIVE; with it, it writes some
+# 2 GiB a dozen times.
+if(TARGET tst_disk_full)
+    set_tests_properties(tst_disk_full PROPERTIES TIMEOUT 1800 RESOURCE_LOCK fw_heavy_disk LABELS heavy)
+endif()
 if(TARGET tst_kill_recovery)
     set_tests_properties(tst_kill_recovery PROPERTIES TIMEOUT 1800 RESOURCE_LOCK fw_heavy_disk LABELS heavy)
 endif()

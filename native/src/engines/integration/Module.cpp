@@ -507,7 +507,7 @@ private:
                 return failed(QStringLiteral("Could not create %1."));
             FW_TRY(container->readFile(inode, [&](const char* data, qint64 len) -> Status {
                 if (f.write(data, len) != len)
-                    return failed(QStringLiteral("Could not write %1. The drive may be full."));
+                    return fileError(QStringLiteral("Could not write %1.").arg(QDir::toNativeSeparators(output())), f);
                 ctx.progress->advance(len);
                 return success();
             }, ctx.token));

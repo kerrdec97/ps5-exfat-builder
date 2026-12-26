@@ -914,10 +914,8 @@ struct ZstdPackStream::Impl {
                 for (qint64 written = 0; written < s.outLen;) {
                     const qint64 w = spool.write(data + written, s.outLen - written);
                     if (w <= 0)
-                        return Error(ErrorCode::IoError,
-                                     QStringLiteral("Could not write the temporary file %1. The drive may be full.")
-                                         .arg(QDir::toNativeSeparators(spoolPath)),
-                                     spool.errorString());
+                        return fileError(QStringLiteral("Could not write the temporary file %1.").arg(QDir::toNativeSeparators(spoolPath)),
+                                         spool);
                     written += w;
                 }
                 spoolEnd += s.outLen;

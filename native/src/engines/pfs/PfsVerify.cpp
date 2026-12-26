@@ -622,8 +622,7 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
                 return Error(ErrorCode::IoError, QStringLiteral("Could not create %1.").arg(shown), f.errorString());
             FW_TRY(img.readFile(img.inodes()[e.inode], [&](const char* d, qint64 len) -> Status {
                 if (f.write(d, len) != len)
-                    return Error(ErrorCode::IoError, QStringLiteral("Could not write %1. The drive may be full.").arg(shown),
-                                 f.errorString());
+                    return fileError(QStringLiteral("Could not write %1.").arg(shown), f); // a full drive is called one
                 bytes += len;
                 if (hooks.advance)
                     hooks.advance(len);
@@ -631,8 +630,7 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
             }, token));
             // The last piece may still sit in Qt's buffer: a full drive shows here.
             if (!f.flush())
-                return Error(ErrorCode::IoError, QStringLiteral("Could not write %1. The drive may be full.").arg(shown),
-                             f.errorString());
+                return fileError(QStringLiteral("Could not write %1.").arg(shown), f);
             f.close();
             return success();
         };
