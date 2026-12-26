@@ -141,7 +141,8 @@ image is now really read back from the disk (see Checks below). All numbers:
   instead of being cut off. DLC says above the list that fpkg-cli is missing.
 * The four actions of Image tools show their whole text in every language: it
   takes a second line where it needs one. So do the texts in a drop zone, and
-  what Settings › Tools says about a tool that is not there.
+  what Settings › Tools says about a tool that is not there. "Cover art cache"
+  in Settings › Storage shows the folder it uses instead of "Not set".
 * All new texts in 42 languages. In Arabic, Persian, Hebrew and Urdu, a sign stays
   at its Latin name: "ShadowMount+" and ".zstd", no longer "+ShadowMount" and
   "zstd.".

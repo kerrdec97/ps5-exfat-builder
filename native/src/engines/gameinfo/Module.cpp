@@ -368,6 +368,7 @@ void registerModule(ModuleContext& ctx)
                                        "game). Empty: the app's cache folder in your local app data.");
         d.type = SettingType::DirPath;
         d.defaultValue = QString();
+        d.emptyMeans = QDir::toNativeSeparators(defaultCoverCacheDir()); // the row shows the folder in use
         d.validator = existingDirOrEmpty;
         d.advanced = true;
         d.order = 100;

@@ -1456,6 +1456,9 @@ private slots:
             ++n;
         }
         QCOMPARE(n, 6); // library.folders / renamePreset / coverCacheFolder, build.namePreset / nameTemplate / firmwareOverride
+        // An empty cover folder is not "Not set": the row names the folder that is used.
+        QCOMPARE(mod.schema->find(keys::kCoverCacheFolder)->emptyMeans, QDir::toNativeSeparators(defaultCoverCacheDir()));
+        QVERIFY(QDir::isAbsolutePath(defaultCoverCacheDir()));
         QVERIFY(mod.jobs.contains(jobkinds::kLibraryScan));
         QVERIFY(mod.jobs.contains(jobkinds::kLibraryRename));
         QVERIFY(!mod.schema->normalize(keys::kRenamePreset, QStringLiteral("nope")).ok());
