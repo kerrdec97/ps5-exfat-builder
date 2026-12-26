@@ -373,7 +373,7 @@ public:
     {
         FW_TRY(flush());
         if (!m_f.resize(totalSize))
-            return fileError(QStringLiteral("Could not set the image size."), m_f);
+            return fileError(QStringLiteral("Could not set the image size."), m_f, totalSize);
         return success();
     }
 

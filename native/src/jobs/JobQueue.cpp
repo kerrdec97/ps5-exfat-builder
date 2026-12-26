@@ -42,10 +42,17 @@ struct JobQueue::Entry {
     bool startDespiteHold = false;     // startNow(): may start while the queue is held
     bool persistent = true;            // Job::persistent(): saved in queue.json
     bool autoRetry = true;             // Job::autoRetry()
+    QString retriedAs;                 // rec.retried: the id of the job retry() added for it
 };
 
 namespace {
 QJsonObject variantMapToJson(const QVariantMap& m) { return QJsonObject::fromVariantMap(m); }
+
+// Failed or interrupted, and not run again yet.
+bool retryableState(const JobRecord& r)
+{
+    return !r.retried && (r.state == JobState::Failed || r.state == JobState::Interrupted);
+}
 
 // The drives behind `paths` on which two jobs at a time are slower than one
 // after the other: hard disks, and external drives that do not say what they
@@ -284,6 +291,15 @@ void JobQueue::holdQueue(bool hold)
     if (m_held == hold)
         return;
     m_held = hold;
+    if (hold) {
+        // "Start now" lets a job through a held queue. Holding the queue
+        // (again) is the later word: what was started by hand and still waits
+        // for a free place waits like the rest.
+        std::lock_guard lock(m_mutex);
+        for (const auto& e : m_entries)
+            if (e->rec.state == JobState::Queued)
+                e->startDespiteHold = false;
+    }
     emit heldChanged(hold);
     if (!hold)
         schedule();
@@ -427,22 +443,36 @@ Result<QString> JobQueue::retry(const QString& id)
         return Error(ErrorCode::NotFound, QStringLiteral("That job is no longer in the queue."));
     if (!isTerminal(rec->state))
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Only finished jobs can be retried."));
+    // Asked a second time (the row, the message about the failure and Home all
+    // offer it): the job that was added then is the answer, not another copy.
+    if (rec->retried) {
+        QString earlier;
+        {
+            std::lock_guard lock(m_mutex);
+            earlier = e->retriedAs;
+        }
+        if (!earlier.isEmpty() && find(earlier))
+            return earlier;
+    }
     // An interrupted job from an earlier session is kept in queue.json until
     // it is dealt with: once retried, it is not restored again at the next
     // start (the retry is the job now). The row stays for this session, and
     // does not offer another retry: that one has its own.
-    const auto mark = [&](bool retried) {
+    const bool wasRetried = rec->retried;
+    const auto mark = [&](bool retried, const QString& as = {}) {
         std::lock_guard lock(m_mutex);
         e->rec.retried = retried;
+        e->retriedAs = as;
     };
     mark(true);
     auto again = enqueue(rec->kind, rec->parameters, rec->overrides); // saves the queue
     if (!again.ok()) {
-        mark(false);
+        mark(wasRetried);
         if (rec->state == JobState::Interrupted)
             persist();
         return again;
     }
+    mark(true, *again);
     emit jobChanged(id);
     return again;
 }
@@ -457,6 +487,13 @@ QStringList JobQueue::retryFailed(QStringList* refused)
         else if (refused)
             *refused << QStringLiteral("%1: %2").arg(r.title, again.error().message);
     }
+    if (refused) {
+        // Left out of retryable(): said, so that "all" is not taken to include them.
+        std::lock_guard lock(m_mutex);
+        for (const auto& e : m_entries)
+            if (!e->autoRetry && retryableState(e->rec) && !(e->rec.runsWhileHeld && !e->persistent))
+                *refused << QStringLiteral("%1: it may already have changed something on the console. Retry it by itself.").arg(e->rec.title);
+    }
     return added;
 }
 
@@ -468,9 +505,10 @@ std::vector<JobRecord> JobQueue::retryable() const
     std::lock_guard lock(m_mutex);
     for (const auto& e : m_entries)
         // Not what the app does by itself (an update check): the user did not
-        // ask for it, and no list shows it.
-        if (!e->rec.retried && (e->rec.state == JobState::Failed || e->rec.state == JobState::Interrupted)
-            && !(e->rec.runsWhileHeld && !e->persistent))
+        // ask for it, and no list shows it. Nor a job whose first attempt may
+        // have changed something on the console (a payload sent, an install
+        // started): the user retries that one by itself, knowing what it does.
+        if (retryableState(e->rec) && !(e->rec.runsWhileHeld && !e->persistent) && e->autoRetry)
             out.push_back(e->rec);
     return out;
 }
@@ -1133,8 +1171,9 @@ Status JobQueue::restoreQueue()
         // A record the user can retry, but that never starts by itself.
         const QString savedState = o.value(QStringLiteral("state")).toString();
         const bool wasRunning = savedState != jobStateName(JobState::Queued);
-        const auto keepRecord = [&](JobRecord rec, const QString& why, bool fresh) {
+        const auto keepRecord = [&](JobRecord rec, const QString& why, bool fresh, bool autoRetry = true) {
             auto e = std::make_shared<Entry>();
+            e->autoRetry = autoRetry;
             e->rec = std::move(rec);
             e->rec.id = newId();
             e->rec.kind = kind;
@@ -1157,7 +1196,7 @@ Status JobQueue::restoreQueue()
             rec.phases = j->phases();
             rec.parameters = j->parameters();
             rec.overrides = j->settingsOverrides;
-            keepRecord(std::move(rec), why, fresh);
+            keepRecord(std::move(rec), why, fresh, j->autoRetry());
         };
         auto job = m_factory.create(kind, params, overrides);
         if (!job.ok()) {

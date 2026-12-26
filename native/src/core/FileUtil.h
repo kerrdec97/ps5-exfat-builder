@@ -274,6 +274,10 @@ Result<ShortcutFile> shortcutFile(const QString& path);
 // system's reason, or, when the drive is full, InsufficientSpace and what to
 // do about it (such a job is not tried again by itself).
 Error fileError(const QString& userMessage, const QFileDevice& file);
+// The same for a file that could not be given the size `wantedSize`
+// (QFile::resize): Qt gives no reason for that, so the drive is asked whether
+// it has the room.
+Error fileError(const QString& userMessage, const QFileDevice& file, qint64 wantedSize);
 
 // Flushes Qt's buffer and the operating system's cache of an open file to the
 // drive (FlushFileBuffers / fsync), so a verified image survives a power cut

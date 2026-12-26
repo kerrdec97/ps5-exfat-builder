@@ -416,7 +416,7 @@ Status ImageWriter::resize(qint64 size)
         FW_TRY(writeZeros(m_fileEnd, size - m_fileEnd));
     FW_TRY(flushBuffer());
     if (!m_file.resize(size))
-        return fileError(QStringLiteral("Could not set the image size. The drive may be full."), m_file);
+        return fileError(QStringLiteral("Could not set the image size. The drive may be full."), m_file, size);
     m_fileEnd = size;
     return success();
 }

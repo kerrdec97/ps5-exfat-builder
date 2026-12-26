@@ -99,7 +99,18 @@ image is now really read back from the disk (see Checks below). All numbers:
   same hard disk"), and a job that fits only once another has finished waits for
   it instead of filling the drive. The row says what it waits for.
 * Retry all that failed, Run next, Move to the end, Remove all waiting jobs, and
-  the time left for the whole queue.
+  the time left for the whole queue. "Retry all" leaves out a job that may
+  already have changed something on the console (a payload that was sent) and
+  names it; Retry on its own row still runs it.
+* The room that running jobs still need is counted more carefully: a job that
+  asks twice keeps what it asked for first, what the drive lost is not taken off
+  every job, and a job that has ended does not make the others look further
+  along than they are. Two jobs that ask at the same moment cannot both be given
+  the same room.
+* Pausing the queue also holds a job that was started by hand and still waits
+  for its turn. Retry pressed twice (row, message, Home) adds one job, not two.
+* A drive that fills up at the moment an image is given its size is reported as
+  a full drive (before: "Could not set the image size" with "Unknown error").
 * A job that runs is saved as running, so a crash brings it back as interrupted.
   A saved queue that cannot be opened is not overwritten. A crashed job's
   temporary folder is removed at the next start instead of a day later.

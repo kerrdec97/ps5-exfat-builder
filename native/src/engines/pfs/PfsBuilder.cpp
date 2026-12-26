@@ -743,7 +743,7 @@ Result<BuildStats> writeFolderImageFromArchive(SourcePlan& plan, const archive::
             FW_TRY(put(L.inodes[size_t(L.fileInode[i])].db[0] * bs, f.content));
         }
         if (!out.resize(size))
-            return fileError(QStringLiteral("Could not set the image size. The drive may be full."), out);
+            return fileError(QStringLiteral("Could not set the image size. The drive may be full."), out, size);
         if (!out.flush())
             return fileError(QStringLiteral("Could not write the image."), out);
     }

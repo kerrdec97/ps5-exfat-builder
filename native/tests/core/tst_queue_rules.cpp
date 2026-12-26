@@ -227,6 +227,125 @@ private slots:
         QCOMPARE(SpaceShare::neededByOthers(root, 1000), qint64(0));
     }
 
+    // A job asks for room more than once (a One Shot for all of it, then each
+    // step for its own part): the later, smaller question does not give away
+    // what the job still needs. A larger one takes its place.
+    void aLaterSmallerQuestionKeepsWhatTheJobStillNeeds()
+    {
+        double done = 0.0;
+        SpaceShare first(QStringLiteral("First"), [&] { return done; });
+        SpaceShare second(QStringLiteral("Second"), [] { return 0.0; });
+        const QString root = QStringLiteral("X:/");
+        const auto asFirst = [&](qint64 bytes, qint64 available) {
+            SpaceShareScope scope(&first);
+            SpaceShare::claim(root, bytes, available);
+        };
+        const auto secondSees = [&](qint64 available) {
+            SpaceShareScope scope(&second);
+            return SpaceShare::neededByOthers(root, available);
+        };
+        asFirst(600, 1000);
+        asFirst(10, 1000);
+        QCOMPARE(secondSees(1000), qint64(600));
+        done = 0.5; // half of it written
+        asFirst(10, 700);
+        QCOMPARE(secondSees(700), qint64(300));
+        asFirst(900, 700);
+        QCOMPARE(secondSees(700), qint64(900));
+        done = 1.0;
+        QCOMPARE(secondSees(700), qint64(0));
+    }
+
+    // What the drive has lost since is what all the jobs wrote together: it is
+    // taken off their sum once, not off each of them.
+    void theDrivesLossIsCountedOnceForSeveralJobs()
+    {
+        double a = 0.0, b = 0.0;
+        SpaceShare first(QStringLiteral("First"), [&] { return a; });
+        SpaceShare second(QStringLiteral("Second"), [&] { return b; });
+        SpaceShare third(QStringLiteral("Third"), [] { return 0.0; });
+        const QString root = QStringLiteral("X:/");
+        {
+            SpaceShareScope scope(&first);
+            SpaceShare::claim(root, 60, 200);
+        }
+        {
+            SpaceShareScope scope(&second);
+            SpaceShare::claim(root, 60, 190);
+        }
+        SpaceShareScope scope(&third);
+        QCOMPARE(SpaceShare::neededByOthers(root, 190), qint64(110));
+        a = b = 0.5; // 30 written by each
+        QCOMPARE(SpaceShare::neededByOthers(root, 140), qint64(60));
+        a = b = 0.8; // everything written, both verify
+        QCOMPARE(SpaceShare::neededByOthers(root, 80), qint64(0));
+    }
+
+    // A job that has ended leaves its files on the drive: that loss is not
+    // what the jobs still running have written.
+    void whatAFinishedJobWroteIsNotTakenOffTheOthers()
+    {
+        double b = 0.0;
+        auto first = std::make_unique<SpaceShare>(QStringLiteral("First"), [] { return 0.0; });
+        SpaceShare second(QStringLiteral("Second"), [&] { return b; });
+        SpaceShare third(QStringLiteral("Third"), [] { return 0.0; });
+        const QString root = QStringLiteral("X:/");
+        {
+            SpaceShareScope scope(first.get());
+            SpaceShare::claim(root, 60, 200);
+        }
+        {
+            SpaceShareScope scope(&second);
+            SpaceShare::claim(root, 100, 190);
+        }
+        first.reset(); // wrote its 60 and ended
+        b = 0.1;       // 10 of 100 written
+        SpaceShareScope scope(&third);
+        QCOMPARE(SpaceShare::neededByOthers(root, 120), qint64(90));
+    }
+
+    // Nor is what the asking job wrote itself since its first question.
+    void whatTheAskingJobWroteIsNotTakenOffTheOthers()
+    {
+        SpaceShare first(QStringLiteral("First"), [] { return 0.0; });
+        SpaceShare second(QStringLiteral("Second"), [] { return 0.0; });
+        const QString root = QStringLiteral("X:/");
+        {
+            SpaceShareScope scope(&first);
+            SpaceShare::claim(root, 600, 1000);
+        }
+        SpaceShareScope scope(&second);
+        SpaceShare::claim(root, 100, 1000);
+        QCOMPARE(SpaceShare::neededByOthers(root, 900), qint64(600)); // its own 100 are written
+    }
+
+    // The question and the claim are one step (two jobs that start together).
+    void roomIsCheckedAndTakenInOneStep()
+    {
+        SpaceShare first(QStringLiteral("First"), [] { return 0.0; });
+        SpaceShare second(QStringLiteral("Second"), [] { return 0.0; });
+        SpaceShare third(QStringLiteral("Third"), [] { return 0.0; });
+        const QString root = QStringLiteral("X:/");
+        QVERIFY(SpaceShare::claimIfRoom(root, 5, 5, 5)); // no job on this thread: the drive as it is
+        QVERIFY(!SpaceShare::claimIfRoom(root, 10, 10, 5));
+        {
+            SpaceShareScope scope(&first);
+            QVERIFY(SpaceShare::claimIfRoom(root, 650, 600, 1000));
+        }
+        {
+            SpaceShareScope scope(&second);
+            qint64 others = -1;
+            QString who;
+            QVERIFY(!SpaceShare::claimIfRoom(root, 500, 450, 1000, &others, &who));
+            QCOMPARE(others, qint64(600));
+            QCOMPARE(who, QStringLiteral("First"));
+            QCOMPARE(SpaceShare::neededByOthers(root, 1000), qint64(600));
+            QVERIFY(SpaceShare::claimIfRoom(root, 400, 350, 1000, &others));
+        }
+        SpaceShareScope scope(&third);
+        QCOMPARE(SpaceShare::neededByOthers(root, 1000), qint64(950)); // a refused question claimed nothing
+    }
+
     // Two builds on one hard disk take longer together than one after the
     // other. SSDs and "No limit" run both.
     void oneJobAtATimeOnAHardDisk_data()
@@ -295,7 +414,7 @@ private slots:
                                            {{QStringLiteral("fail"), true}, {QStringLiteral("system"), true}, {QStringLiteral("fleeting"), true},
                                             {QStringLiteral("once"), true}}));
         auto report = q.enqueue(kFake, params(QStringLiteral("Create a problem report"), 1,
-                                              {{QStringLiteral("fail"), true}, {QStringLiteral("system"), true}, {QStringLiteral("once"), true}}));
+                                              {{QStringLiteral("fail"), true}, {QStringLiteral("system"), true}}));
         QVERIFY(reaches(q, own, JobState::Failed) && reaches(q, report, JobState::Failed));
         QCOMPARE(q.retryableCount(), 1);
         QCOMPARE(q.retryFailed().size(), 1);
@@ -451,6 +570,71 @@ private slots:
         }
         auto build = m_reg.jobs.create(QStringLiteral("image.exfat.build"), {});
         QVERIFY(build.ok() && build.value()->autoRetry());
+    }
+
+    // "Start now" lets jobs through a paused queue. Pausing after that is the
+    // later word: one of them that still waits for its turn waits like the rest.
+    void pausingHoldsWhatWasStartedByHandAndStillWaits()
+    {
+        auto s = store();
+        JobQueue q(*s, m_reg.jobs);
+        q.holdQueue(true);
+        auto a = q.enqueue(kFake, params(QStringLiteral("Long"), 30, {{QStringLiteral("stepMs"), 25}}));
+        auto b = q.enqueue(kFake, params(QStringLiteral("Next")));
+        q.startNow(QStringList{*a, *b});
+        QVERIFY(reaches(q, a, JobState::Running));
+        QCOMPARE(stateOf(q, b), JobState::Queued);
+        q.holdQueue(false); // Resume, then Pause again
+        q.holdQueue(true);
+        QVERIFY(reaches(q, a, JobState::Succeeded));
+        QTest::qWait(200);
+        QCOMPARE(stateOf(q, b), JobState::Queued);
+        q.holdQueue(false);
+        QVERIFY(reaches(q, b, JobState::Succeeded));
+    }
+
+    // Retry is offered by the row, by the message about the failure and by
+    // Home: asked twice, it is still one new job.
+    void retryingTwiceGivesOneJob()
+    {
+        auto s = store();
+        JobQueue q(*s, m_reg.jobs);
+        auto bad = q.enqueue(kFake, params(QStringLiteral("Bad"), 1, {{QStringLiteral("fail"), true}}));
+        QVERIFY(reaches(q, bad, JobState::Failed));
+        q.holdQueue(true);
+        const auto first = q.retry(*bad), second = q.retry(*bad);
+        QVERIFY(first.ok() && second.ok());
+        QCOMPARE(*second, *first);
+        QCOMPARE(q.records().size(), size_t(2));
+        // Once that job is gone, asking again is a new job.
+        QVERIFY(q.remove(*first));
+        const auto third = q.retry(*bad);
+        QVERIFY(third.ok());
+        QVERIFY(*third != *first);
+        QCOMPARE(q.records().size(), size_t(2));
+        QCOMPARE(q.removeWaiting(), 1);
+    }
+
+    // What may already have changed something on the console (a payload sent)
+    // is not repeated with all the others: it is named, and retried by itself.
+    void retryAllLeavesWhatMayHaveChangedTheConsole()
+    {
+        auto s = store();
+        JobQueue q(*s, m_reg.jobs);
+        auto build = q.enqueue(kFake, params(QStringLiteral("Build"), 1, {{QStringLiteral("fail"), true}}));
+        auto payload = q.enqueue(kFake, params(QStringLiteral("Send payload"), 1, {{QStringLiteral("fail"), true}, {QStringLiteral("once"), true}}));
+        QVERIFY(reaches(q, build, JobState::Failed) && reaches(q, payload, JobState::Failed));
+        QCOMPARE(q.retryableCount(), 1);
+        q.holdQueue(true);
+        QStringList refused;
+        const QStringList again = q.retryFailed(&refused);
+        QCOMPARE(again.size(), 1);
+        QCOMPARE(q.record(again.first())->title, QStringLiteral("Build"));
+        QCOMPARE(refused.size(), 1);
+        QVERIFY2(refused.first().startsWith(QStringLiteral("Send payload: ")), qPrintable(refused.first()));
+        QVERIFY(!q.record(*payload)->retried);
+        QVERIFY(q.retry(*payload).ok()); // by itself, as before
+        QCOMPARE(q.removeWaiting(), 2);
     }
 
     // "Retry all" runs each job that failed once more, once.

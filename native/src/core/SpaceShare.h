@@ -39,6 +39,12 @@ public:
     // The calling thread's job is going to write `bytes` there, or cannot
     // because of the others. Nothing without a scope.
     static void claim(const QString& root, qint64 bytes, qint64 available);
+    // Both in one step, so that two jobs that ask at the same moment cannot
+    // each be told that the same room is theirs: true, with the claim made,
+    // when `need` (the bytes and the reserve) fits beside what the others
+    // still need (`others`, and `title` of the one that needs the most).
+    static bool claimIfRoom(const QString& root, qint64 need, qint64 bytes, qint64 available, qint64* others = nullptr,
+                            QString* title = nullptr);
     static void noteBlocked(const QString& byTitle);
 
     struct State;

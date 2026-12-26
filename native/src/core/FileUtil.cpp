@@ -782,11 +782,9 @@ Status ensureFreeSpaceOr(const QString& path, qint64 requiredBytes, qint64 margi
     if (ds->available >= need) {
         // Room there is, but part of it may be what another job is about to use.
         QString other;
-        const qint64 others = SpaceShare::neededByOthers(ds->rootPath, ds->available, &other);
-        if (ds->available - others >= need) {
-            SpaceShare::claim(ds->rootPath, required, ds->available);
+        qint64 others = 0;
+        if (SpaceShare::claimIfRoom(ds->rootPath, need, required, ds->available, &others, &other))
             return success();
-        }
         SpaceShare::noteBlocked(other);
         return Error(ErrorCode::InsufficientSpace,
                      QStringLiteral("Not enough space on %1 while \"%2\" is running: it still needs %3 there. Run this job after it.")
@@ -1142,6 +1140,15 @@ Result<ShortcutFile> shortcutFile(const QString& path)
     return ShortcutFile{f.size(), f.fileTime(QFileDevice::FileModificationTime)};
 }
 
+namespace {
+Error driveFullError(const QString& userMessage, const QString& detail)
+{
+    return Error(ErrorCode::InsufficientSpace,
+                 QStringLiteral("The drive ran out of space. Free some space or choose another folder, then try again."),
+                 userMessage + QStringLiteral(" ") + detail);
+}
+} // namespace
+
 Error fileError(const QString& userMessage, const QFileDevice& file)
 {
     bool full = file.error() == QFileDevice::ResourceError;
@@ -1151,12 +1158,35 @@ Error fileError(const QString& userMessage, const QFileDevice& file)
     if (!full && file.error() == QFileDevice::WriteError)
         full = file.errorString() == qt_error_string(ERROR_DISK_FULL)
                || file.errorString() == qt_error_string(ERROR_HANDLE_DISK_FULL);
+#else
+    // Qt calls running out of file handles a resource error too (open()).
+    if (full && (file.errorString() == qt_error_string(EMFILE) || file.errorString() == qt_error_string(ENFILE)))
+        full = false;
+    if (!full && (file.error() == QFileDevice::WriteError || file.error() == QFileDevice::ResizeError))
+        full = file.errorString() == qt_error_string(ENOSPC) || file.errorString() == qt_error_string(EDQUOT);
 #endif
     if (full)
-        return Error(ErrorCode::InsufficientSpace,
-                     QStringLiteral("The drive ran out of space. Free some space or choose another folder, then try again."),
-                     userMessage + QStringLiteral(" ") + file.errorString());
+        return driveFullError(userMessage, file.errorString());
     return Error(ErrorCode::IoError, userMessage, file.errorString());
+}
+
+Error fileError(const QString& userMessage, const QFileDevice& file, qint64 wantedSize)
+{
+    const Error e = fileError(userMessage, file);
+    if (e.code == ErrorCode::InsufficientSpace)
+        return e;
+    // Qt does not say why a file could not get its size (on Windows its text
+    // is "Unknown error"). The drive does: it keeps the room for the new size
+    // at once (NTFS, exFAT), and has less than that.
+    QString path = QDir::fromNativeSeparators(file.fileName());
+    if (path.startsWith(QStringLiteral("//?/UNC/")))
+        path = QStringLiteral("//") + path.mid(8);
+    else if (path.startsWith(QStringLiteral("//?/")))
+        path = path.mid(4);
+    const qint64 more = wantedSize - file.size();
+    if (const auto space = diskSpace(QFileInfo(path).absolutePath()); space.ok() && more > 0 && more > space->available)
+        return driveFullError(userMessage, QStringLiteral("%1 more bytes wanted, %2 free (%3)").arg(more).arg(space->available).arg(file.errorString()));
+    return e;
 }
 
 Status flushToDisk(QFile& file, const QString& displayName)

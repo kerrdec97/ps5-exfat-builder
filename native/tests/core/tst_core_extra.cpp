@@ -31,8 +31,14 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #else
+#include <sys/resource.h>
 #include <utime.h>
 #endif
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <vector>
 
 using namespace fw;
 
@@ -913,6 +919,59 @@ private slots:
         QCOMPARE(a.readAll().count('x'), 1);
 #else
         QSKIP("Only Linux can be made to refuse in a test");
+#endif
+    }
+
+    // An image is given its size before it is written. On a drive that keeps
+    // the room for it at once (NTFS, exFAT) that is where a full drive shows:
+    // it is said as a full drive, not as "could not set the size".
+    void aSizeTheDriveHasNoRoomForIsAFullDrive()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        auto space = diskSpace(tmp.path());
+        QVERIFY(space.ok());
+        QFile f(tmp.filePath(QStringLiteral("image.bin")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        if (f.resize(space->available + (qint64(64) << 30))) { // the size `wanted` below
+            f.resize(0);
+            QSKIP("This drive gives a file any size without keeping the room for it.");
+        }
+        const qint64 wanted = space->available + (qint64(64) << 30);
+        const Error e = fileError(QStringLiteral("Could not set the image size."), f, wanted);
+        QVERIFY2(e.code == ErrorCode::InsufficientSpace, qPrintable(e.toLogString()));
+        // A size the drive has the room for was refused for another reason.
+        QCOMPARE(fileError(QStringLiteral("Could not set the image size."), f, 4096).code, ErrorCode::IoError);
+        QCOMPARE(f.size(), qint64(0)); // nothing was written
+    }
+
+    // Qt calls running out of file handles a "resource error", as it calls a
+    // full drive: the two are told apart, or the advice is to free space.
+    void tooManyOpenFilesIsNotAFullDrive()
+    {
+#ifdef Q_OS_UNIX
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        struct rlimit before {};
+        QVERIFY(::getrlimit(RLIMIT_NOFILE, &before) == 0);
+        struct rlimit low = before;
+        low.rlim_cur = std::min<rlim_t>(before.rlim_cur, 96);
+        QVERIFY(::setrlimit(RLIMIT_NOFILE, &low) == 0);
+        std::vector<std::unique_ptr<QFile>> open;
+        std::optional<Error> refused;
+        for (int i = 0; i < 200 && !refused; ++i) {
+            auto f = std::make_unique<QFile>(tmp.filePath(QString::number(i)));
+            if (f->open(QIODevice::WriteOnly))
+                open.push_back(std::move(f));
+            else
+                refused = fileError(QStringLiteral("Could not create the file."), *f);
+        }
+        open.clear();
+        QVERIFY(::setrlimit(RLIMIT_NOFILE, &before) == 0);
+        QVERIFY2(refused.has_value(), "200 files could be opened with a limit of 96");
+        QVERIFY2(refused->code == ErrorCode::IoError, qPrintable(refused->toLogString()));
+#else
+        QSKIP("Windows has no such limit to lower in a test");
 #endif
     }
 };
