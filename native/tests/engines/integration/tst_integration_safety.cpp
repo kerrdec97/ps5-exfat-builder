@@ -981,6 +981,27 @@ private slots:
             QVERIFY(f.open(QIODevice::ReadWrite) && f.seek(list) && f.write(zeros) == zeros.size());
         }
         QVERIFY(refusedEverywhere(wiped, QStringLiteral("belong to no file")));
+        // Inside a container that image is as it was put in: a conversion says
+        // so and goes on, the same on the short way (read through the
+        // container) and on the long one (unpacked first, which a build
+        // setting decides), not converted by one and refused by the other.
+        {
+            const QString boxedWiped = dir + QStringLiteral("/boxed-wiped.ffpfsc");
+            auto boxed = m_env->runDirect(QStringLiteral("image.pfs.build"), {{QStringLiteral("source"), wiped},
+                                                                             {QStringLiteral("output"), boxedWiped},
+                                                                             {QStringLiteral("format"), QStringLiteral("ffpfsc")}});
+            QVERIFY2(boxed.ok(), boxed.ok() ? "" : qPrintable(boxed.error().toLogString()));
+            for (const bool unpackFirst : {false, true}) {
+                QVERIFY(m_env->store->setValue(pfs::keys::kCompressFiles, unpackFirst).ok());
+                const auto restore = qScopeGuard([&] { (void)m_env->store->setValue(pfs::keys::kCompressFiles, false); });
+                const QString made = dir + (unpackFirst ? QStringLiteral("/w-long.ffpfs") : QStringLiteral("/w-short.ffpfs"));
+                auto r = m_env->runDirect(integration::kConvertJob, {{QStringLiteral("image"), boxedWiped}, {QStringLiteral("format"), QStringLiteral("ffpfs")},
+                                                                    {QStringLiteral("output"), made}});
+                QVERIFY2(r.ok(), r.ok() ? "" : qPrintable(r.error().toLogString()));
+                QVERIFY2(r->warnings.join(u'\n').contains(QStringLiteral("belong to no file")), qPrintable(r->warnings.join(u'\n')));
+                QVERIFY(QFile::remove(made));
+            }
+        }
 
         // A container around one image, cut short (a copy that was interrupted):
         // the image inside reads as zeros behind the cut.

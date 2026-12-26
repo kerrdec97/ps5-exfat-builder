@@ -391,11 +391,16 @@ private:
     // The extraction takes Extracting from `extractFrom` on (the first part
     // of it went to unpacking a container), the build takes Building.
     Result<JobOutcome> repack(JobContext& ctx, const QString& source, const QString& from, const QString& stage,
-                              double extractFrom = 0.0)
+                              double extractFrom = 0.0, bool unwrapped = false)
     {
         QJsonObject ex{{QStringLiteral("image"), source}, {QStringLiteral("output"), stage}};
         if (isPfsFormat(from))
             ex.insert(QStringLiteral("deep"), true);
+        // The same container must not convert with one build setting and
+        // fail with another: what the short way only says about the image
+        // inside (see FileTree), this way only says too.
+        if (unwrapped)
+            ex.insert(QStringLiteral("unwrapped"), true);
         ChildStage extracting(ctx.progress, 0, extractFrom, 1.0);
         FW_TRY_ASSIGN(JobOutcome extracted, runChild(ctx, engineOf(from) + QStringLiteral(".extract"), ex, &extracting));
         // The extraction keeps its files when its own check is cancelled, but
@@ -450,7 +455,7 @@ private:
         const QString innerPath = QDir(unpacked).filePath(inner);
         if (!QFileInfo(innerPath).isFile())
             return Error(ErrorCode::CorruptData, QStringLiteral("%1 was not found inside %2.").arg(inner, QFileInfo(image()).fileName()));
-        auto built = repack(ctx, innerPath, innerFormat, QDir(ctx.tempDir).filePath(QStringLiteral("converted")), 0.5);
+        auto built = repack(ctx, innerPath, innerFormat, QDir(ctx.tempDir).filePath(QStringLiteral("converted")), 0.5, true);
         if (built.ok())
             built->warnings = ex.warnings + built->warnings;
         return built;

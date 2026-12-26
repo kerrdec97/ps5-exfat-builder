@@ -143,6 +143,41 @@ bool amprIndexesDifferOnlyInTimes(const QByteArray& a, const QByteArray& b)
     return std::memcmp(a.constData() + recordsEnd, b.constData() + recordsEnd, size_t(a.size() - recordsEnd)) == 0;
 }
 
+namespace {
+// Path as looked up -> the path as written (a file system that tells upper
+// and lower case apart opens that one) and the size; the first row of a path
+// counts, as in a lookup.
+std::optional<std::map<QByteArray, std::pair<QByteArray, quint64>>> listingOf(const QByteArray& index)
+{
+    const qint64 headerSize = 48;
+    if (index.size() < headerSize || std::memcmp(index.constData(), "AMPRIDX3", 8) != 0 || getU32(index.constData() + 12) != 24)
+        return std::nullopt;
+    const quint64 rows = getU64(index.constData() + 16), blobSize = getU64(index.constData() + 24);
+    const quint64 room = quint64(index.size() - headerSize);
+    if (rows > room / 24 || blobSize > room - rows * 24)
+        return std::nullopt;
+    const char* blob = index.constData() + headerSize + qint64(rows) * 24;
+    std::map<QByteArray, std::pair<QByteArray, quint64>> out;
+    for (quint64 r = 0; r < rows; ++r) {
+        const char* rec = index.constData() + headerSize + qint64(r) * 24;
+        const quint64 at = getU32(rec), length = getU32(rec + 4);
+        if (at > blobSize || length > blobSize - at)
+            return std::nullopt;
+        const QByteArray path(blob + at, qsizetype(length));
+        out.emplace(keyFor(path), std::make_pair(path, getU64(rec + 8)));
+    }
+    return out;
+}
+} // namespace
+
+std::optional<bool> amprIndexesListTheSameFiles(const QByteArray& a, const QByteArray& b)
+{
+    const auto x = listingOf(a), y = listingOf(b);
+    if (!x || !y)
+        return std::nullopt;
+    return *x == *y;
+}
+
 // ---- the stand-alone tool --------------------------------------------------------------
 
 bool amprToolSkips(const QByteArray& indexedPath)
@@ -310,11 +345,15 @@ AmprIndexDecision decideAmprIndex(AmprMode mode, const AmprIndexState& state, co
         d.action = kept;
         // Kept whatever it lists. Whether it still lists this game is worth a
         // word: the runtime goes by the names and sizes in it. (A game with
-        // asset packs has an index of the files inside the packs.)
+        // asset packs has an index of the files inside the packs.) What is
+        // compared is the list, not the bytes: another tool's index of the
+        // same files (other order, other padding) is not out of date, and of
+        // one in a layout this app cannot read nothing is claimed.
         if (!state.hasAssetPacks) {
             const QByteArray index = fresh();
             const Result<QByteArray> old = index.isEmpty() ? Result<QByteArray>(QByteArray()) : existing();
-            d.stale = !index.isEmpty() && old.ok() && old.value() != index && !amprIndexesDifferOnlyInTimes(old.value(), index);
+            if (!index.isEmpty() && old.ok() && old.value() != index)
+                d.stale = amprIndexesListTheSameFiles(old.value(), index) == std::optional<bool>(false);
         }
         return d;
     }

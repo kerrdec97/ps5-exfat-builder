@@ -725,7 +725,11 @@ public:
         // A folder whose list was wiped looks empty, and the check below
         // compares the extracted files with that same short list: it would
         // pass with the folder's files missing (as the stand-alone check says).
-        if (const QString lost = tree.lostFilesHint(); !lost.isEmpty())
+        // "unwrapped": the image came out of a container as it was put in,
+        // which is said and not refused (as the check of such an image, and
+        // the conversion that reads it through its container).
+        const QString lost = tree.lostFilesHint();
+        if (!lost.isEmpty() && !m_p.value(QStringLiteral("unwrapped")).toBool())
             return Error(ErrorCode::CorruptData,
                          QStringLiteral("The image is damaged: %1. It was not extracted, because those files would be missing "
                                         "without a word. Build the image again from the game's folder.")
@@ -785,6 +789,8 @@ public:
                          .arg(rate(st.bytes, st.elapsedMs)));
         JobOutcome o;
         o.warnings = st.warnings;
+        if (!lost.isEmpty())
+            o.warnings << QStringLiteral("%1: %2.").arg(QFileInfo(m_image).fileName(), lost);
         for (int i = 0; i < st.renamed.size() && i < 20; ++i)
             o.warnings << QStringLiteral("Renamed for this drive: %1").arg(st.renamed[i]);
         if (st.renamed.size() > 20)

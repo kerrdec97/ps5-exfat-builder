@@ -444,15 +444,20 @@ Result<QString> JobQueue::retry(const QString& id)
     if (!isTerminal(rec->state))
         return Error(ErrorCode::InvalidArgument, QStringLiteral("Only finished jobs can be retried."));
     // Asked a second time (the row, the message about the failure and Home all
-    // offer it): the job that was added then is the answer, not another copy.
+    // offer it): the job that was added then is the answer, not another copy,
+    // for as long as it waits or runs. Once it has ended too, "Run again" is
+    // a new run.
     if (rec->retried) {
         QString earlier;
         {
             std::lock_guard lock(m_mutex);
             earlier = e->retriedAs;
         }
-        if (!earlier.isEmpty() && find(earlier))
-            return earlier;
+        if (const auto other = earlier.isEmpty() ? nullptr : find(earlier)) {
+            std::lock_guard lock(m_mutex);
+            if (!isTerminal(other->rec.state))
+                return earlier;
+        }
     }
     // An interrupted job from an earlier session is kept in queue.json until
     // it is dealt with: once retried, it is not restored again at the next

@@ -39,6 +39,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace fw::pfs {
@@ -62,6 +63,12 @@ QByteArray buildAmprIndex(const std::vector<AmprRow>& rows);
 // folder whose files were copied or touched since the build; a build keeps
 // only an identical index (decideAmprIndex).
 bool amprIndexesDifferOnlyInTimes(const QByteArray& a, const QByteArray& b);
+
+// Whether two indexes list the same files (the paths as the runtime looks them
+// up, each with its size), whatever their order, times, padding or the rows a
+// producer kept for names that differ only in case. Nothing when one of them
+// is not an AMPRIDX3 index that can be read: then it cannot be told.
+std::optional<bool> amprIndexesListTheSameFiles(const QByteArray& a, const QByteArray& b);
 
 // ---- the stand-alone AMPR index tool (local folder or console folder) -------------------
 //

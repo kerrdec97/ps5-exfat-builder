@@ -79,6 +79,11 @@ private slots:
         QCOMPARE(r.exitCode, 0);
         for (const char* option : {"--self-test", "--screenshot-pages", "--quit-after", "--version"})
             QVERIFY2(r.out.contains(QLatin1String(option)), qPrintable(r.out));
+        // The help names --help-all: it is answered too, and does not start the app.
+        const Run all = run({QStringLiteral("--help-all")});
+        QVERIFY2(all.ended, "--help-all did not end: the app was started");
+        QCOMPARE(all.exitCode, 0);
+        QVERIFY2(all.out.contains(QLatin1String("--self-test")), qPrintable(all.out));
     }
 
     void aWrongOptionIsSaidAndTheProgramEnds()

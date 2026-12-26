@@ -66,8 +66,12 @@ image is now really read back from the disk (see Checks below). All numbers:
   like any other cut-off image, also when the files are unpacked first.
 * A PFS build that keeps the game's own `ampr_emu.index` (the default, as
   Lazy_MkPFS does) says so when that index no longer lists the game's files, for
-  example after a backport added libraries. exFAT and FFPKG builds write a
-  current index, as before.
+  example after a backport added libraries. What counts is the list of files:
+  another tool's index of the same files is not called out of date. exFAT and
+  FFPKG builds write a current index, as before.
+* A container around a damaged `.exfat` converts the same way whatever the
+  build settings are: with a warning about the image inside. Before, the route
+  that unpacks first (per-file compression on) refused what the other accepted.
 * **An extraction that was cut short while it checked its files can be run
   again.** If the app was ended (a crash, a power cut) while an `.exfat`
   extraction read its files back, the next try refused the half-made folder as
@@ -117,9 +121,11 @@ image is now really read back from the disk (see Checks below). All numbers:
   asks twice keeps what it asked for first, what the drive lost is not taken off
   every job, and a job that has ended does not make the others look further
   along than they are. Two jobs that ask at the same moment cannot both be given
-  the same room.
+  the same room. A job that has written everything and only verifies keeps no
+  other job waiting.
 * Pausing the queue also holds a job that was started by hand and still waits
-  for its turn. Retry pressed twice (row, message, Home) adds one job, not two.
+  for its turn. Retry pressed twice (row, message, Home) adds one job, not two;
+  once that job has ended too, Run again runs it again.
 * A drive that fills up at the moment an image is given its size is reported as
   a full drive (before: "Could not set the image size" with "Unknown error").
 * A job that runs is saved as running, so a crash brings it back as interrupted.
@@ -134,6 +140,7 @@ image is now really read back from the disk (see Checks below). All numbers:
 * `--version` started from a script (its output redirected) prints the version
   and ends. Before, it also showed a message and waited for a click, so a script
   never got past it. Started from the desktop it shows the message as before.
+  `--help`, `--help-all` and a wrong option are answered in the output too.
 
 ### Pages
 

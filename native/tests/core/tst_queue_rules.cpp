@@ -319,6 +319,75 @@ private slots:
         QCOMPARE(SpaceShare::neededByOthers(root, 900), qint64(600)); // its own 100 are written
     }
 
+    // A job that asks again after writing a part (the next step of a One Shot)
+    // keeps what it wrote in its account: the drive's loss holds it too, and a
+    // third job must not take it for progress of the job that has written nothing.
+    void whatAJobWroteBeforeItAskedAgainStaysCounted()
+    {
+        double b = 0.0;
+        SpaceShare first(QStringLiteral("First"), [] { return 0.0; });
+        SpaceShare second(QStringLiteral("Second"), [&] { return b; });
+        SpaceShare third(QStringLiteral("Third"), [] { return 0.0; });
+        const QString root = QStringLiteral("X:/");
+        {
+            SpaceShareScope scope(&first);
+            SpaceShare::claim(root, 100, 500); // writes nothing yet
+        }
+        {
+            SpaceShareScope scope(&second);
+            SpaceShare::claim(root, 200, 500);
+            b = 0.5; // 100 written: 400 free
+            SpaceShare::claim(root, 100, 400); // its next step
+        }
+        SpaceShareScope scope(&third);
+        QCOMPARE(SpaceShare::neededByOthers(root, 400), qint64(200)); // 100 and 100, not 100
+    }
+
+    // A job that has written everything and only verifies needs no room, also
+    // for a job that has written a part itself (a conversion whose unpacked
+    // files are on the same drive): it is not kept waiting for nothing.
+    void aJobThatOnlyVerifiesKeepsNobodyWaiting()
+    {
+        double a = 0.0, b = 0.0;
+        SpaceShare converting(QStringLiteral("Converting"), [&] { return a; });
+        SpaceShare verifying(QStringLiteral("Verifying"), [&] { return b; });
+        const QString root = QStringLiteral("X:/");
+        {
+            SpaceShareScope scope(&verifying);
+            QVERIFY(SpaceShare::claimIfRoom(root, 100, 100, 205));
+        }
+        SpaceShareScope scope(&converting);
+        QVERIFY(SpaceShare::claimIfRoom(root, 45, 45, 205)); // unpacks 45
+        a = 0.5; // unpacked
+        b = 0.6; // its 100 written, 60 % of the way: it verifies
+        qint64 others = -1;
+        QVERIFY(SpaceShare::claimIfRoom(root, 45, 45, 60, &others)); // the image: 45 of the 60 that are free
+        QCOMPARE(others, qint64(0));
+    }
+
+    // A One Shot asks for all of it, then each step for its part: the step is
+    // part of what was asked before, not room on top of it.
+    void aStepIsPartOfWhatTheJobAskedBefore()
+    {
+        double a = 0.0;
+        SpaceShare oneShot(QStringLiteral("One Shot"), [&] { return a; });
+        SpaceShare other(QStringLiteral("Other"), [] { return 0.0; });
+        const QString root = QStringLiteral("X:/");
+        {
+            SpaceShareScope scope(&other);
+            QVERIFY(SpaceShare::claimIfRoom(root, 100, 100, 320));
+        }
+        SpaceShareScope scope(&oneShot);
+        QVERIFY(SpaceShare::claimIfRoom(root, 200, 200, 320)); // both steps: 100 + 200 of 320
+        qint64 others = -1;
+        QVERIFY(SpaceShare::claimIfRoom(root, 100, 100, 320, &others)); // step 1 of it
+        QCOMPARE(others, qint64(100));
+        a = 0.5; // step 1 written: 220 free
+        QVERIFY(SpaceShare::claimIfRoom(root, 100, 100, 220, &others)); // step 2
+        QCOMPARE(others, qint64(100));
+        QVERIFY(!SpaceShare::claimIfRoom(root, 130, 130, 220, &others)); // more than was asked: no room beside the other
+    }
+
     // The question and the claim are one step (two jobs that start together).
     void roomIsCheckedAndTakenInOneStep()
     {
@@ -612,6 +681,16 @@ private slots:
         QVERIFY(third.ok());
         QVERIFY(*third != *first);
         QCOMPARE(q.records().size(), size_t(2));
+        // And once it has ended (it fails again), "Run again" runs it again:
+        // the row of a finished job must not answer with a job that is over.
+        q.holdQueue(false);
+        QVERIFY(reaches(q, third, JobState::Failed));
+        q.holdQueue(true);
+        const auto fourth = q.retry(*bad);
+        QVERIFY(fourth.ok());
+        QVERIFY(*fourth != *third);
+        QCOMPARE(q.records().size(), size_t(3));
+        QCOMPARE(stateOf(q, fourth), JobState::Queued);
         QCOMPARE(q.removeWaiting(), 1);
     }
 

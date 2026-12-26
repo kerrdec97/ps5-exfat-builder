@@ -52,7 +52,9 @@ bool outputIsRead()
     return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
 #else
     struct stat st {};
-    return ::isatty(STDOUT_FILENO) || (::fstat(STDOUT_FILENO, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISREG(st.st_mode)));
+    // A socket too: that is what a program started by Node or over SSH has.
+    return ::isatty(STDOUT_FILENO)
+           || (::fstat(STDOUT_FILENO, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISREG(st.st_mode) || S_ISSOCK(st.st_mode)));
 #endif
 }
 
@@ -111,7 +113,7 @@ int main(int argc, char* argv[])
             std::fprintf(stderr, "%s\n", qPrintable(parser.errorText()));
             return 1;
         }
-        if (parser.isSet(helpOpt)) {
+        if (parser.isSet(helpOpt) || parser.isSet(QStringLiteral("help-all"))) { // the help lists both
             std::fputs(qPrintable(parser.helpText()), stdout);
             return 0;
         }

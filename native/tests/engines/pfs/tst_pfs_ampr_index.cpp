@@ -23,6 +23,7 @@
 #include <bit>
 #include <functional>
 #include <map>
+#include <QtEndian>
 #include <optional>
 
 using namespace fw;
@@ -359,7 +360,9 @@ Decided decide(AmprMode mode, const std::optional<QByteArray>& dump, const QByte
 
 // With the dump holding `dump` and the game's files giving `fresh`, every
 // mode does what it says; `upToDate`: Auto keeps the dump's index.
-void checkEveryMode(const QByteArray& dump, const QByteArray& fresh, bool upToDate)
+// `outOfDate`: "Add when the dump has none" says that the kept index no longer
+// lists the game's files.
+void checkEveryMode(const QByteArray& dump, const QByteArray& fresh, bool upToDate, bool outOfDate = false)
 {
     for (const AmprMode mode : kModes) {
         const Decided r = decide(mode, dump, fresh);
@@ -373,7 +376,7 @@ void checkEveryMode(const QByteArray& dump, const QByteArray& fresh, bool upToDa
             // Kept whatever it lists; said when it no longer lists the game.
             QVERIFY2(r.d.action == AmprIndexAction::KeptExisting, what);
             QVERIFY(r.d.index.isEmpty());
-            QCOMPARE(r.d.stale, dump != fresh && !amprIndexesDifferOnlyInTimes(dump, fresh));
+            QCOMPARE(r.d.stale, outOfDate);
             break;
         case AmprMode::Refresh:
             QVERIFY2(r.d.action == AmprIndexAction::RebuiltAlways, what);
@@ -526,7 +529,7 @@ private slots:
         QVERIFY2(now.loaded, qPrintable(now.why));
         QCOMPARE(now.rows.size(), size_t(6)); // no apr_emu.log
         QVERIFY(std::any_of(now.rows.begin(), now.rows.end(), [](const RuntimeRow& r) { return r.path == "/app0/data/caf\xc3\xa9.bin"; }));
-        checkEveryMode(kV402Other, fresh, false);
+        checkEveryMode(kV402Other, fresh, false, true); // it lists a file the game does not have
     }
 
     // The dump's index no longer describes the game: something the runtime
@@ -567,7 +570,7 @@ private slots:
         QVERIFY2(a.loaded && b.loaded, qPrintable(a.why + b.why));
         QVERIFY(!(a == b)); // the game can tell them apart
         QCOMPARE(amprIndexesDifferOnlyInTimes(dump, fresh), onlyTimes);
-        checkEveryMode(dump, fresh, false);
+        checkEveryMode(dump, fresh, false, !onlyTimes);
     }
 
     // The dump's index is the one this build would write: kept by Auto.
@@ -621,7 +624,7 @@ private slots:
         for (const QByteArray& dump : {morePadding, dirtyPadding, tail}) {
             QVERIFY(dump != fresh);
             QVERIFY(runtimeLoad(dump) == want);
-            checkEveryMode(dump, fresh, false);
+            checkEveryMode(dump, fresh, false); // and not called out of date: it lists the same files
         }
         // Same size, other bytes (the size check alone does not decide).
         const Decided r = decide(AmprMode::Auto, dirtyPadding, fresh);
@@ -636,7 +639,7 @@ private slots:
         const QByteArray fresh = indexOf(filesOf(kAsciiGame));
         const QByteArray garbage(fresh.size(), 'x');
         QVERIFY(!runtimeLoad(garbage).loaded);
-        checkEveryMode(garbage, fresh, false);
+        checkEveryMode(garbage, fresh, false); // of what cannot be read, nothing is claimed
         const Decided r = decide(AmprMode::Auto, fresh, fresh, false, true, true);
         QCOMPARE(r.d.action, AmprIndexAction::Rebuilt);
         QCOMPARE(r.d.index, fresh);
@@ -667,7 +670,28 @@ private slots:
         QVERIFY(decide(AmprMode::Missing, added, now).d.stale); // a file removed
         QVERIFY(decide(AmprMode::Missing, now, resized).d.stale);
         QVERIFY(!decide(AmprMode::Missing, now, touched).d.stale);
-        QVERIFY(decide(AmprMode::Missing, QByteArray(now.size(), 'x'), now).d.stale);
+        // Another tool's index of the same files is not out of date: the rows
+        // in another order (with the table that finds them left as it is: only
+        // the list is read), and a second row for a name in other case.
+        {
+            const quint64 rows = qFromLittleEndian<quint64>(now.constData() + 16);
+            QVERIFY(rows >= 2);
+            QByteArray swapped = now;
+            const QByteArray first = now.mid(48, 24), last = now.mid(48 + qsizetype(rows - 1) * 24, 24);
+            swapped.replace(48, 24, last);
+            swapped.replace(48 + qsizetype(rows - 1) * 24, 24, first);
+            QVERIFY(swapped != now);
+            QCOMPARE(amprIndexesListTheSameFiles(swapped, now), std::optional<bool>(true));
+            QVERIFY(!decide(AmprMode::Missing, swapped, now).d.stale);
+            QCOMPARE(amprIndexesListTheSameFiles(now, added), std::optional<bool>(false));
+            QCOMPARE(amprIndexesListTheSameFiles(now, resized), std::optional<bool>(false));
+            QCOMPARE(amprIndexesListTheSameFiles(now, touched), std::optional<bool>(true));
+        }
+        // Of an index this app cannot read, nothing is claimed.
+        QCOMPARE(amprIndexesListTheSameFiles(QByteArray(now.size(), 'x'), now), std::nullopt);
+        QVERIFY(!decide(AmprMode::Missing, QByteArray(now.size(), 'x'), now).d.stale);
+        QVERIFY(!decide(AmprMode::Missing, QByteArray("AMPRIDX2") + now.mid(8), now).d.stale);
+        QVERIFY(!decide(AmprMode::Missing, now.left(now.size() / 3), now).d.stale); // cut short
         QCOMPARE(decide(AmprMode::Missing, now, added).d.action, AmprIndexAction::KeptExisting);
         QVERIFY(decide(AmprMode::Missing, now, added).d.index.isEmpty()); // the image is not changed by it
         QVERIFY(!decide(AmprMode::Missing, now, added, true).d.stale);              // asset packs
