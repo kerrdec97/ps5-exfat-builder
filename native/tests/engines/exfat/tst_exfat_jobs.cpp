@@ -978,6 +978,15 @@ private slots:
         QVERIFY2(r.ok(), qPrintable(r.ok() ? QString() : err(r.error())));
         QCOMPARE(r->verification, Verification::Passed);
         QVERIFY2(r->warnings.join(u' ').contains(QStringLiteral("belong to no file")), qPrintable(r->warnings.join(u' ')));
+        // Not extracted: the folder would come out empty and "verified",
+        // because the check compares with the same short list.
+        {
+            auto x = m_env.run(kJobExtract, {{QStringLiteral("image"), all}, {QStringLiteral("output"), path(QStringLiteral("wiped-all-out"))}});
+            QVERIFY2(!x.ok(), "an image whose folder list was wiped was extracted");
+            QCOMPARE(x.error().code, ErrorCode::CorruptData);
+            QVERIFY2(x.error().message.contains(QStringLiteral("belong to no file")), qPrintable(x.error().toLogString()));
+            QVERIFY(!QFileInfo::exists(path(QStringLiteral("wiped-all-out"))));
+        }
 
         // Only its beginning: whole entries follow the end of the list. Such an
         // image is not extracted either: files would be missing.

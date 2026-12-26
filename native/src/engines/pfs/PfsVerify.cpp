@@ -551,6 +551,11 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
     // stay inside `root`. Folders come before their contents (sorted paths).
     std::map<QByteArray, QString> hostDirs{{QByteArray(), QString()}};
     std::map<QByteArray, QSet<QString>> taken;
+    // In a folder that has files already, the working names of the files named
+    // so far: several files are written at the same time, and a later entry
+    // called like one of them ("b.bin.fw.part" beside "b.bin") would replace
+    // the file that is being written, or be removed as its leftover.
+    std::map<QByteArray, QSet<QString>> working;
     // A file is written as its PartFile working name ("<name>.fw.part") until
     // it is whole, and that name is removed first as a leftover: a file whose
     // working name an extracted entry already has (any letter case on
@@ -565,8 +570,10 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
         const QString name = rel(slash < 0 ? path : path.mid(slash + 1));
         QString local = hostEntryName(name);
         QSet<QString>& used = taken[parent];
+        QSet<QString>& inWork = working[parent];
         const auto clashes = [&](const QString& n) {
-            return used.contains(hostNameKey(n)) || (isFile && used.contains(hostNameKey(PartFile::partPathFor(n))));
+            return used.contains(hostNameKey(n)) || (isFile && used.contains(hostNameKey(PartFile::partPathFor(n))))
+                   || inWork.contains(hostNameKey(n));
         };
         if (clashes(local)) {
             const QString stem = local;
@@ -574,6 +581,8 @@ Result<ExtractReport> extractImage(const QString& image, const QString& outputDi
                 local = QStringLiteral("%1 (%2)").arg(stem).arg(k);
         }
         used.insert(hostNameKey(local));
+        if (isFile && !staged)
+            inWork.insert(hostNameKey(PartFile::partPathFor(local)));
         if (local != name)
             rep.renamed << QStringLiteral("%1 → %2").arg(rel(path), local);
         return dir->second.isEmpty() ? local : dir->second + u'/' + local;

@@ -63,6 +63,10 @@ public:
     // folder of it must not (requireIntact()).
     const QStringList& problems() const { return m_problems; }
     Status requireIntact() const;
+    // For an image read through a container: the container's own problems
+    // and warnings count for the image too (a container that was cut short
+    // gives the image's end as zeros).
+    void takeOverFromContainer(const QStringList& problems, const QStringList& warnings);
     // A PFS container around one image: that image's file name ("" otherwise).
     const QString& innerImage() const { return m_innerImage; }
     void setInnerImage(const QString& name) { m_innerImage = name; }

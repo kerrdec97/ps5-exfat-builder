@@ -559,6 +559,38 @@ private slots:
         QCOMPARE(er->renamed.join(u'\n').contains(QStringLiteral("data/a.bin → a.bin (2)")), foldsCase);
     }
 
+    // Into a folder that has files already, each file is written under its
+    // working name and several at the same time: "b.bin.fw.part" of the image
+    // is then the working name of "b.bin" beside it. It takes a free name, so
+    // neither replaces the other while it is written nor is removed as a leftover.
+    void aWorkingNameOfAFileWrittenBesideItIsKept()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString src = tmp.filePath(QStringLiteral("src"));
+        QVERIFY(pfstest::writeFile(src + QStringLiteral("/eboot.bin"), "boot", -1));
+        const QByteArray big = QByteArray(6 * 1024 * 1024, 'b') + "the end";
+        QVERIFY(pfstest::writeFile(src + QStringLiteral("/data/b.bin"), big, -1));
+        QVERIFY(pfstest::writeFile(src + QStringLiteral("/data/b.bin.fw.part"), "named like one too", -1));
+        const QString image = buildFolderImage(src, tmp.filePath(QStringLiteral("game.ffpfs")));
+        QVERIFY(!image.isEmpty());
+        const QString out = tmp.filePath(QStringLiteral("x"));
+        QVERIFY(pfstest::writeFile(out + QStringLiteral("/kept.txt"), "was here before", -1));
+        for (int round = 0; round < 3; ++round) { // the second and third time over the first one's files
+            ExtractOptions o{true, true, 0};
+            o.threads.files = 4;
+            auto er = extractImage(image, out, o, CancellationToken());
+            QVERIFY2(er.ok(), er.ok() ? "" : qPrintable(er.error().toLogString()));
+            QCOMPARE(pfstest::readAll(out + QStringLiteral("/data/b.bin")), big);
+            QCOMPARE(pfstest::readAll(out + QStringLiteral("/data/b.bin.fw.part (2)")), QByteArray("named like one too"));
+            QVERIFY(!QFileInfo::exists(out + QStringLiteral("/data/b.bin.fw.part")));
+            QCOMPARE(pfstest::readAll(out + QStringLiteral("/kept.txt")), QByteArray("was here before"));
+            QCOMPARE(er->files, qint64(3));
+            const QString renamed = er->renamed.join(u'\n');
+            QVERIFY2(renamed.contains(QStringLiteral("data/b.bin.fw.part → b.bin.fw.part (2)")), qPrintable(renamed));
+        }
+    }
+
     // A folder of the image called like a file's working name is never taken
     // for that file's leftover (nor written into): the file gets a free name.
     void aFolderCalledLikeAWorkingNameIsKept()

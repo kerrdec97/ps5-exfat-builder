@@ -295,6 +295,10 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
             ctx.log.info(QStringLiteral("Kept %1 empty folder(s) with .pfskeep markers").arg(p.emptyFolderMarkers));
         if (const QString line = amprActionLogLine(p.amprAction); !line.isEmpty())
             ctx.log.info(line);
+        if (p.amprStale) {
+            outcomeWarnings << amprKeptStaleIndexWarning();
+            ctx.log.warn(outcomeWarnings.back());
+        }
         if (const QString line = amprLeftOutLogLine(p.amprLeftOut); !line.isEmpty())
             ctx.log.warn(line);
     } else if (isFolder) {
@@ -332,6 +336,10 @@ Result<JobOutcome> PfsBuildJob::run(JobContext& ctx)
             ctx.log.info(QStringLiteral("Kept %1 empty folder(s) with .pfskeep markers").arg(p.emptyFolderMarkers));
         if (const QString line = amprActionLogLine(p.amprAction); !line.isEmpty())
             ctx.log.info(line);
+        if (p.amprStale) {
+            outcomeWarnings << amprKeptStaleIndexWarning();
+            ctx.log.warn(outcomeWarnings.back());
+        }
         if (const QString line = amprLeftOutLogLine(p.amprLeftOut); !line.isEmpty())
             ctx.log.warn(line);
     } else {

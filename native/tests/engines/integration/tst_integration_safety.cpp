@@ -963,6 +963,53 @@ private slots:
         }
         QVERIFY(refusedEverywhere(damaged, QStringLiteral("damaged")));
 
+        // The whole list of a folder wiped: the folder looks empty and nothing
+        // in the tree is wrong. Only the clusters of its files tell. A game or
+        // an image made from it would lack them and verify all the same.
+        const QString wiped = dir + QStringLiteral("/wiped.exfat");
+        QVERIFY(QFile::copy(good, wiped));
+        {
+            auto reader = exfat::ExfatReader::open(good);
+            QVERIFY(reader.ok());
+            auto tree = reader.value()->readTree(CancellationToken(), true);
+            QVERIFY(tree.ok());
+            const int i = tree->find(QStringLiteral("data"));
+            QVERIFY(i > 0 && tree->entries[size_t(i)].isDir);
+            const qint64 list = reader.value()->geometry().clusterOffset(tree->entries[size_t(i)].firstCluster);
+            QFile f(wiped);
+            const QByteArray zeros(reader.value()->geometry().clusterBytes(), '\0');
+            QVERIFY(f.open(QIODevice::ReadWrite) && f.seek(list) && f.write(zeros) == zeros.size());
+        }
+        QVERIFY(refusedEverywhere(wiped, QStringLiteral("belong to no file")));
+
+        // A container around one image, cut short (a copy that was interrupted):
+        // the image inside reads as zeros behind the cut.
+        const QString boxedGood = dir + QStringLiteral("/boxed.ffpfs");
+        auto box = m_env->runDirect(QStringLiteral("image.pfs.build"), {{QStringLiteral("source"), good},
+                                                                       {QStringLiteral("output"), boxedGood},
+                                                                       {QStringLiteral("format"), QStringLiteral("ffpfs")}});
+        QVERIFY2(box.ok(), box.ok() ? "" : qPrintable(box.error().toLogString()));
+        const QString cut = dir + QStringLiteral("/cut.ffpfs");
+        QVERIFY(QFile::copy(boxedGood, cut));
+        QVERIFY(QFile::resize(cut, QFileInfo(cut).size() * 2 / 3));
+        {
+            auto tree = integration::openFileTree(cut, CancellationToken());
+            if (tree.ok()) // refused when opened is as good
+                QVERIFY2(!tree.value()->requireIntact().ok(), "a cut-off container around an image counts as intact");
+        }
+        QVERIFY(refusedEverywhere(cut, QStringLiteral("cut off")));
+        // The game's files in a plain PFS image, cut the same way: its own
+        // extraction saves what is left and says so, a conversion must not
+        // build a "verified" image from that.
+        const QString plain = dir + QStringLiteral("/plain.ffpfs"), plainCut = dir + QStringLiteral("/plain-cut.ffpfs");
+        auto folderImage = m_env->runDirect(QStringLiteral("image.pfs.build"), {{QStringLiteral("source"), m_game},
+                                                                               {QStringLiteral("output"), plain},
+                                                                               {QStringLiteral("format"), QStringLiteral("ffpfs")}});
+        QVERIFY2(folderImage.ok(), folderImage.ok() ? "" : qPrintable(folderImage.error().toLogString()));
+        QVERIFY(QFile::copy(plain, plainCut));
+        QVERIFY(QFile::resize(plainCut, QFileInfo(plainCut).size() * 2 / 3));
+        QVERIFY(refusedEverywhere(plainCut, QStringLiteral("cut off")));
+
         const QString half = dir + QStringLiteral("/half.exfat");
         QVERIFY(QFile::copy(good, half));
         QVERIFY(fwtest::writeTextFile(half + QStringLiteral(".edit-journal"), "a journal waiting to be applied"));

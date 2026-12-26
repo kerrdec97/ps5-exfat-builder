@@ -60,6 +60,17 @@ image is now really read back from the disk (see Checks below). All numbers:
   warning. A plain extraction still saves what is there and says so.
 * **An exFAT folder whose list was wiped is noticed**: entries behind the end of
   a list, and clusters in use that belong to no file, fail a check on its own.
+  Such an image is not extracted or converted either, and is no source for a
+  smaller image or a package: the folder would come out empty and "verified".
+* A cut-off container around an `.exfat` or `.ffpkg` file is refused as a source
+  like any other cut-off image, also when the files are unpacked first.
+* A PFS build that keeps the game's own `ampr_emu.index` (the default, as
+  Lazy_MkPFS does) says so when that index no longer lists the game's files, for
+  example after a backport added libraries. exFAT and FFPKG builds write a
+  current index, as before.
+* Extracting a PFS image into a folder that already has files: a file called
+  like another file's working name (`b.bin.fw.part` beside `b.bin`) gets a free
+  name instead of failing the job or being lost.
 * A damaged exFAT image, or one with an interrupted edit, is refused as the
   source of a conversion, a smaller image or a package. Before, the files that
   could not be read were left out.

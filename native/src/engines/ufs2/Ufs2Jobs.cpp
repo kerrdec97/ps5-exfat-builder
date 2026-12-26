@@ -348,6 +348,10 @@ public:
                                      ctx.tempDir, fromArchive));
         if (const QString line = pfs::amprActionLogLine(ampr.action); !line.isEmpty())
             ctx.log.info(line);
+        if (ampr.stale) {
+            outcome.warnings << pfs::amprKeptStaleIndexWarning();
+            ctx.log.warn(outcome.warnings.back());
+        }
         if (const QString line = pfs::amprLeftOutLogLine(ampr.leftOut); !line.isEmpty())
             ctx.log.warn(line);
 

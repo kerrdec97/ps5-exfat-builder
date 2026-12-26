@@ -470,6 +470,33 @@ private slots:
         QVERIFY(!one.isEmpty());
         QCOMPARE(firstDifference(one, two), qint64(-1));
 #endif
+
+        // "Add when the dump has none" keeps the dump's own index; when a file
+        // came after that index was made, the placement says so for the job.
+        const QString own = m_tmp.filePath(QStringLiteral("placed-own"));
+        QVERIFY(QDir().mkpath(own));
+        const QMap<QString, QByteArray> ownFiles = snapshotFolder(src);
+        for (auto it = ownFiles.cbegin(); it != ownFiles.cend(); ++it) {
+            if (it.key().endsWith(u'/'))
+                QVERIFY(QDir().mkpath(own + u'/' + it.key()));
+            else
+                QVERIFY(mktext(own + u'/' + it.key(), it.value()));
+        }
+        QVERIFY(mktext(own + QStringLiteral("/ampr_emu.index"), toolIndex(own)));
+        auto current = scanLocalFolder(own, token);
+        QVERIFY(current.ok());
+        auto keptCurrent = applyAmprIndex(*current, pfs::AmprMode::Missing, m_tmp.filePath(QStringLiteral("placed-temp")));
+        QVERIFY(keptCurrent.ok());
+        QCOMPARE(keptCurrent->action, pfs::AmprIndexAction::KeptExisting);
+        QVERIFY(!keptCurrent->stale);
+        QVERIFY(mktext(own + QStringLiteral("/fakelib/libSceAgc.sprx"), "added by a backport"));
+        auto later = scanLocalFolder(own, token);
+        QVERIFY(later.ok());
+        auto keptStale = applyAmprIndex(*later, pfs::AmprMode::Missing, m_tmp.filePath(QStringLiteral("placed-temp")));
+        QVERIFY(keptStale.ok());
+        QCOMPARE(keptStale->action, pfs::AmprIndexAction::KeptExisting);
+        QVERIFY(keptStale->stale);
+        QVERIFY(keptStale->indexFile.isEmpty()); // the image keeps the dump's
     }
 
     void sourceIsDeletedAfterAVerifiedBuildWithANewIndex()

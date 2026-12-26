@@ -361,16 +361,28 @@ private:
     // extraction undoes an interrupted edit, or says what is wrong with it.
     Result<QString> whyUnpackFirst(JobContext& ctx, QStringList& warnings) const
     {
+        QString settingsSay;
         if (isPfsFormat(target())) {
             const auto format = target() == u"ffpfs" ? pfs::OutputFormat::FolderImage : pfs::OutputFormat::Container;
-            if (const QString why = pfs::archiveStreamProblem(format, pfs::buildOptionsFrom(ctx.settings, 0), true); !why.isEmpty())
-                return why;
+            settingsSay = pfs::archiveStreamProblem(format, pfs::buildOptionsFrom(ctx.settings, 0), true);
         }
+        // A PFS image is looked at in any case: see below.
+        const bool pfsSource = isPfsFormat(formatOfFile(image()));
+        if (!settingsSay.isEmpty() && !pfsSource)
+            return settingsSay;
         auto tree = openFileTree(image(), ctx.token);
         if (ctx.token.isCancelled())
             return Error::cancelled();
         if (!tree.ok())
-            return tree.error().message;
+            return settingsSay.isEmpty() ? tree.error().message : settingsSay;
+        // The extraction of an exFAT or FFPKG image refuses a damaged one. That
+        // of a PFS image saves what is there and says what is missing, which is
+        // right for a rescue and wrong here: the bytes behind the cut come out
+        // as zeros, and the new image would verify against them.
+        if (pfsSource)
+            FW_TRY(tree.value()->requireIntact());
+        if (!settingsSay.isEmpty())
+            return settingsSay;
         warnings = tree.value()->warnings();
         return imageFeedProblem(*tree.value());
     }

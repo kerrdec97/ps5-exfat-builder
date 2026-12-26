@@ -259,6 +259,14 @@ QString amprActionLogLine(AmprIndexAction action)
     return {};
 }
 
+QString amprKeptStaleIndexWarning()
+{
+    return QStringLiteral("The game's ampr_emu.index is out of date: files were added, removed or changed in size after it was "
+                          "made (a backport or a mod does that). The image keeps it as it is, so the game may not find those "
+                          "files. To have builds write a current index into the image, set \"AMPR file index\" to \"When the "
+                          "game uses the AMPR emulator\" in Settings.");
+}
+
 QString amprLeftOutLogLine(const QStringList& leftOut)
 {
     if (leftOut.isEmpty())
@@ -300,6 +308,14 @@ AmprIndexDecision decideAmprIndex(AmprMode mode, const AmprIndexState& state, co
     const AmprIndexAction kept = mode == AmprMode::Auto ? AmprIndexAction::KeptUpToDate : AmprIndexAction::KeptExisting;
     if (state.hasIndex && mode == AmprMode::Missing) {
         d.action = kept;
+        // Kept whatever it lists. Whether it still lists this game is worth a
+        // word: the runtime goes by the names and sizes in it. (A game with
+        // asset packs has an index of the files inside the packs.)
+        if (!state.hasAssetPacks) {
+            const QByteArray index = fresh();
+            const Result<QByteArray> old = index.isEmpty() ? Result<QByteArray>(QByteArray()) : existing();
+            d.stale = !index.isEmpty() && old.ok() && old.value() != index && !amprIndexesDifferOnlyInTimes(old.value(), index);
+        }
         return d;
     }
     if (mode == AmprMode::Auto && state.hasAssetPacks) {

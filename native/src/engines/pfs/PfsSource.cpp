@@ -389,6 +389,7 @@ Result<SourcePlan> finishPlan(const QString& root, const QString& shownRoot, Wal
         const auto dumpIndex = [&]() -> Result<QByteArray> { return readIndex(*existing); };
         AmprIndexDecision decision = decideAmprIndex(options.ampr, state, fresh, dumpIndex);
         plan.amprAction = decision.action;
+        plan.amprStale = decision.stale;
         if (amprActionChangesImage(decision.action)) {
             ownIndexKept = false;
             if (existing != plan.files.end())

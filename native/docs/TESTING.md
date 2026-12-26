@@ -105,6 +105,7 @@ real `PS5BackportGUI.exe` is running on the PC.
 | `FW_BACKPORT_E2E_TOOLKIT` (with `FW_BACKPORT_E2E_GAME`) | `tst_backport_update endToEnd`; adds an FPKG build to `tst_zstd_games realGameEndToEnd` | The owner's own Sony Publishing Tools and a game: the owner runs these, agents do not |
 | `FW_DLC_E2E_CLI` | `tst_dlc_convert`, `tst_dlc_page` | A real fpkg-cli |
 | `FW_ZSTD_E2E_GAME` | `tst_zstd_games realGameEndToEnd` | A game folder (the test works on a copy); agents use a synthetic one |
+| `FW_REAL_GAME` (with `FW_REAL_GAME_WORK`, `FW_REAL_GAME_FORMATS`, `FW_REAL_GAME_KEEP=1`) | `tst_real_game` | A game folder, which is only read: it is built into exFAT, FFPKG, FFPFS, FFPFSC and a packed folder in the work folder, each image is verified, compared with the folder, extracted and compared file by file (SHA-256), then converted exFAT → FFPFSC → FFPKG → FFPFS → exFAT. Needs about three times the game's size. The last step checks that the game folder is as it was |
 | `FW_FPKG_COMPARE_DUMP`, `_OUT`, `_MODE` | `tst_fpkg_rules` | Comparison with the reference builder (`tests/data/fpkg/compare_with_reference.py`) |
 
 Keep and shot switches for looking at results by hand: `FW_EXFAT_KEEP_SAMPLE`,

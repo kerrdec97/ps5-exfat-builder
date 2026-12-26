@@ -370,9 +370,10 @@ void checkEveryMode(const QByteArray& dump, const QByteArray& fresh, bool upToDa
             QCOMPARE(r.d.index, upToDate ? QByteArray() : fresh);
             break;
         case AmprMode::Missing:
+            // Kept whatever it lists; said when it no longer lists the game.
             QVERIFY2(r.d.action == AmprIndexAction::KeptExisting, what);
             QVERIFY(r.d.index.isEmpty());
-            QCOMPARE(r.freshCalls + r.existingCalls, 0);
+            QCOMPARE(r.d.stale, dump != fresh && !amprIndexesDifferOnlyInTimes(dump, fresh));
             break;
         case AmprMode::Refresh:
             QVERIFY2(r.d.action == AmprIndexAction::RebuiltAlways, what);
@@ -639,6 +640,42 @@ private slots:
         const Decided r = decide(AmprMode::Auto, fresh, fresh, false, true, true);
         QCOMPARE(r.d.action, AmprIndexAction::Rebuilt);
         QCOMPARE(r.d.index, fresh);
+    }
+
+    // "Add when the dump has none" keeps the dump's index whatever it lists
+    // (what Lazy_MkPFS does). An index that no longer lists the game's files
+    // is still kept, and the build says so: the runtime goes by its names and
+    // sizes. Other file times alone are no reason (a copied dump has them),
+    // nor is an index of asset packs or one that cannot be read.
+    void keptIndexThatIsOutOfDateIsSaid()
+    {
+        const std::vector<AmprFile> game = filesOf(kAsciiGame);
+        const QByteArray now = indexOf(game);
+        const auto with = [&game](const std::function<void(std::vector<AmprFile>&)>& edit) {
+            std::vector<AmprFile> files = game;
+            edit(files);
+            return indexOf(files);
+        };
+        const QByteArray added = with([](auto& f) { f.push_back({"fakelib/libSceAgc.sprx", 9, 1700000100}); });
+        const QByteArray resized = with([](auto& f) { f[3].size += 15376; });
+        const QByteArray touched = with([](auto& f) {
+            for (AmprFile& x : f)
+                x.mtime += 3600;
+        });
+        QVERIFY(!decide(AmprMode::Missing, now, now).d.stale);
+        QVERIFY(decide(AmprMode::Missing, now, added).d.stale);
+        QVERIFY(decide(AmprMode::Missing, added, now).d.stale); // a file removed
+        QVERIFY(decide(AmprMode::Missing, now, resized).d.stale);
+        QVERIFY(!decide(AmprMode::Missing, now, touched).d.stale);
+        QVERIFY(decide(AmprMode::Missing, QByteArray(now.size(), 'x'), now).d.stale);
+        QCOMPARE(decide(AmprMode::Missing, now, added).d.action, AmprIndexAction::KeptExisting);
+        QVERIFY(decide(AmprMode::Missing, now, added).d.index.isEmpty()); // the image is not changed by it
+        QVERIFY(!decide(AmprMode::Missing, now, added, true).d.stale);              // asset packs
+        QVERIFY(!decide(AmprMode::Missing, now, added, false, true, true).d.stale); // unreadable
+        QVERIFY(!decide(AmprMode::Missing, std::nullopt, added).d.stale);           // none: added
+        for (const AmprMode mode : {AmprMode::Auto, AmprMode::Refresh, AmprMode::Off})
+            QVERIFY(!decide(mode, now, added).d.stale); // they do what they say
+        QVERIFY(amprKeptStaleIndexWarning().contains(QStringLiteral("out of date")));
     }
 
     // A game with asset packs keeps the index its packs were made with (Auto);

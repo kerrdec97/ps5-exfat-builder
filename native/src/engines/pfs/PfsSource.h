@@ -71,6 +71,7 @@ struct SourcePlan {
     // folder that is packed already, or one whose target is missing.
     int leftOutLinks = 0;
     QStringList leftOutLinkSamples;
+    bool amprStale = false;  // the dump's own index is kept although it no longer lists the game's files (AmprIndexDecision::stale)
     QStringList amprLeftOut; // amprGenerated: files its index leaves out (AmprIndexDecision::leftOut)
 };
 

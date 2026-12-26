@@ -431,6 +431,21 @@ private slots:
         QCOMPARE(rootNames(*injected), rootNames(*real));
         // A second decision on the same tree finds the index it placed.
         QCOMPARE(decideAmprIndex(*injected, pfs::AmprMode::Auto).action, pfs::AmprIndexAction::KeptUpToDate);
+
+        // "Add when the dump has none" keeps the dump's own index; when a file
+        // came after that index was made, the placement says so for the job.
+        auto keptCurrent = applyAmprIndex(*real, pfs::AmprMode::Missing, path(QStringLiteral("placed-temp")));
+        QVERIFY(keptCurrent.ok());
+        QCOMPARE(keptCurrent->action, pfs::AmprIndexAction::KeptExisting);
+        QVERIFY(!keptCurrent->stale);
+        QVERIFY(writeBytes(copy + QStringLiteral("/fakelib/libSceAgc.sprx"), "added by a backport"));
+        auto later = scanSource(copy, {}, token);
+        QVERIFY(later.ok());
+        auto keptStale = applyAmprIndex(*later, pfs::AmprMode::Missing, path(QStringLiteral("placed-temp")));
+        QVERIFY(keptStale.ok());
+        QCOMPARE(keptStale->action, pfs::AmprIndexAction::KeptExisting);
+        QVERIFY(keptStale->stale);
+        QVERIFY(keptStale->indexFile.isEmpty()); // the image keeps the dump's
     }
 
     void sourceIsDeletedAfterAVerifiedBuildWithANewIndex()

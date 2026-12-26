@@ -4,6 +4,7 @@
 // (exclusions never cause false verification failures).
 
 #include "engines/general/Module.h"
+#include "engines/pfs/AmprIndex.h"
 #include "engines/pfs/AmprJobs.h"
 #include "engines/pfs/Module.h"
 #include "engines/pfs/PfsJobs.h"
@@ -840,6 +841,51 @@ private slots:
         auto vr3 = runJob(env.jobs.create(kinds::kVerify, params({{QStringLiteral("image"), out}})), store.snapshot());
         QVERIFY(!vr3.outcome.ok());
         FWTEST_COMPARE_ERROR(vr3.outcome, ErrorCode::CorruptData);
+    }
+
+    // The default keeps the dump's own ampr_emu.index (as Lazy_MkPFS does). When
+    // a file was added since that index was made, the image still gets the
+    // old index, and the job says so instead of nothing; with the setting that
+    // rebuilds it there is nothing to say.
+    void buildSaysWhenTheKeptIndexIsOutOfDate()
+    {
+        Env env;
+        SettingsStore store(env.schema, m_appData.filePath(QStringLiteral("staleindex/settings.json")));
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString src = makeGame(tmp);
+        QVERIFY(pfstest::writeFile(src + QStringLiteral("/fakelib/libSceAmpr.sprx"), "prx", -1));
+        const auto writeOwnIndex = [&] {
+            QFile::remove(src + QStringLiteral("/ampr_emu.index"));
+            auto scan = scanAmprFolder(src);
+            return scan.ok() && pfstest::writeFile(src + QStringLiteral("/ampr_emu.index"), buildAmprIndex(amprToolRows(scan->files).rows), -1);
+        };
+        const auto warningsOf = [&](const QString& name, const QVariantMap& overrides) -> std::optional<QString> {
+            auto norm = store.normalizeOverrides(overrides);
+            if (!norm.ok())
+                return std::nullopt;
+            auto job = env.jobs.create(kinds::kBuild, params({{QStringLiteral("source"), src}, {QStringLiteral("output"), tmp.filePath(name)}}));
+            auto rr = runJob(job, store.snapshot(*norm));
+            if (!rr.outcome.ok() || rr.outcome->verification != Verification::Passed)
+                return std::nullopt;
+            return rr.outcome->warnings.join(u'\n');
+        };
+        QVERIFY(writeOwnIndex());
+        auto current = warningsOf(QStringLiteral("current.ffpfsc"), {});
+        QVERIFY(current.has_value());
+        QVERIFY2(!current->contains(QStringLiteral("out of date")), qPrintable(*current));
+
+        // A backport adds a library after the index was made.
+        QVERIFY(pfstest::writeFile(src + QStringLiteral("/fakelib/libSceAgc.sprx"), "added later", -1));
+        auto stale = warningsOf(QStringLiteral("stale.ffpfsc"), {});
+        QVERIFY(stale.has_value());
+        QVERIFY2(stale->contains(QStringLiteral("ampr_emu.index is out of date")), qPrintable(*stale));
+        auto plain = warningsOf(QStringLiteral("stale.ffpfs"), {});
+        QVERIFY(plain.has_value());
+        QVERIFY2(plain->contains(QStringLiteral("ampr_emu.index is out of date")), qPrintable(*plain));
+        auto rebuilt = warningsOf(QStringLiteral("rebuilt.ffpfsc"), {{keys::kAmprIndex, QStringLiteral("auto")}});
+        QVERIFY(rebuilt.has_value());
+        QVERIFY2(!rebuilt->contains(QStringLiteral("out of date")), qPrintable(*rebuilt));
     }
 
     // Lazy_MkPFS pack_folder: a wrapper folder is searched for the game (eboot.bin).

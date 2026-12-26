@@ -176,6 +176,7 @@ Result<AmprPlacement> applyAmprIndex(SourceTree& tree, pfs::AmprMode mode, const
     AmprPlacement out;
     const pfs::AmprIndexDecision d = decideAmprIndex(tree, mode, contents);
     out.action = d.action;
+    out.stale = d.stale;
     if (!pfs::amprActionChangesImage(d.action)) {
         nameOwnIndexForRuntime(tree);
         return out;

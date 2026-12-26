@@ -347,6 +347,10 @@ public:
         FW_TRY_ASSIGN(const AmprPlacement ampr, applyAmprIndex(tree, x.ampr, ctx.tempDir, fromArchive));
         if (const QString line = pfs::amprActionLogLine(ampr.action); !line.isEmpty())
             ctx.log.info(line);
+        if (ampr.stale) {
+            o.warnings << pfs::amprKeptStaleIndexWarning();
+            ctx.log.warn(o.warnings.back());
+        }
         if (const QString line = pfs::amprLeftOutLogLine(ampr.leftOut); !line.isEmpty())
             ctx.log.warn(line);
 
@@ -718,6 +722,14 @@ public:
         FW_TRY_ASSIGN(std::unique_ptr<ExfatReader> reader, ExfatReader::open(m_image));
         FW_TRY_ASSIGN(ImageTree tree, reader->readTree(ctx.token, true));
         FW_TRY(ExfatReader::requireIntact(tree));
+        // A folder whose list was wiped looks empty, and the check below
+        // compares the extracted files with that same short list: it would
+        // pass with the folder's files missing (as the stand-alone check says).
+        if (const QString lost = tree.lostFilesHint(); !lost.isEmpty())
+            return Error(ErrorCode::CorruptData,
+                         QStringLiteral("The image is damaged: %1. It was not extracted, because those files would be missing "
+                                        "without a word. Build the image again from the game's folder.")
+                             .arg(lost));
         // The marker lives in the output's top folder, on a drive that
         // ignores case: an entry named like it in any case would be written
         // into the marker and deleted with it.

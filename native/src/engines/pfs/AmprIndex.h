@@ -160,7 +160,15 @@ struct AmprIndexDecision {
     AmprIndexAction action = AmprIndexAction::Off;
     QByteArray index; // amprActionChangesImage(action): the bytes of the image's ampr_emu.index
     QStringList leftOut; // the same: files it does not list because the runtime cannot (amprLeftOutLogLine)
+    // KeptExisting only: the dump's index is kept as the setting says, but it
+    // does not list the game's files as they are now (a file added, removed or
+    // of another size since it was made). The image is what the setting asks
+    // for; the build says so (amprKeptStaleIndexWarning). Other file times
+    // alone do not count: a copied dump has them.
+    bool stale = false;
 };
+// The warning of a build that keeps such an index.
+QString amprKeptStaleIndexWarning();
 
 // `fresh` builds the index for the files the image will hold; `existing`
 // reads the dump's own index (asked for only when it could match: Auto, same

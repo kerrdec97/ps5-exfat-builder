@@ -197,7 +197,11 @@ reproduces this exactly (golden case `file_container_random_fallback`).
 Generated when the dump has `fakelib/libSceAmpr.sprx` (and, by default, no
 index yet). `decideAmprIndex` in `AmprIndex.*` is the one rule behind
 `pfs.amprIndex`, `exfat.amprIndex` and `ufs2.amprIndex`; the build logs its
-outcome as `ampr_emu.index: added (the dump has none)` and so on. Header `"AMPRIDX3", u32 3, u32 24, u64 rows, u64 path blob
+outcome as `ampr_emu.index: added (the dump has none)` and so on. With "add when
+missing" the dump's index is kept whatever it lists; when it no longer lists the
+game's files (a path or size differs; other file times alone do not count) the
+job ends with a warning that names the setting (`AmprIndexDecision::stale`).
+Header `"AMPRIDX3", u32 3, u32 24, u64 rows, u64 path blob
 length, u64 hash offset, u32 16, u32 slots`; records `u32 path offset, u32 path
 length, u64 size, i64 mtime (s)` for every packed file as `/app0/<path>`,
 sorted by lower-cased path (case-insensitive duplicates: first kept); NUL-

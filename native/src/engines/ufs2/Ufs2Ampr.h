@@ -37,6 +37,7 @@ struct AmprPlacement {
     pfs::AmprIndexAction action = pfs::AmprIndexAction::Off;
     QString indexFile; // set when the tree got a new index: the file in `tempDir` that holds it
     QStringList leftOut; // the same: files it does not list (pfs::amprLeftOutLogLine)
+    bool stale = false;  // the dump's own index is kept although it no longer lists the game's files
 };
 // Decides and, when the image gets a new index, writes it into `tempDir` and
 // places it in `tree`. The root's index, new or the dump's own, is called

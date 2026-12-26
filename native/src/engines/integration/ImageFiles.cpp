@@ -157,8 +157,18 @@ private:
     Status load(const CancellationToken& token)
     {
         FW_TRY_ASSIGN(m_tree, m_reader->readTree(token, true));
-        if (const QString lost = m_tree.lostFilesHint(); !lost.isEmpty())
-            m_warnings << QStringLiteral("%1: %2.").arg(QFileInfo(m_root).fileName(), lost);
+        // Clusters that are no file's: a folder whose list was wiped looks
+        // empty, and only they tell. An image by itself is damaged then (the
+        // stand-alone check fails it): what is made of it would lack those
+        // files and verify all the same. Inside a container the image is as it
+        // was put in, which is said.
+        if (const QString lost = m_tree.lostFilesHint(); !lost.isEmpty()) {
+            const QString text = QStringLiteral("%1: %2.").arg(QFileInfo(m_root).fileName(), lost);
+            if (m_source)
+                m_warnings << text;
+            else
+                m_problems << text;
+        }
         if (!m_tree.problems.isEmpty())
             m_problems << QStringLiteral("%1 is damaged (%2 problem%3), for example: %4")
                               .arg(QFileInfo(m_root).fileName())
@@ -528,6 +538,20 @@ void FileTree::finish()
     }
 }
 
+void FileTree::takeOverFromContainer(const QStringList& problems, const QStringList& warnings)
+{
+    // The container's come first: they are the cause of what follows.
+    QStringList p = problems, w = warnings;
+    for (const QString& s : std::as_const(m_problems))
+        if (!p.contains(s))
+            p << s;
+    for (const QString& s : problems + m_warnings)
+        if (!w.contains(s))
+            w << s;
+    m_problems = p;
+    m_warnings = w;
+}
+
 Status FileTree::requireIntact() const
 {
     if (m_problems.isEmpty())
@@ -588,9 +612,13 @@ Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const Cancel
         if (!wrapped)
             return std::unique_ptr<FileTree>(std::move(t));
         std::shared_ptr<PfsFileTree> keep(std::move(t));
+        // What is wrong with the container is wrong with the image in it: a
+        // container that was cut short gives the end of that image as zeros.
+        const QStringList containerProblems = keep->problems(), containerWarnings = keep->warnings();
         if (inner == u"exfat") {
             auto x = std::make_unique<ExfatTree>(abs);
             FW_TRY(x->open(wrapped, keep, token));
+            x->takeOverFromContainer(containerProblems, containerWarnings);
             x->setInnerImage(innerName);
             if (decodeThreads > 1)
                 x->shareContainer();
@@ -598,6 +626,7 @@ Result<std::unique_ptr<FileTree>> openFileTree(const QString& path, const Cancel
         }
         auto u = std::make_unique<Ufs2FileTree>(abs);
         FW_TRY(u->open(wrapped, keep, token));
+        u->takeOverFromContainer(containerProblems, containerWarnings);
         u->setInnerImage(innerName);
         if (decodeThreads > 1)
             u->shareContainer();
