@@ -68,6 +68,11 @@ image is now really read back from the disk (see Checks below). All numbers:
   Lazy_MkPFS does) says so when that index no longer lists the game's files, for
   example after a backport added libraries. exFAT and FFPKG builds write a
   current index, as before.
+* **An extraction that was cut short while it checked its files can be run
+  again.** If the app was ended (a crash, a power cut) while an `.exfat`
+  extraction read its files back, the next try refused the half-made folder as
+  "already exists". It is now known as the app's own and replaced, as it already
+  was at any earlier moment and for the other formats.
 * Extracting a PFS image into a folder that already has files: a file called
   like another file's working name (`b.bin.fw.part` beside `b.bin`) gets a free
   name instead of failing the job or being lost.

@@ -794,12 +794,10 @@ public:
             ctx.log.info(QStringLiteral("Renamed for this drive: %1").arg(n));
         if (recovered)
             o.warnings << QStringLiteral("An interrupted edit of this image was undone before extracting it.");
-        if (!QFile::remove(stage + u'/' + kExtractMarker))
-            return Error(ErrorCode::IoError,
-                         QStringLiteral("Could not finish the extraction: the marker file %1 could not be removed from the "
-                                        "new folder. Close any program looking at that folder, then try again.")
-                             .arg(kExtractMarker));
 
+        // The marker stays until the files are verified: if the app is ended
+        // while it reads them back, the next run still knows the folder as
+        // its own and replaces it, instead of refusing a folder "that exists".
         if (x.verify) {
             ctx.progress->beginPhase(2, 0);
             auto checked = [&]() -> Result<VerifyReport> {
@@ -808,7 +806,9 @@ public:
                 for (SourceNode& n : out.nodes)
                     if (const auto it = st.imagePath.constFind(n.relativePath); it != st.imagePath.cend())
                         n.relativePath = *it;
-                return verifyImage(m_image, expectedFromFolder(out), verifyOptions(x, ctx, 2, {m_image, stage}), ctx.token, ctx.progress);
+                std::vector<ExpectedFile> expected = expectedFromFolder(out);
+                std::erase_if(expected, [](const ExpectedFile& e) { return !e.isDir && e.path == kExtractMarker; }); // ours, not the image's
+                return verifyImage(m_image, expected, verifyOptions(x, ctx, 2, {m_image, stage}), ctx.token, ctx.progress);
             }();
             if (verificationCancelled(checked, ctx)) {
                 // GitHub #97: the extracted files are kept.
@@ -827,6 +827,11 @@ public:
             o.verification = Verification::Skipped;
             o.verificationDetail = QStringLiteral("Verification is turned off in Settings.");
         }
+        if (!QFile::remove(stage + u'/' + kExtractMarker))
+            return Error(ErrorCode::IoError,
+                         QStringLiteral("Could not finish the extraction: the marker file %1 could not be removed from the "
+                                        "new folder. Close any program looking at that folder, then try again.")
+                             .arg(kExtractMarker));
         reader.reset();
         if ((QFileInfo(m_output).isDir() && !QDir().rmdir(m_output)) || !renameWithoutCopying(stage, m_output)) {
             // The files are extracted (and verified): they are not deleted

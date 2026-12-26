@@ -13,6 +13,12 @@ if(TARGET tst_format_matrix)
     set_tests_properties(tst_format_matrix PROPERTIES TIMEOUT 1800 RESOURCE_LOCK fw_heavy_disk LABELS heavy)
 endif()
 
+# tst_kill_recovery builds, extracts and converts a 340 MB game some twenty
+# times, each time ending the process half way (a second copy of itself).
+if(TARGET tst_kill_recovery)
+    set_tests_properties(tst_kill_recovery PROPERTIES TIMEOUT 1800 RESOURCE_LOCK fw_heavy_disk LABELS heavy)
+endif()
+
 # tst_archive_stream makes 7z archives with libarchive's writer and reads the
 # RAR samples of libarchive's test suite (as tst_archive_source).
 if(TARGET tst_archive_stream)
