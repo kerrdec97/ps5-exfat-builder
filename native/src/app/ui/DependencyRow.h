@@ -25,6 +25,7 @@ public:
     void setInfo(const DependencyInfo& info, bool pathChosen = false);
     void setChecking();
     Badge* badge() const { return m_badge; } // tests
+    ElideLabel* detailLabel() const { return m_detail; } // tests
     // The probe's fixJob as a button ("Download Wine (about 64 MB)"), shown
     // while the tool is not ready; hidden otherwise.
     QPushButton* fixJobButton() const { return m_fixJob; }

@@ -74,6 +74,10 @@ void DependencyRow::setInfo(const DependencyInfo& info, bool pathChosen)
         detail = purpose;
     // The font first: the text is elided with it.
     m_detail->setFont(info.path.isEmpty() ? font::caption() : font::mono());
+    // A sentence takes a second line before it is cut: what it says last is
+    // often the point ("…only images that need rebuilding stop a build").
+    // A path stays on one line.
+    m_detail->setMaxLines(info.path.isEmpty() ? 2 : 1);
     m_detail->setFullText(detail);
     QStringList tip;
     for (const QString& part : {purpose, infoDetail, info.path.isEmpty() ? QString() : QDir::toNativeSeparators(info.path), howToFix})

@@ -1748,6 +1748,46 @@ private slots:
         QCOMPARE(row.badge()->tone(), Tone::Err);
     }
 
+    // A tool's state is a sentence, and its end is often the point. In a row
+    // as wide as Settings › Tools gives it, it takes a second line instead of
+    // ending in "…"; a path stays on one line.
+    void dependencyDetailTakesASecondLine()
+    {
+        // In the tests' own window: a second one would take the focus the later tests look at.
+        QWidget& host = *m_window;
+        const QSize before = host.size();
+        auto* row = new DependencyRow(QStringLiteral("sony.dds2png"), QStringLiteral("prospero-dds2png"), &host);
+        host.layout()->addWidget(row);
+        const auto restore = qScopeGuard([&] {
+            delete row;
+            host.resize(before);
+        });
+        DependencyInfo info;
+        info.id = QStringLiteral("sony.dds2png");
+        info.name = QStringLiteral("prospero-dds2png");
+        info.status = DependencyStatus::Missing;
+        info.settingKey = QStringLiteral("fpkg.dds2pngPath");
+        info.detail = QStringLiteral("Not found in the toolkit folder or at the configured path. Packages still build; "
+                                     "only images that need rebuilding stop a build.");
+        row->setInfo(info, false);
+        row->show();
+        QTRY_VERIFY(row->detailLabel()->width() > 50);
+        // As wide as the text needs for a line and a half, whatever the font of this system.
+        const int oneLine = QFontMetrics(row->detailLabel()->font()).horizontalAdvance(info.detail);
+        host.resize(host.width() - row->detailLabel()->width() + oneLine * 2 / 3, host.height());
+        QTRY_VERIFY2_WITH_TIMEOUT(row->detailLabel()->text().endsWith(QStringLiteral("stop a build.")),
+                                  qPrintable(QStringLiteral("%1 px: %2").arg(row->detailLabel()->width()).arg(row->detailLabel()->text())), 2000);
+        const QString shown = row->detailLabel()->text();
+        QCOMPARE(shown.count(u'\n'), 1);
+        QVERIFY(row->height() >= row->detailLabel()->y() + 2 * QFontMetrics(row->detailLabel()->font()).height()); // the row grew with it
+
+        info.status = DependencyStatus::Ready;
+        info.detail.clear();
+        info.path = QStringLiteral("C:/Users/someone/a rather long folder name/another long folder name/and one more of them/tools/prospero-dds2png.exe");
+        row->setInfo(info, true);
+        QTRY_VERIFY(!row->detailLabel()->text().contains(u'\n'));
+    }
+
     // A probe's detail and how-to-fix text are shown in the interface
     // language when the catalogue has them, like the tool's name and purpose;
     // "Set path…" hands on the translated text.
