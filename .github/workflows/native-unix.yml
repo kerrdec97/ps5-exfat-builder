@@ -194,7 +194,18 @@ jobs:
           fi
           "$prog" --self-test | tee ci-out/self-test.json
           "$prog" --screenshot-pages "$PWD/ci-out/pages" | tee ci-out/screenshots.txt
-          [ "$RUNNER_OS" = Linux ] || hdiutil detach "$RUNNER_TEMP/dmg"
+          if [ "$RUNNER_OS" != Linux ]; then
+            # The volume can stay busy for a moment after the program has
+            # ended (the system looks at a new volume). Who holds it is
+            # printed, so a program of ours that stays behind would be seen.
+            detached=0
+            for try in 1 2 3 4 5; do
+              if hdiutil detach "$RUNNER_TEMP/dmg"; then detached=1; break; fi
+              lsof +f -- "$RUNNER_TEMP/dmg" 2>/dev/null | head -20 || true
+              sleep 3
+            done
+            [ "$detached" = 1 ] || hdiutil detach -force "$RUNNER_TEMP/dmg"
+          fi
 
       - name: Upload release files
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

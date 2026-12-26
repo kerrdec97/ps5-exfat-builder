@@ -584,7 +584,10 @@ private slots:
         QCOMPARE(capped.error().code, ErrorCode::CorruptData);
         QCOMPARE(FtpClient::kMaxDownloadBytes, qint64(64) * 1024 * 1024);
         QVERIFY(writeBytes(root + QStringLiteral("/data/huge.bin"), QByteArray(70 * 1024 * 1024, 'h')));
-        FtpClient c2(quick());
+        // With the app's own waiting times: on a busy machine 70 MiB do not
+        // always start to arrive within the three seconds of quick(), and
+        // this is about the ceiling, not about speed.
+        FtpClient c2{FtpOptions()};
         QVERIFY(c2.open(QStringLiteral("127.0.0.1"), srv.port()).ok());
         auto huge = c2.download(QStringLiteral("/data/huge.bin"));
         QVERIFY(!huge.ok());
