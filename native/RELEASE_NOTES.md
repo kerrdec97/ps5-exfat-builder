@@ -50,6 +50,12 @@ image, byte for byte, as before.
   passed before and are found now. The page also says honestly what each format
   can prove on its own. Only a comparison with the game folder, or the `.sha256`
   file, proves every byte.
+* **A damaged image is stopped everywhere.** An image that Verify would fail is
+  no longer extracted, converted or packed either. Before, the folder could come
+  out empty and still be called verified.
+* **Fewer surprises when something goes wrong.** A full drive is called a full
+  drive in every job, an extraction that a crash or power cut interrupted can
+  simply be run again, and Pause and Retry in the queue do what they say.
 * **USB drives are really read back.** Right after a build, the image is still in
   your PC's memory, so a check says little about the stick. On external drives
   the app now makes Windows forget it first and reads the drive. A build to a USB

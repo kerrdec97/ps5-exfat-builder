@@ -2,7 +2,7 @@
 
 All notable changes to exFAT Image Builder. Newest first.
 
-## [5.5.0] - unreleased
+## [5.5.0] - 2026-12-27
 
 Speed, checks that notice more, a queue whose jobs do not get in each other's
 way, and clearer pages. **The bytes of every image the app builds are the same
@@ -171,7 +171,7 @@ and `tst_pipeline_bench` are new. The whole suite passes on Windows, Linux and m
 (Apple silicon and Intel). Nothing here has been tried on a console by the tests
 (HARDWARE REQUIRED).
 
-## [5.4.0] - unreleased
+## [5.4.0] - released as part of 5.5.0
 
 The Backport tab is brought level with PS5 Backport GUI 0.3.6-test9. No
 change to the bytes of any image or package the app builds itself; backports
