@@ -16,6 +16,16 @@ verify and send them to your console — from one app, in one download.**
 > rights, no OSFMount, no .NET and no Python**, and it ships as **one
 > download**.
 >
+> ⚡ **New in 5.5: much less waiting.** Building, converting and extracting
+> are several times faster, converting no longer needs spare room for the
+> whole game, Verify catches more (and a damaged image is stopped in
+> every job), the queue keeps jobs out of each other's way, and every
+> finished image has **Send to PS5…**. Your images don't change: byte for
+> byte the same as before. Also in this download, from 5.4: the Backport tab
+> works the way PS5 Backport GUI does, with engine 0.3.6-test9: bad dumps are
+> caught first, it asks before a risky build, and it backports straight from
+> a `.pkg`.
+>
 > 🎯 **New in 5.3: One Shot.** Game folder + your firmware + a format →
 > one press: backported and built in one go (for FPKG, a clean base package
 > plus a small backport package). Also new: the PS5 Backport engine
@@ -29,7 +39,7 @@ verify and send them to your console — from one app, in one download.**
 > 🐧🍎 Windows, Linux and Mac (Apple Silicon and Intel): the same app, the
 > same pages and formats.
 >
-> ⬇️ **Download 5.3.2** from the
+> ⬇️ **Download 5.5.0** from the
 > [Releases page](https://github.com/kerrdec97/ps5-exfat-builder/releases):
 > one exe on Windows, an AppImage on Linux, an app on macOS. Nothing to
 > install.
